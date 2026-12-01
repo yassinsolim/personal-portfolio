@@ -426,11 +426,12 @@ test('cd, cat and ls find projects, and complete them and their files', () => {
             'BO3-releases.url',
             'WaW-releases.url',
             'BO1-releases.url',
+            'Ghosts-releases.url',
             'Discord.url',
         ]
     );
     assert.equal(kit.projectFiles(ports)[2].url, 'https://yassin.app/ports');
-    for (const file of kit.projectFiles(ports).slice(3, 10))
+    for (const file of kit.projectFiles(ports).slice(3, 11))
         assert.match(
             file.url,
             /^https:\/\/github\.com\/yassinsolim\/\w+-recomp\/releases$/
