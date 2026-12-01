@@ -412,12 +412,13 @@ test('cd, cat and ls find projects, and complete them and their files', () => {
         label: 'Game Ports',
     });
     assert.equal(kit.projectTarget(nord), null);
-    // each released port's releases page is a shortcut in its folder
+    // the download page, then each released port's releases page, are shortcuts in its folder
     assert.deepEqual(
         kit.projectFiles(ports).map((file) => file.name),
         [
             'README.md',
             'GitHub.url',
+            'Game-Ports.url',
             'CoD4-releases.url',
             'MW2-releases.url',
             'MW3-releases.url',
@@ -425,7 +426,8 @@ test('cd, cat and ls find projects, and complete them and their files', () => {
             'Discord.url',
         ]
     );
-    for (const file of kit.projectFiles(ports).slice(2, 6))
+    assert.equal(kit.projectFiles(ports)[2].url, 'https://yassin.app/ports');
+    for (const file of kit.projectFiles(ports).slice(3, 7))
         assert.match(
             file.url,
             /^https:\/\/github\.com\/yassinsolim\/\w+-recomp\/releases$/

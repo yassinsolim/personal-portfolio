@@ -49,6 +49,7 @@ export const PROJECTS: Project[] = [
         ],
         tech: ['C++', 'Kotlin', 'Vulkan', 'ARM64', 'Android NDK', 'Static Recompilation'],
         repo: 'https://github.com/yassinsolim/mw3-recomp',
+        site: 'https://yassin.app/ports',
         links: [
             { name: 'CoD4-releases.url', url: 'https://github.com/yassinsolim/cod4-recomp/releases' },
             { name: 'MW2-releases.url', url: 'https://github.com/yassinsolim/mw2-recomp/releases' },

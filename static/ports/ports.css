@@ -1,0 +1,53 @@
+/* yassin.app/ports: the site's own look (black, square, monospace headings, the room's blue accent), plain CSS, no script */
+:root { --text: rgba(255, 255, 255, .9); --muted: rgb(170, 170, 170); --line: hsla(0, 0%, 25%, .75); --accent: hsl(207, 100%, 72%); --mono: Consolas, 'Lucida Console', 'Courier New', monospace; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #000; color: var(--text); font: 16px/1.55 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', sans-serif; }
+a { color: var(--accent); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3, h4 { font-family: var(--mono); font-weight: 400; margin: 0; color: #fff; }
+.top { display: flex; justify-content: space-between; gap: 16px; max-width: 1080px; margin: 0 auto; padding: 16px 20px; font-family: var(--mono); font-size: 14px; }
+.top a { color: var(--muted); text-decoration: none; padding: 6px 0; }
+.top a:hover { color: #fff; }
+main, footer { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+section { margin: 0 0 56px; }
+.hero { padding-top: 24px; }
+.eyebrow { margin: 0 0 8px; font-family: var(--mono); color: var(--accent); font-size: 14px; }
+.eyebrow::before { content: '// '; color: var(--muted); }
+h1 { font-size: clamp(30px, 6vw, 52px); line-height: 1.1; }
+.lead { max-width: 62ch; font-size: 18px; margin: 16px 0 20px; }
+.notice { max-width: 72ch; margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--accent); font-size: 15px; }
+h2 { font-size: 22px; margin-bottom: 20px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.cards { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.card { --a: #4F8FEA; border: 1px solid var(--line); border-top: 3px solid var(--a); background: #0a0b0d; padding: 20px; display: flex; flex-direction: column; }
+.card header { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; }
+.card img { width: 72px; height: 72px; border-radius: 50%; flex: none; }
+.card h3 { font-size: 22px; line-height: 1.2; }
+.modes { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+.download { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 64px; padding: 10px 16px; background: var(--a); color: #060708; text-decoration: none; font-family: var(--mono); font-weight: 700; font-size: 20px; text-align: center; margin-bottom: 20px; }
+.download span { font-family: 'Segoe UI', system-ui, sans-serif; font-weight: 500; font-size: 13px; opacity: .85; }
+.download:hover { filter: brightness(1.12); }
+.download:focus-visible { outline-color: #fff; }
+h4 { font-size: 14px; color: var(--a); margin: 6px 0 8px; text-transform: lowercase; }
+.card ul { margin: 0 0 12px; padding-left: 20px; font-size: 15px; }
+.card li { margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 15px; }
+th, td { text-align: left; padding: 8px 10px; border: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; width: 46%; }
+.fine { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.note { margin: 0 0 10px; font-size: 14px; padding: 8px 12px; border-left: 3px solid var(--a); background: rgba(255, 255, 255, .04); }
+.links { margin: auto 0 0; padding-top: 10px; display: flex; gap: 20px; flex-wrap: wrap; font-size: 15px; }
+.steps { padding-left: 24px; max-width: 72ch; }
+.steps li { margin-bottom: 12px; }
+details { border: 1px solid var(--line); margin-bottom: 8px; max-width: 80ch; }
+summary { cursor: pointer; padding: 12px 16px; font-family: var(--mono); min-height: 44px; }
+details p { margin: 0; padding: 0 16px 14px; }
+.community p { max-width: 72ch; }
+footer { border-top: 1px solid var(--line); padding-top: 20px; padding-bottom: 40px; color: var(--muted); font-size: 13px; }
+footer p { max-width: 90ch; margin: 0 0 8px; }
+@media (max-width: 520px) {
+  .card { padding: 16px; }
+  .lead { font-size: 16px; }
+  .download { font-size: 18px; }
+  th { width: 42%; }
+}
