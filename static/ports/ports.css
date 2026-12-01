@@ -1,4 +1,4 @@
-/* yassin.app/ports: the site's own look (black, square, monospace headings, the room's blue accent), plain CSS, no script */
+/* yassin.app/ports: the site's own look (black, square, monospace headings, the room's blue accent), plain CSS; one small script, live.js, fills in the live counts */
 :root { --text: rgba(255, 255, 255, .9); --muted: rgb(170, 170, 170); --line: hsla(0, 0%, 25%, .75); --accent: hsl(207, 100%, 72%); --mono: Consolas, 'Lucida Console', 'Courier New', monospace; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -43,6 +43,16 @@ details { border: 1px solid var(--line); margin-bottom: 8px; max-width: 80ch; }
 summary { cursor: pointer; padding: 12px 16px; font-family: var(--mono); min-height: 44px; }
 details p { margin: 0; padding: 0 16px 14px; }
 .community p { max-width: 72ch; }
+/* live players: every box keeps its size whatever the counts say, so nothing moves when they come */
+.live-status { margin: 0 0 14px; min-height: 3.1em; font-size: 15px; }
+.live-status::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 1px; background: #3ddc84; }
+.live.offline .live-status::before { background: var(--muted); }
+.live-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); margin-bottom: 10px; }
+.live-tile { --a: #4F8FEA; display: flex; flex-direction: column; border: 1px solid var(--line); border-top: 3px solid var(--a); background: #0a0b0d; padding: 14px 16px; }
+.live-name { font-family: var(--mono); font-size: 14px; color: var(--a); }
+.live-count { font-family: var(--mono); font-size: 40px; line-height: 1.2; color: #fff; font-variant-numeric: tabular-nums; }
+.live-meta { color: var(--muted); font-size: 13px; line-height: 1.5; min-height: 3em; white-space: pre-line; }
+.live.offline .live-count { color: var(--muted); }
 footer { border-top: 1px solid var(--line); padding-top: 20px; padding-bottom: 40px; color: var(--muted); font-size: 13px; }
 footer p { max-width: 90ch; margin: 0 0 8px; }
 @media (max-width: 520px) {

@@ -1,0 +1,41 @@
+name: relay heartbeat
+
+# the ports' online relay, checked from outside its Oracle VM every 10 minutes (scripts/relay-heartbeat.mjs):
+# a Hello on UDP 3074 must get a Challenge and https://mw3.yassin.app/stats must answer. Discord hears when either
+# goes down (two failed checks in a row) or comes back, through the DISCORD_RELAY_WEBHOOK secret; without it the
+# run only logs. The state between runs is one small file in the Actions cache. Public repository: no minutes billed.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/relay-heartbeat.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: relay-heartbeat.json
+          key: relay-heartbeat-${{ github.run_id }}
+          restore-keys: relay-heartbeat-
+      - name: check the relay and its live counts
+        run: node scripts/relay-heartbeat.mjs relay-heartbeat.json
+        env:
+          DISCORD_RELAY_WEBHOOK: ${{ secrets.DISCORD_RELAY_WEBHOOK }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: relay-heartbeat.json
+          key: relay-heartbeat-${{ github.run_id }}-${{ github.run_attempt }}

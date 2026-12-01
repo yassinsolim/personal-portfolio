@@ -22,6 +22,7 @@
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
   <link rel="stylesheet" href="/ports/ports.css">
+  <script src="/ports/live.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -34,6 +35,18 @@
       <h1>Call of Duty on Android</h1>
       <p class="lead">Native ports of Xbox 360 games, made by static recompilation. Not an emulator and nothing is streamed: the game is built on your own phone from your own disc, then measured at 103 to 119 FPS on an AYN Thor and 57 to 60 FPS on a Retroid Pocket Flip 2.</p>
       <p class="notice"><strong>Unofficial fan project.</strong> Not affiliated with or endorsed by Activision or Microsoft. No game files are here or in the downloads: you use your own disc, and we can&rsquo;t help you get the game. The only official downloads are the GitHub releases pages linked below; they are never copied to this site.</p>
+    </section>
+
+    <section id="live-players" class="live offline" aria-labelledby="live">
+      <h2 id="live">Live players</h2>
+      <p class="live-status" aria-live="polite">Live counts load with JavaScript.</p>
+      <div class="live-grid">
+        <div class="live-tile" data-game="mw3" style="--a:#E8A33D"><span class="live-name">Modern Warfare 3</span><span class="live-count">&ndash;</span><span class="live-meta">&nbsp;</span></div>
+        <div class="live-tile" data-game="mw2" style="--a:#4F8FEA"><span class="live-name">Modern Warfare 2</span><span class="live-count">&ndash;</span><span class="live-meta">&nbsp;</span></div>
+        <div class="live-tile" data-game="cod4" style="--a:#35C7C0"><span class="live-name">Call of Duty 4</span><span class="live-count">&ndash;</span><span class="live-meta">&nbsp;</span></div>
+        <div class="live-tile" data-game="aw" style="--a:#A98BFF"><span class="live-name">Advanced Warfare</span><span class="live-count">&ndash;</span><span class="live-meta">&nbsp;</span></div>
+      </div>
+      <p class="fine">Players connected to the ports&rsquo; online relay right now, counted every 30 seconds. Counts only: no names, ids or addresses are published.</p>
     </section>
 
     <section aria-labelledby="games">
