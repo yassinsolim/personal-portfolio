@@ -53,9 +53,9 @@ test('one and many', () => {
 
 test('the tiles come from the cards (none for a title not yet released), and the policy may ask the relay', () => {
     const page = fs.readFileSync(new URL('static/ports/index.html', root), 'utf8');
-    for (const game of ['mw3', 'mw2', 'cod4', 'aw']) assert.match(page, new RegExp(`<article class="card" id="${game}"`));
+    for (const game of ['mw3', 'mw2', 'cod4', 'aw', 'bo3', 'waw']) assert.match(page, new RegExp(`<article class="card" id="${game}"`));
     assert.doesNotMatch(page, /data-game=/, 'tiles are built from the cards, not listed twice');
-    for (const hidden of ['bo3', 'waw', 'bo1', 'ghosts']) assert.doesNotMatch(page, new RegExp(`id="${hidden}"|data-game="${hidden}"`), `${hidden} is not on the page until it launches`);
+    for (const hidden of ['bo1', 'ghosts']) assert.doesNotMatch(page, new RegExp(`id="${hidden}"|data-game="${hidden}"`), `${hidden} is not on the page until it launches`);
     assert.match(page, /<script src="\/ports\/live\.js" defer><\/script>/);
     const rules = require('../../site.json').headers;
     const policy = (source) => rules.find((rule) => rule.source === source)
