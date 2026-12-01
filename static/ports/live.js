@@ -34,7 +34,22 @@
     const section = document.getElementById('live-players');
     if (!section) return;
     const status = section.querySelector('.live-status');
-    const tiles = section.querySelectorAll('[data-game]');
+    // One tile for each card of "Pick your game", in its order: a title with no card yet (not released) has no tile.
+    const grid = section.querySelector('.live-grid');
+    for (const card of document.querySelectorAll('.cards .card[id]')) {
+        const tile = document.createElement('div');
+        tile.className = 'live-tile';
+        tile.dataset.game = card.id;
+        tile.style.setProperty('--a', card.style.getPropertyValue('--a'));
+        for (const [name, text] of [['live-name', card.querySelector('h3').textContent], ['live-count', '\u2013'], ['live-meta', '\u00a0']]) {
+            const part = document.createElement('span');
+            part.className = name;
+            part.textContent = text;
+            tile.appendChild(part);
+        }
+        grid.appendChild(tile);
+    }
+    const tiles = grid.querySelectorAll('[data-game]');
     let timer = 0;
     let asked = 0;
 
