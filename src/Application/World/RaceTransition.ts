@@ -118,6 +118,8 @@ export default class RaceTransition {
     // how long the camera holds on the terminal before pulling back
     private returnHold = 0;
     private returning: Promise<void> | null = null;
+    // puts the room car back down while it rocks
+    private settleCar: (() => void) | null = null;
 
     constructor() {
         this.application = new Application();
@@ -328,21 +330,23 @@ export default class RaceTransition {
         const reduced = Boolean(
             window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
         );
-        const camera = this.application.camera;
         const baseY = car.position.y;
         if (!reduced && !this.toGarage) this.rock(car, baseY);
+        try {
+            await this.launch(car, baseY, reduced);
+        } catch (error) {
+            // the race code or track didn't download, or a step on the way in
+            // threw: the room comes back, and the next click tries again
+            console.warn('[RaceTransition] the race did not start', error);
+            this.abort();
+        }
+    }
 
+    private async launch(car: THREE.Object3D, baseY: number, reduced: boolean) {
+        const camera = this.application.camera;
         // the race world builds while the car rocks, then the camera flies,
         // so the fly never stutters on the build
-        let manager: RaceManager;
-        try {
-            manager = await this.application.world.ensureRaceManager();
-        } catch {
-            // the race code or track didn't download: the room stays, and the
-            // next click tries again
-            this.abort();
-            return;
-        }
+        const manager = await this.application.world.ensureRaceManager();
         await nextFrame();
         if (!this.busy) return;
         const invite = getInviteLobbyCode();
@@ -441,14 +445,16 @@ export default class RaceTransition {
         actions.forEach((action) => action());
     }
 
-    // runs action inside the next frame, before it draws
+    // runs action inside the next frame, before it draws. what it throws goes
+    // to the caller, not into the app's frame
     inTick(action: () => void) {
-        return new Promise<void>((resolve) => {
+        return new Promise<void>((resolve, reject) => {
             this.tickActions.push(() => {
                 try {
                     action();
-                } finally {
                     resolve();
+                } catch (error) {
+                    reject(error);
                 }
             });
         });
@@ -477,13 +483,17 @@ export default class RaceTransition {
     // a rev on its springs
     rock(car: THREE.Object3D, baseY: number) {
         const rock = { t: 0 };
+        this.settleCar = () => {
+            car.position.y = baseY;
+            this.settleCar = null;
+        };
         new TWEEN.Tween(rock)
             .to({ t: 1 }, 420)
             .onUpdate(() => {
                 car.position.y =
                     baseY + Math.sin(rock.t * Math.PI * 3) * (1 - rock.t) * 0.6;
             })
-            .onComplete(() => (car.position.y = baseY))
+            .onComplete(() => this.settleCar?.())
             .start();
     }
 
@@ -944,15 +954,37 @@ export default class RaceTransition {
         this.returnFocus();
         // the camera jump and the race start still happen, just at once
         TWEEN.removeAll();
+        this.settleCar?.();
         UIEventBus.dispatch('race:transitionSkip', {});
         this.flyStep();
         this.application.world.raceManager?.visuals.reveal.finish();
     }
 
-    // undoes start() when the race never loaded, before anything moved
+    // undoes start() when the race didn't: the room as it was, the camera back
+    // on its view. startGarage tells the page about its own start
     abort() {
+        const manager = this.application.world.raceManager;
+        // too late to go back, the room is already hidden
+        if (manager?.active) {
+            this.finish(manager);
+            return;
+        }
         this.busy = false;
-        this.toGarage = false;
+        this.settleCar?.();
+        this.flight = null;
+        this.streaming = false;
+        this.tickActions = [];
+        this.applyRespray(0);
+        this.respray = null;
+        this.plate?.dispose();
+        this.plate = null;
+        if (manager) manager.transitionHold = false;
+        this.keepRoomGrain(false);
+        const { camera, renderer } = this.application;
+        renderer.matchScenePixelRatio(renderer.sceneMaxPixelRatio);
+        camera.externalControl = null;
+        // a skip stops the camera's own move too, so it may be between views
+        if (!camera.currentKeyframe) camera.transition(camera.targetKeyframe ?? CameraKey.IDLE);
         this.letResolutionGo();
         window.removeEventListener('keydown', this.skipHandler, true);
         window.removeEventListener('pointerdown', this.skipHandler, true);
