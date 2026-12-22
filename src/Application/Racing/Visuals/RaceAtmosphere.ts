@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TREE_SHADOW_LAYER } from './RaceForest';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { useCarShadow } from '../Vehicle/carShadow';
 
 // late afternoon in the eifel: low warm sun, blue haze, long shadows. the sky
 // is three's preetham sky, and the same sky baked into a pmrem map lights and
@@ -75,6 +76,7 @@ export default class RaceAtmosphere {
         this.sun.shadow.camera.layers.enable(TREE_SHADOW_LAYER);
         this.shadowSize = 2048;
         this.configureShadow(this.shadowSize);
+        useCarShadow(this.sun);
         this.root.add(this.sun);
         this.root.add(this.sun.target);
 

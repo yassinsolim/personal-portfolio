@@ -197,12 +197,24 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - The handbrake declutches and fades out above ~80 km/h (to 30% by ~190), so a stray press at
   speed unsettles the car instead of spinning it. Wall hits use 3x the yaw inertia for the
   rotational part of the impulse so a clipped barrier is a scrape, not a pinball.
-- The road is 16 m with 3.5 m grass verges to the barriers (`NordschleifeTrack.ts`); the barrier
+- Grass and walls are soft since December 2026: they cost a corner, not the lap. The numbers are
+  `SURFACE_GRIP`/`SURFACE_DRAG` (`surfaceGrip.ts`, grass grips 0.62 of the road and drags 0.09)
+  and `WALL_FRICTION`/`WALL_SCRUB_SPEED` (`VehiclePhysics.ts`). At 200 km/h a wall takes 3% of
+  the speed at 1 degree, 13% at 5, 24% at 10, 62% at 30 and nearly all of it head on;
+  `walls-grass.test.mjs` holds the shape of that. With one side on the grass, `SPLIT_PULL` keeps
+  only 5% of the turn from the other side pushing or braking harder: it used to drag a car on
+  the power 7 m sideways in 2 s, over most verges and into the wall. Kerbs are under its
+  threshold. Any change to these is a new season. Check a change isn't a shortcut: laps before v7
+  leaned on walls and cut over grass because both were nearly free.
+- The road is 9 to 13 m wide with 1.3 to 16 m of grass to the barriers, half of it under 3 m
+  (`NordschleifeTrack.buildVerges`); the barrier
   collision is in `RaceVehicle.applyBarriers` using `track.queryFrame`, which also gives each
   wheel's surface (asphalt, kerb, grass). Test benches set `vehicle.trackBound = false`.
-- New laps carry an `@v6` tag on `car_id` (v2 was the tire model on the old track, v3 the real
-  ring, v4 the real drivetrains, v5 the lidar road profile, v6 the first lap's clock waiting for
-  the car to move) and the leaderboard only reads tagged rows, because older laps aren't comparable. Bump the tag (and `PHYSICS_SEASON` in
+- New laps carry a season tag on `car_id` (`SEASON_TAG` in `Leaderboard/season.ts`, `@v8` now;
+  v2 was the tire model on the old track, v3 the real ring, v4 the real drivetrains, v5 the lidar
+  road profile, v6 the first lap's clock waiting for the car to move, v8 the softer grass and
+  walls) and the leaderboard only reads tagged rows, because older laps aren't comparable. The
+  season before stays on show (`LAST_SEASON_TAG`). Bump both (and `PHYSICS_SEASON` in
   `MultiplayerService.ts`, and the local storage keys) whenever lap times stop being comparable.
 - Measure changes with `scripts/race-physics-check.js` (paste into the console on
   `?raceDebug=1`). Expect rest gaps within ~0.5 cm and no wheel sunk over 5 cm at 300 km/h.
@@ -356,7 +368,9 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   (CREDITS.md and the race menu) with it. Since Sep 2026 the road profile, camber (`rollDeg`,
   per point, left edge higher positive) and terrain come from the RLP DGM1 lidar (1 m); the
   tiles are cached in `<cache>/dgm1`. `--no-dgm1` rebuilds the old Copernicus-only file.
-- The collider is 160 chunk meshes in a group; raycast it recursively. Vertical motion uses
+- The collider is 160 chunk meshes in a group. The car finds the ground through `GroundGrid.ts`
+  (`groundGridOf(collider)`, a flat grid of the triangles, built behind the loading screen), not
+  a `Raycaster`: that was a tenth of a frame and a third of its garbage. Vertical motion uses
   real gravity now. A car leaves the road only at a real crest: `v^2 * curvature > 1.25 *
   (g + downforce)` on the track's smoothed profile (`frameCrest`), and lands on its first wheel.
   Flugplatz and Pflanzgarten throw fast cars, the rest of the lap doesn't.
@@ -379,7 +393,17 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   near ones are real geometry (`treeGeometry.ts`, cards on `foliageTextures.ts`'s atlas), refilled
   per tree from a 60 m grid when the camera moves 6 m. Far ones are billboards baked from the same
   geometry. Both fade by tree distance with the same dither, so there's no pop. Shadow casters are
-  a separate set on `TREE_SHADOW_LAYER`, which only the sun's shadow camera renders.
+  a separate set on `TREE_SHADOW_LAYER`, meant for the sun's shadow camera alone. As of three
+  0.186 they don't show: `WebGLShadowMap.renderObject` tests an object's layers against the main
+  camera, not the shadow's. Turning them on costs draws and triangles, so measure it first.
+- The car's body casts through one plain mesh (`Vehicle/carShadow.ts`), 2 or 3 draws where it was
+  up to 100. Wheels and the steering wheel still cast themselves, and so does every clone of the
+  car (ghosts, other players) and the car in the garage. `applyLookTo` makes it again after any
+  change to the car's parts; anything new that moves on the body goes in
+  `RaceVehicle.updateCarShadow`'s `moving` set.
+- What changes on every hud update lives in `UI/hudState.ts` and is read with `useHud(pick)` by the
+  pieces that show it (`UI/components/LiveHud.tsx`), so `App` doesn't render with the speedo. Keep
+  live numbers out of `App`'s own state.
 - The sky shader is clamped (`SKY_MAX`) so the sun disc doesn't flood the bloom. Race car models
   get their own material copies, so race paint tweaks don't leak into the room car.
 - Measure with `scripts/race-playtest.mjs --mode auto|quality|performance`. Worst case proxies:
@@ -484,7 +508,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   Board codes keep their length: the pressure rides in the tire digit and the kit in the
   spoiler digit, both 0 when stock.
 - Hot lap tools (ring only). `Lap/LapDelta.ts` keeps your best clean lap per car and per
-  stock or tuned setup (`yassinverse:raceDelta@v6:<car>:<stock|tuned>`) as the clock at
+  stock or tuned setup (`yassinverse:raceDelta<season tag>:<car>:<stock|tuned>`) as the clock at
   1000 points along the lap; the hud's number next to the clock is this lap against it at
   the same spot (`LapTimer` reports an `exact` lap fraction between its samples), and Best
   is that lap. Going off the road doesn't void a lap (grass and gravel cost grip and speed,
@@ -539,7 +563,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   (`setWatch`, drag to orbit, scroll to zoom), shadows and tree shadows follow it
   (`RaceVisuals.focus`), your car is hidden and only the watched car is heard, as a full volume
   remote (`CarAudio.setSpectating`). Back (Esc) puts it all back and the ghost mode's own
-  ghost. Race this ghost pins the lap as ghost mode `lap` (`ghostLap@v6` in storage; the menu's
+  ghost. Race this ghost pins the lap as ghost mode `lap` (`ghostLap<season tag>` in storage; the menu's
   Ghost row gets the driver's name). Hiding the ghost no longer stops recording the lap in
   progress, and only this device's own laps keep their ghosts in local storage (a board lap's
   is about 1 MB and can be fetched again). `.tmp-validation/lapviewer.mjs`-style checks read
@@ -1272,16 +1296,21 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 ## Cockpit Notes (2026-10-13)
 - Cockpit cam (C cycles chase, far, bumper, hood, cockpit; it's stored as index 4, so saved
   views keep their meaning): the driver's eyes, fixed to the body (`RaceChaseCamera.updateCockpit`).
-  The head gives 2.5 cm per g against the load, turns 45% of the way toward where the car is
-  going in a slide, and the mouse or the pad's right stick look round the cabin. Turned past
+  `Camera/headMotion.ts` moves the head, all of it sprung and bounded: 2.5 cm per g against the
+  load, a little up and down over bumps, 45% of the way toward where the car is going in a slide,
+  up to 0.16 rad toward the road ahead (fades in from 6 to 18 m/s), and the neck takes up 60% of
+  the body's quick pitch and roll. The hood and bumper cams get half the look ahead. The mouse or
+  the pad's right stick look round the cabin. Turned past
   1.6 rad the eyes slide to the middle and up, so looking back shows the back window between
   the seats. Shake is at 0.25 and the speed fov at 0.45 (it stretches the cabin), both still
   under the Advanced graphics switches. The car click flies into the seat (`restPose` has the
   cockpit pose); one frame passes through the roof on the way in.
 - Every car's eyes are set by hand in `COCKPITS` (`Vehicle/cockpit.ts`), in the pivot's frame, and
   kept as plain numbers (`userData.raceCockpitEye`, the model is cloned through json): on the
-  column's line, about 45 cm behind the wheel's middle and high enough that the rim's top sits
-  12 to 15 degrees under the eyes, so the road shows over it. The view looks 0.05 rad down
+  column's line, forward and low enough to see out: straight ahead at least 6 degrees clear down
+  over the dash (the road from about 10 m out), as much as the model has up under the header (10
+  to 32), nothing nearer than about 12 cm, the wheel's rim still in the picture. The low cars had
+  the headliner over half the screen before that. The view looks 0.05 rad down
   (`COCKPIT_PITCH`). Nothing is worked out from the body at load; a car missing from the table
   falls back to `eyeFrom` (the hood probe's profile), so give a new car an entry.
 - The steering wheel turns on all 21 cars. Where the model keeps it apart it's found by node or
@@ -1309,12 +1338,15 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - Weak gpus used to drop the cabin's parts (`dropHiddenParts`). They're kept in a `race-cabin`
   group now, merged within itself and hidden, shown only from the cockpit cam; engine bay parts
   are still dropped.
-- Window tint is a look from outside: `CarFinish` tags tint materials with their zone and
-  opacity, and `RaceVehicle.setCockpitView` caps them from the seat (windscreen 0.12, the rest
-  0.45), putting them back when the view changes.
+- Window tint is a look from outside: every pane's material carries its zone and opacity
+  (`tintZone`, `tintOpacity`), and `RaceVehicle.setCockpitView` caps them from the seat
+  (`COCKPIT_GLASS_OPACITY`: windscreen 0.12, the rest 0.2), putting them back when the view
+  changes. A pane with no zone isn't cleared, so `CarFinish` tags glass that no tint reached too
+  (`markClearGlass`: see-through, no map, named glass or window). Several models have two layers
+  of glass, which darken twice.
 - Check every car after touching it with `.tmp-validation/cockpit-sheet.mjs`-style shots (the
   `.tmp-validation/` scripts aren't committed): headless Chromium on the real gpu
-  (`--use-angle=metal`, `?raceTier=high` and `low`), the race started with
+  (`--use-angle=metal`, `d3d11` on Windows, `?raceTier=high` and `low`), the race started with
   `raceTransition.start`, then each car through `carChange`, `chaseCamera.update(0)` and
   `renderer.update()`, copied off the canvas into one sheet. Animation frames stop in a hidden
   tab or an IDE browser panel that's off screen, so don't wait on them there.

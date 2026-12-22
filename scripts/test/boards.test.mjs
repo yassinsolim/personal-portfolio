@@ -77,7 +77,7 @@ test("the board is the database's, each driver once, without this device's laps"
         ['lap-1']
     );
     assert.equal(calls[0].fn, 'nordschleife_board');
-    assert.deepEqual(calls[0].args, { p_season: '@v7', p_tuned: true, p_car: 'amg-one' });
+    assert.deepEqual(calls[0].args, { p_season: '@v8', p_tuned: true, p_car: 'amg-one' });
     assert.deepEqual(calls[0].options, { get: true });
     assert.deepEqual(
         calls[0].chain.map(([key, ...rest]) => (key === 'select' ? key : [key, ...rest])),
@@ -85,11 +85,11 @@ test("the board is the database's, each driver once, without this device's laps"
     );
 
     await service.getLeaderboard(5, 'stock', 'gt3rs');
-    assert.deepEqual(calls[1].args, { p_season: '@v7', p_tuned: false });
+    assert.deepEqual(calls[1].args, { p_season: '@v8', p_tuned: false });
 
     // last season is still there to read, without this device's laps
     const last = await service.getLeaderboard(5, 'stock', null, 'last');
-    assert.deepEqual(calls[2].args, { p_season: '@v6', p_tuned: false });
+    assert.deepEqual(calls[2].args, { p_season: '@v7', p_tuned: false });
     assert.equal(last[0].lastSeason, true);
     assert.equal(entries[0].lastSeason, undefined);
     assert.ok(last.every((entry) => entry.source === 'remote'));
@@ -98,9 +98,9 @@ test("the board is the database's, each driver once, without this device's laps"
 test("the garage's board tunes come from both seasons, one per tune", async () => {
     const { client, calls } = fakeClient(() => ({
         data: [
-            row('new-q1', 'Ann', 390000, 'amg-one@v7~tq1'),
-            row('old-q1', 'Bob', 391000, 'amg-one@v6~tq1'),
-            row('old-z9', 'Cat', 395000, 'amg-one@v6~tz9'),
+            row('new-q1', 'Ann', 390000, 'amg-one@v8~tq1'),
+            row('old-q1', 'Bob', 391000, 'amg-one@v7~tq1'),
+            row('old-z9', 'Cat', 395000, 'amg-one@v7~tz9'),
         ],
         error: null,
     }));
@@ -116,7 +116,7 @@ test("the garage's board tunes come from both seasons, one per tune", async () =
     assert.equal(calls[0].fn, 'from:nordschleife_leaderboard');
     assert.deepEqual(
         calls[0].chain.find(([key]) => key === 'or'),
-        ['or', 'car_id.like.amg-one@v7~t*,car_id.like.amg-one@v6~t*']
+        ['or', 'car_id.like.amg-one@v8~t*,car_id.like.amg-one@v7~t*']
     );
     assert.deepEqual(
         calls[0].chain.find(([key]) => key === 'eq'),

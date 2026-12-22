@@ -6,15 +6,13 @@ import { loaderVariant } from './loaders/variant';
 import { isWebGLAvailable } from '../Utils/webgl';
 import InterfaceUI from './components/InterfaceUI';
 import LobbyChoice from './components/LobbyChoice';
-import RaceHudGauges, { type GhostHud, SectorHud } from './components/RaceHudGauges';
-import DriftHud, { type DriftHudState } from './components/DriftHud';
-import Minimap from './components/Minimap';
+import LiveHud, { LiveStandings } from './components/LiveHud';
+import { useHud } from './hudState';
 import Garage, { GarageState, type GarageTunes } from './components/Garage';
 import CarPicker, { carThumb } from './components/CarPicker';
 import { isLowPowerDevice } from '../Utils/Device';
 import GraphicsInfo from './components/GraphicsInfo';
 import PhotoMode from './components/PhotoMode';
-import LobbyRaceHud, { RaceStandings, type RaceHud } from './components/LobbyRaceHud';
 import eventBus from './EventBus';
 import { carOptions, getStoredCarId, storeCarId } from '../carOptions';
 import type { MultiplayerState } from '../Racing/Multiplayer/MultiplayerService';
@@ -94,33 +92,6 @@ const RenderModeButtons = ({
         ))}
     </>
 );
-
-type HudState = {
-    speedKph: number;
-    gear: number;
-    rpm: number;
-    lapTimeMs: number;
-    lapRunning: boolean;
-    lapArmed?: boolean;
-    lapProgress: number;
-    // your best clean lap with this car and setup
-    bestLapMs?: number;
-    lapDelta?: number | null;
-    // the lap used rewind, so it won't count
-    lapDirty?: boolean;
-    // how much rewind is left while it plays back (0..1), null when it isn't
-    rewind?: number | null;
-    lastLapDirty?: boolean;
-    ghost?: GhostHud | null;
-    redlineRpm?: number;
-    tachMaxRpm?: number;
-    lastLapMs?: number;
-    sectors?: SectorHud & { bounds: number[] };
-    map?: { x: number; z: number; heading: number; remotes: Array<{ x: number; z: number }> };
-    track?: 'ring' | 'drift';
-    drift?: DriftHudState | null;
-    race?: RaceHud | null;
-};
 
 type DriftBoardEntry = {
     id: string;
@@ -339,15 +310,14 @@ const App = () => {
     const [renderScale, setRenderScale] = useState<number | null>(null);
     const [volume, setVolume] = useState(() => getStoredVolume());
     const [muted, setMuted] = useState(() => getStoredMuted());
-    const [hud, setHud] = useState<HudState>({
-        speedKph: 0,
-        gear: 1,
-        rpm: 900,
-        lapTimeMs: 0,
-        lapRunning: false,
-        lapProgress: 0,
-        bestLapMs: 0,
-    });
+    const bestLapMs = useHud((hud) => hud.bestLapMs || 0);
+    const raceEntered = useHud((hud) => Boolean(hud.race?.entered));
+    // lined up or racing in a lobby race: no garage until it's over
+    const inLobbyRace = useHud((hud) =>
+        Boolean(hud.race?.entered && hud.race.phase !== 'finished')
+    );
+    // only the menu shows it here, and it changes with every update
+    const menuRace = useHud((hud) => (racePaused && hud.race) || null);
     const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
     const [playerName, setPlayerName] = useState(() => getStoredMultiplayerName());
     const [lobbyCodeInput, setLobbyCodeInput] = useState(() => getStoredLobbyCode());
@@ -577,13 +547,6 @@ const App = () => {
                 setFreeCamPending(Boolean(state?.pending));
             }
         );
-
-        eventBus.on('race:hudUpdate', (nextHud: HudState) => {
-            setHud((current) => ({
-                ...current,
-                ...nextHud,
-            }));
-        });
 
         eventBus.on(
             'race:leaderboardUpdate',
@@ -945,9 +908,6 @@ const App = () => {
         }, 1200);
     };
 
-    const displayedGear = hud.gear < 0 ? 'R' : String(hud.gear);
-    // lined up or racing in a lobby race: no garage until it's over
-    const inLobbyRace = Boolean(hud.race?.entered && hud.race.phase !== 'finished');
     // photo mode and a watched lap leave nothing over the view but their bar
     const sceneOnly = photoMode || Boolean(watching);
     // a lap on the board: paused, its card over the menu
@@ -1352,7 +1312,7 @@ const App = () => {
                     )}
                 </div>
             )}
-            {multiplayer.mode === 'lobby' && multiplayer.lobbyCode && !sceneOnly && !hud.race?.entered && (
+            {multiplayer.mode === 'lobby' && multiplayer.lobbyCode && !sceneOnly && !raceEntered && (
                 <div className="lobby-code-banner" data-prevent-click>
                     <span>Lobby Code: {multiplayer.lobbyCode}</span>
                     <button type="button" onClick={handleCopyLobbyCode}>
@@ -1360,51 +1320,12 @@ const App = () => {
                     </button>
                 </div>
             )}
-            {raceModeActive && !garageOpen && !sceneOnly && (
-                <RaceHudGauges
-                    speedKph={hud.speedKph}
-                    gear={displayedGear}
-                    rpm={hud.rpm}
-                    redlineRpm={hud.redlineRpm || 7000}
-                    tachMaxRpm={hud.tachMaxRpm}
-                    lapTimeMs={hud.lapTimeMs}
-                    lapRunning={hud.lapRunning}
-                    lapArmed={hud.lapArmed}
-                    lastLapMs={hud.lastLapMs || 0}
-                    bestLapMs={hud.bestLapMs || 0}
-                    delta={hud.lapDelta ?? null}
-                    dirty={Boolean(hud.lapDirty)}
-                    lastDirty={Boolean(hud.lastLapDirty)}
-                    ghost={hud.ghost || null}
-                    sectors={hud.sectors || null}
-                />
-            )}
-            {raceModeActive && hud.race && !garageOpen && !sceneOnly && (
-                <LobbyRaceHud race={hud.race} />
-            )}
-            {raceModeActive && typeof hud.rewind === 'number' && !sceneOnly && (
-                <div className="race-rewind" data-prevent-click>
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M11 6v12l-8.5-6zM21 6v12l-8.5-6z" />
-                    </svg>
-                    <span>Rewind</span>
-                    <i>
-                        <b style={{ width: `${Math.round(hud.rewind * 100)}%` }} />
-                    </i>
-                </div>
-            )}
-            {raceModeActive && hud.map && !garageOpen && !sceneOnly && (
-                <Minimap
+            {raceModeActive && !sceneOnly && (
+                <LiveHud
+                    garageOpen={garageOpen}
                     outline={trackOutline}
-                    bounds={hud.sectors?.bounds || []}
-                    x={hud.map.x}
-                    z={hud.map.z}
-                    heading={hud.map.heading}
-                    remotes={hud.map.remotes}
+                    bestDrift={driftBoard[0]?.score || 0}
                 />
-            )}
-            {raceModeActive && !garageOpen && !sceneOnly && hud.track === 'drift' && hud.drift && (
-                <DriftHud drift={hud.drift} best={driftBoard[0]?.score || 0} />
             )}
             {raceModeActive && (
                 <LapResultBanner hidden={trackState.track !== 'ring' || sceneOnly || garageOpen} />
@@ -1435,9 +1356,7 @@ const App = () => {
             )}
             {raceModeActive && trackState.track === 'ring' && !sceneOnly && (
                 <div className="race-hud" data-prevent-click>
-                    {hud.race && !(hud.race.entered && hud.race.phase === 'finished') && (
-                        <RaceStandings race={hud.race} />
-                    )}
+                    <LiveStandings />
 
                     <div className="race-hud-board">
                         <h4 className="race-board-head">
@@ -1645,12 +1564,12 @@ const App = () => {
                     track={trackState.track}
                     building={trackState.building}
                     carId={selectedCar}
-                    bestLapMs={hud.bestLapMs || 0}
+                    bestLapMs={bestLapMs}
                     driftBoard={driftBoard}
                     multiplayer={multiplayer}
                     multiplayerBusy={multiplayerBusy}
                     lobbyCodeCopyState={lobbyCodeCopyState}
-                    race={hud.race || null}
+                    race={menuRace}
                     inLobbyRace={inLobbyRace}
                     volume={volume}
                     muted={muted}

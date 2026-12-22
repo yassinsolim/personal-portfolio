@@ -1,3 +1,4 @@
+import type { GlassZone } from '../../Utils/CarFinish';
 import * as THREE from 'three';
 import {
     bodyProfile,
@@ -12,12 +13,12 @@ import {
 
 export const STEERING_SPIN = 'race-steering-spin';
 export const CABIN = 'race-cabin';
-// the most a tinted pane hides from inside (Utils/CarFinish.ts tints them
-// for the look from outside, the windscreen lighter than the rest)
-export type GlassZone = 'windshield' | 'surround';
+// the most a pane hides from inside (Utils/CarFinish.ts tints them for the
+// look from outside). models stack two panes, so what the driver looks
+// through is darker than these
 export const COCKPIT_GLASS_OPACITY: Record<GlassZone, number> = {
     windshield: 0.12,
-    surround: 0.45,
+    surround: 0.2,
 };
 
 type Vec3 = [number, number, number];
@@ -38,9 +39,12 @@ type WheelCut = {
 // per car: the driver's eyes, and the steering wheel by node name (the node
 // or one above it) or material for the models that keep it apart, or cut
 // from the cabin. measured from each model and set by hand, so nothing is
-// worked out from the body when a car loads. solid is cabin materials the
-// model blends though they're solid (their alpha only cuts out decals):
-// blended parts don't hide each other by depth, which shows from the seat
+// worked out from the body when a car loads. the eyes sit where the sight
+// line clears the dash by 6 degrees or more (the road from about 10 m out)
+// with the most room under the windscreen's header, nothing nearer than 15 cm.
+// solid is cabin materials the model blends though they're solid (their alpha
+// only cuts out decals): blended parts don't hide each other by depth, which
+// shows from the seat
 const COCKPITS: Record<
     string,
     {
@@ -52,7 +56,7 @@ const COCKPITS: Record<
     }
 > = {
     'amg-one': {
-        eye: [0.332, 0.578, 0.145],
+        eye: [0.332, 0.553, 0.265],
         cut: {
             center: [0.332, 0.343, 0.595],
             axis: [0, 0.233, -0.972],
@@ -74,11 +78,11 @@ const COCKPITS: Record<
         solid: /InteriorA/,
     },
     'amg-c63s-coupe': {
-        eye: [0.346, 0.816, -0.28],
+        eye: [0.346, 0.816, -0.22],
         node: /SteeringWheel_\d+$/,
     },
     'aston-martin-valkyrie': {
-        eye: [0.225, 0.532, 0.365],
+        eye: [0.225, 0.462, 0.515],
         cut: {
             center: [0.225, 0.278, 0.815],
             axis: [0.078, 0.1, -0.99],
@@ -87,13 +91,13 @@ const COCKPITS: Record<
             material: /_int|alcantara|black1|lcd_digital|stro4ka|badge/,
         },
     },
-    'bmw-e92-m3': { eye: [0.362, 0.775, -0.25], node: /^e92_steer_m3$/ },
+    'bmw-e92-m3': { eye: [0.362, 0.75, -0.19], node: /^e92_steer_m3$/ },
     'bmw-f82-m4': {
-        eye: [0.357, 0.842, -0.236],
+        eye: [0.357, 0.842, -0.176],
         node: /^ARm4_steer_(carbon|stick_msport)$/,
     },
     'bmw-f90-m5-competition': {
-        eye: [0.398, 0.865, -0.287],
+        eye: [0.398, 0.865, -0.227],
         cut: {
             center: [0.398, 0.608, 0.163],
             axis: [0.004, 0.39, -0.92],
@@ -103,7 +107,7 @@ const COCKPITS: Record<
         },
     },
     'bmw-m8-competition-coupe': {
-        eye: [0.395, 0.803, -0.34],
+        eye: [0.395, 0.803, -0.28],
         cut: {
             center: [0.395, 0.544, 0.11],
             axis: [0, 0.352, -0.936],
@@ -113,7 +117,7 @@ const COCKPITS: Record<
         },
     },
     'bugatti-chiron-super-sport': {
-        eye: [0.392, 0.656, 0.31],
+        eye: [0.392, 0.656, 0.37],
         cut: {
             center: [0.392, 0.395, 0.76],
             axis: [0, 0.292, -0.957],
@@ -124,7 +128,7 @@ const COCKPITS: Record<
         solid: /InteriorB/,
     },
     'ferrari-laferrari': {
-        eye: [0.324, 0.618, 0.286],
+        eye: [0.324, 0.568, 0.346],
         cut: {
             center: [0.324, 0.357, 0.736],
             axis: [0, 0.291, -0.957],
@@ -134,7 +138,7 @@ const COCKPITS: Record<
         },
     },
     'ferrari-sf90-stradale': {
-        eye: [0.342, 0.645, 0.171],
+        eye: [0.342, 0.62, 0.231],
         cut: {
             center: [0.342, 0.383, 0.621],
             axis: [0, 0.23, -0.973],
@@ -144,16 +148,16 @@ const COCKPITS: Record<
         },
     },
     'koenigsegg-jesko': {
-        eye: [0.315, 0.628, 0.241],
+        eye: [0.315, 0.593, 0.421],
         node: /INT_STEERING_WHEEL/,
     },
     'lamborghini-aventador-s': {
-        eye: [0.372, 0.657, 0.19],
+        eye: [0.372, 0.627, 0.35],
         node: /SteeringWheel5/,
         solid: /^LamboM_Interior/,
     },
     'lamborghini-huracan': {
-        eye: [0.359, 0.612, 0.216],
+        eye: [0.359, 0.587, 0.366],
         cut: {
             center: [0.359, 0.352, 0.666],
             axis: [0, 0.31, -0.951],
@@ -162,9 +166,9 @@ const COCKPITS: Record<
             material: /InteriorA|InteriorTilling|Badge/,
         },
     },
-    'mclaren-p1': { eye: [0.318, 0.637, 0.336], node: /^STEER_HR$/ },
+    'mclaren-p1': { eye: [0.318, 0.612, 0.396], node: /^STEER_HR$/ },
     'mclaren-senna': {
-        eye: [0.317, 0.612, 0.378],
+        eye: [0.317, 0.587, 0.438],
         cut: {
             center: [0.317, 0.35, 0.828],
             axis: [0, 0.22, -0.975],
@@ -174,7 +178,7 @@ const COCKPITS: Record<
         },
     },
     'mercedes-gt63s-edition-one': {
-        eye: [0.388, 0.815, -0.311],
+        eye: [0.388, 0.845, -0.251],
         cut: {
             center: [0.388, 0.561, 0.139],
             axis: [0, 0.454, -0.891],
@@ -185,11 +189,11 @@ const COCKPITS: Record<
         },
     },
     'pagani-huayra': {
-        eye: [0.319, 0.574, 0.318],
+        eye: [0.319, 0.574, 0.438],
         material: /^PAG_HUAYRA_SW$/,
     },
     'porsche-918-spyder': {
-        eye: [0.334, 0.613, 0.205],
+        eye: [0.334, 0.613, 0.265],
         cut: {
             center: [0.334, 0.352, 0.655],
             axis: [0, 0.258, -0.966],
@@ -209,7 +213,7 @@ const COCKPITS: Record<
         },
     },
     'toyota-supra-mk4': {
-        eye: [0.341, 0.71, -0.41],
+        eye: [0.341, 0.71, -0.35],
         node: /^Animate_SteeringWheel/,
     },
 };

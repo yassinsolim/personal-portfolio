@@ -8,7 +8,9 @@
 //   node scripts/race-playtest.mjs --url ... --mobile   (landscape phone emulation, touch ui)
 //
 // headless chromium on macos can't reach 127.0.0.1, so serve on the lan ip.
-// fps is only meaningful headed on the real gpu (angle metal).
+// fps is only meaningful headed on the real gpu (angle metal, d3d11 on
+// windows). --uncapped drops the vsync cap, so frame times compare builds on
+// a machine that's faster than its display.
 
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -46,6 +48,8 @@ const kd = Number(opt('kd', 0.9));
 //   --cpu-throttle 4  devtools cpu slowdown factor
 const swgl = Boolean(opt('swgl', false));
 const cpuThrottle = Number(opt('cpu-throttle', 1));
+const uncapped = Boolean(opt('uncapped', false));
+const windows = process.platform === 'win32';
 
 fs.mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,10 +67,9 @@ const log = (...a) => console.log('[playtest]', ...a);
 // this repo's playwright version
 const findChromium = () => {
     if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-    const cache = path.join(
-        process.env.HOME || '',
-        'Library/Caches/ms-playwright'
-    );
+    const cache = windows
+        ? path.join(process.env.LOCALAPPDATA || '', 'ms-playwright')
+        : path.join(process.env.HOME || '', 'Library/Caches/ms-playwright');
     if (!fs.existsSync(cache)) return undefined;
     const dirs = fs
         .readdirSync(cache)
@@ -76,7 +79,9 @@ const findChromium = () => {
         const exe = path.join(
             cache,
             dir,
-            'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+            windows
+                ? 'chrome-win64/chrome.exe'
+                : 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
         );
         if (fs.existsSync(exe)) return exe;
     }
@@ -87,8 +92,9 @@ const browser = await chromium.launch({
     headless,
     executablePath: findChromium(),
     args: [
-        swgl ? '--use-angle=swiftshader' : '--use-angle=metal',
+        `--use-angle=${swgl ? 'swiftshader' : windows ? 'd3d11' : 'metal'}`,
         ...(swgl ? ['--enable-unsafe-swiftshader'] : []),
+        ...(uncapped ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
         '--ignore-gpu-blocklist',
         '--enable-gpu-rasterization',
         '--autoplay-policy=no-user-gesture-required',
@@ -99,6 +105,8 @@ const browser = await chromium.launch({
     ],
 });
 const context = await browser.newContext({
+    // scripts/perf/serve-build.mjs signs its own certificate
+    ignoreHTTPSErrors: true,
     viewport: { width, height },
     deviceScaleFactor: dpr,
     isMobile: mobile,
@@ -224,6 +232,13 @@ const raceBytes = await page.evaluate(
     clickAt
 );
 log(`race ready ${Math.round(raceReadyMs - clickAt)} ms after Play Solo`);
+
+// a first visit picks a driver name before it can drive
+const nameCard = page.getByRole('button', { name: /^Drive$/ });
+if (await nameCard.count()) {
+    await nameCard.click();
+    await nameCard.waitFor({ state: 'hidden' });
+}
 
 // lock the pointer like a player would
 if (!mobile) {
@@ -450,6 +465,20 @@ const releaseAll = async () => {
     for (const code of [...held.keys()]) await setKey(code, false);
 };
 
+// --cpu-profile: v8's cpu and allocation samples of the drive, for devtools
+// (drive.cpuprofile, drive.heapprofile). build with
+// `npm run build -- --no-optimization-minimize` to see function names
+const profiler = opt('cpu-profile', false) ? await context.newCDPSession(page) : null;
+if (profiler) {
+    await profiler.send('Profiler.enable');
+    await profiler.send('Profiler.setSamplingInterval', { interval: 200 });
+    await profiler.send('HeapProfiler.startSampling', {
+        samplingInterval: 8192,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+    });
+    await profiler.send('Profiler.start');
+}
 await page.evaluate(() => (window.__sampling = true));
 const start = Date.now();
 let nextShot = 3;
@@ -513,6 +542,12 @@ while (Date.now() - start < seconds * 1000) {
 }
 await releaseAll();
 
+if (profiler) {
+    const { profile } = await profiler.send('Profiler.stop');
+    const heap = await profiler.send('HeapProfiler.stopSampling');
+    fs.writeFileSync(path.join(outDir, 'drive.cpuprofile'), JSON.stringify(profile));
+    fs.writeFileSync(path.join(outDir, 'drive.heapprofile'), JSON.stringify(heap.profile));
+}
 const perf = await page.evaluate(() => {
     window.__sampling = false;
     clearInterval(window.__sampleTimer);
