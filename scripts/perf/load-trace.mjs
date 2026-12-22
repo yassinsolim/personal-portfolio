@@ -14,8 +14,10 @@
 // headless chromium 149 renders on the real gpu (angle metal), and on macos
 // it can't reach 127.0.0.1, so serve on the lan ip (serve-build.mjs).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { raceOutcome, raceTimes } from './race-times.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -32,9 +34,9 @@ const hoverMs = Number(arg('hover-ms', '600'));
 const label = arg('label', new URL(baseUrl).host);
 const out = arg('out', '');
 const settleMs = Number(arg('settle-ms', '4000'));
-const executablePath =
-    process.env.CHROMIUM_PATH ||
-    `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+// playwright's own chromium unless one is given, or the mac's is there
+const macChromium = `${os.homedir()}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync(macChromium) ? macChromium : undefined);
 
 // lighthouse's throttling numbers, applied rather than simulated
 const PROFILES = {
@@ -418,31 +420,21 @@ const measureRace = async (page, net) => {
     await page.mouse.down();
     const clickAt = await page.evaluate(() => performance.now());
     await page.mouse.up();
-    let error = null;
-    try {
-        await waitForEvent(page, 'race:lobbyChoice', 90000);
-    } catch {
-        error = 'race:lobbyChoice never fired';
-    }
+    const outcome = await page
+        .waitForFunction(raceOutcome, clickSince, { timeout: 90000 })
+        .then((handle) => handle.jsonValue())
+        .catch(() => null);
+    const error =
+        outcome === 'driving' ? null : outcome === 'failed' ? 'the race failed to load' : 'the race never started';
     await page.waitForTimeout(1500);
     const perf = await page.evaluate(() => window.__perf);
-    const active = eventTime(perf, 'raceMode:changed', (d) => d && d.active === true);
-    const markAt = (name) => perf.marks.find((m) => m.name === name && m.t >= clickSince)?.t ?? null;
-    const reveal = eventTime(perf, 'race:transitionReveal') ?? markAt('race-transition:reveal');
-    const choice = eventTime(perf, 'race:lobbyChoice');
-    const phases = Object.fromEntries(
-        perf.marks.filter((m) => m.t >= clickSince).map((m) => [m.name, Math.round(m.t - clickAt)])
-    );
     const tasks = perf.longtasks.filter((t) => t.start >= hoverAt);
     const list = net.list(before);
     return {
         error,
         aim: { first: point, again: onCar, ...aim },
         hoverMs,
-        clickToActive: active !== null ? Math.round(active - clickAt) : null,
-        clickToReveal: reveal !== null ? Math.round(reveal - clickAt) : null,
-        clickToDrive: choice !== null ? Math.round(choice - clickAt) : null,
-        phases,
+        ...raceTimes(perf, clickAt, clickSince),
         longtasks: tasks.length,
         longestTask: Math.round(Math.max(0, ...tasks.map((t) => t.duration))),
         blockingMs: Math.round(tasks.reduce((s, t) => s + Math.max(0, t.duration - 50), 0)),
