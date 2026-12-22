@@ -663,7 +663,7 @@ export default class RaceVisuals {
 
     private drawForUpload(batch: THREE.Mesh[], camera: THREE.Camera) {
         const gl = this.application.renderer.instance;
-        const settings = settingsFor(this.getPreset(), this.tier);
+        const settings = this.wantedSettings();
         const lights = [this.atmosphere.sun, this.atmosphere.hemi];
         batch.forEach((mesh) => mesh.layers.enable(UPLOAD_LAYER));
         lights.forEach((light) => light.layers.enable(UPLOAD_LAYER));
@@ -718,7 +718,7 @@ export default class RaceVisuals {
 
     // the resolution cap race mode will draw with
     maxPixelRatio() {
-        return settingsFor(this.getPreset(), this.tier).maxPixelRatio;
+        return this.wantedSettings().maxPixelRatio;
     }
 
     ensurePost() {

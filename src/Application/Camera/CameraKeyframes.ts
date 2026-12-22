@@ -160,13 +160,12 @@ export class DeskKeyframe extends CameraKeyframeInstance {
         const fit = CLUSTER_WIDTH / 2 / (halfFovTan * getAspect(this.sizes)) / 0.9;
         const distance = Math.max(direction.length(), fit);
         direction.setLength(distance);
-        this.position
-            .copy(DESK_FOCAL)
-            .add(direction)
-            .add(new THREE.Vector3(this.offset.x * 260, -this.offset.y * 160, 0));
-        this.focalPoint
-            .copy(DESK_FOCAL)
-            .add(new THREE.Vector3(this.offset.x * 380, -this.offset.y * 220, 0));
+        this.position.copy(DESK_FOCAL).add(direction);
+        this.position.x += this.offset.x * 260;
+        this.position.y -= this.offset.y * 160;
+        this.focalPoint.copy(DESK_FOCAL);
+        this.focalPoint.x += this.offset.x * 380;
+        this.focalPoint.y -= this.offset.y * 220;
     }
 }
 

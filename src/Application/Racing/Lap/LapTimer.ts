@@ -154,6 +154,15 @@ export default class LapTimer {
             }
         }
 
+        // the line is the last sample and the first. from the line on it's the
+        // first, or a new lap's first meters would read as its end
+        if (
+            bestIndex === count - 1 &&
+            position.clone().sub(this.startPoint).dot(this.startNormal) >= 0
+        ) {
+            bestIndex = 0;
+        }
+
         this.previousClosestIndex = bestIndex;
         return bestIndex;
     }

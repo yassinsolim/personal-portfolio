@@ -385,8 +385,9 @@ export default class CarAudio {
         this.wantedEngine = wanted;
         const context = this.context;
         if (!context || !this.engineBus) return;
-        if (this.voiceKey === key && this.voice) return;
+        // first, so going back to the car that's playing drops a load still out
         const serial = ++this.loadSerial;
+        if (this.voiceKey === key && this.voice) return;
         const bank = await this.banks.load(context, bankOf(wanted.sound));
         if (serial !== this.loadSerial || !bank || !this.engineBus) {
             if (!bank) this.lastError = `no audio for ${wanted.sound}`;

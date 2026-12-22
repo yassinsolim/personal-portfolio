@@ -68,8 +68,21 @@ export type RewindFrame = {
     extra: Record<string, Fields>;
 };
 
-// the reset counter tells the lap clock to start again, it stays as it is
-const skipVehicle = (key: string) => key.startsWith('tmp') || key === 'startResets';
+// the reset counter tells the lap clock to start again, it stays as it is.
+// what's measured off the car's model isn't driving either: a frame from
+// before the model or a tune came in would undo it
+const MODEL_FIELDS = new Set([
+    'wheelRig',
+    'frontWheelRig',
+    'rearWheelRig',
+    'wheelRadius',
+    'rideHeight',
+    'bodyRadius',
+    'bodySize',
+    'cheapMaterials',
+]);
+const skipVehicle = (key: string) =>
+    key.startsWith('tmp') || key === 'startResets' || MODEL_FIELDS.has(key);
 
 export const captureVehicle = (
     vehicle: RaceVehicle,

@@ -105,9 +105,9 @@ export default class AudioBank {
         return promise;
     }
 
-    async fetchBank(context: BaseAudioContext, id: string): Promise<AudioBankData | null> {
+    async fetchBank(context: BaseAudioContext, id: string): Promise<AudioBankData> {
         const response = await fetch(assetUrl(`${this.base}${id}.json`));
-        if (!response.ok) return null;
+        if (!response.ok) throw new Error(`${id}.json: ${response.status}`);
         const manifest = (await response.json()) as BankManifest;
         let lastError: unknown = null;
         for (const format of getFormatOrder()) {

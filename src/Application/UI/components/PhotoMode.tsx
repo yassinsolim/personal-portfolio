@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import eventBus from '../EventBus';
+import { createDrag } from '../drag';
 
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
 
@@ -7,7 +8,9 @@ const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
 // moves around the car, scroll (or the triggers) zooms, wasd (or the left
 // stick) moves the view, and the saved png is just the frame, no hud
 const PhotoMode = () => {
-    const drag = useRef<{ x: number; y: number } | null>(null);
+    const [drag] = useState(() =>
+        createDrag((dx, dy) => eventBus.dispatch('race:photoOrbit', { dx, dy }))
+    );
     const [fov, setFov] = useState(50);
     const [saved, setSaved] = useState(false);
 
@@ -83,21 +86,7 @@ const PhotoMode = () => {
         <div
             className="race-photo"
             data-prevent-click
-            onPointerDown={(e) => {
-                drag.current = { x: e.clientX, y: e.clientY };
-                (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-            }}
-            onPointerMove={(e) => {
-                if (!drag.current) return;
-                eventBus.dispatch('race:photoOrbit', {
-                    dx: e.clientX - drag.current.x,
-                    dy: e.clientY - drag.current.y,
-                });
-                drag.current = { x: e.clientX, y: e.clientY };
-            }}
-            onPointerUp={() => {
-                drag.current = null;
-            }}
+            {...drag}
             onWheel={(e) => {
                 eventBus.dispatch('race:photoZoom', { delta: e.deltaY });
             }}

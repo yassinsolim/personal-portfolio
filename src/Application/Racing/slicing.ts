@@ -28,13 +28,23 @@ export function afterFrame() {
     }
     const port = channel.port2;
     return new Promise<void>((resolve) => {
+        let frame = 0;
         const run = () => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            cancelAnimationFrame(frame);
             waiting.push(resolve);
             port.postMessage(0);
         };
-        // frames stop in a hidden tab, the build shouldn't
+        const onVisibility = () => {
+            if (document.hidden) run();
+        };
+        // frames stop in a hidden tab, the build shouldn't: hidden already or
+        // while waiting for this one
         if (document.hidden) run();
-        else requestAnimationFrame(run);
+        else {
+            document.addEventListener('visibilitychange', onVisibility);
+            frame = requestAnimationFrame(run);
+        }
     });
 }
 

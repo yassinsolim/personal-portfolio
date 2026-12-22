@@ -72,6 +72,8 @@ const fragmentShader = /* glsl */ `
         // brighter toward the top of the puff, like it catches the sky
         vec3 color = vColor * uLight * mix(0.72, 1.08, vUv.y);
         gl_FragColor = vec4(color, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
     }
 `;
 
