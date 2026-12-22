@@ -101,8 +101,9 @@ function* placing(
         2,
         Math.round(target / (samples / 2) / 2 / 0.55)
     );
-    let placed = 0;
-    for (let i = 0; i < samples && placed < target; i += 2) {
+    // target sets the spacing, not a cap: stopping at it left the end of the
+    // lap bare
+    for (let i = 0; i < samples; i += 2) {
         if (i % 512 === 0) yield 'forest:place';
         const px = points[i * 3];
         const pz = points[i * 3 + 2];
@@ -141,7 +142,6 @@ function* placing(
                     tint: random(),
                     kind: kind * VARIANTS + Math.floor(random() * VARIANTS),
                 });
-                placed++;
             }
         }
     }

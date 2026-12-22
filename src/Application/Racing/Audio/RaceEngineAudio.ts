@@ -26,12 +26,17 @@ type EngineTelemetry = {
     engine?: EngineSound;
 };
 
+// the same keys as App.tsx
+const VOLUME_KEY = 'yassinverse:masterVolume';
+const MUTE_KEY = 'yassinverse:muted';
+
 export default class RaceEngineAudio {
     carAudio: CarAudio;
     raceActive: boolean;
 
     constructor() {
         this.carAudio = new CarAudio();
+        this.applySavedSound();
         this.raceActive = false;
 
         UIEventBus.on('muteToggle', (muted: boolean) => {
@@ -48,6 +53,22 @@ export default class RaceEngineAudio {
         UIEventBus.on('race:restartLap', () => {
             this.carAudio.resetMotion();
         });
+    }
+
+    // the ui announces its saved volume and mute when it mounts, which is
+    // before this exists, so read what it saved
+    applySavedSound() {
+        try {
+            const volume = window.localStorage.getItem(VOLUME_KEY);
+            if (volume && Number.isFinite(Number(volume))) {
+                this.carAudio.setVolume(Number(volume));
+            }
+            this.carAudio.setMuted(
+                window.localStorage.getItem(MUTE_KEY) === '1'
+            );
+        } catch {
+            // storage blocked: the defaults stand
+        }
     }
 
     setRaceActive(active: boolean) {

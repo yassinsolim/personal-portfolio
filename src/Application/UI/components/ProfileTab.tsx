@@ -69,7 +69,8 @@ const ProfileTab = ({
     const [confirming, setConfirming] = useState(false);
     // a name someone else races under, worked out a moment after typing
     const [taken, setTaken] = useState<string | null>(null);
-    const modded = useMemo(() => new Set(Object.keys(deviceGarage(null))), []);
+    // signing in brings the player's setups over
+    const modded = useMemo(() => new Set(Object.keys(deviceGarage(null))), [playerId]);
     const car = draft.car || drivenCar;
     const shownName = cleanText(name, MAX_DRIVER_NAME) || 'Driver';
     const canView = Boolean(playerId);

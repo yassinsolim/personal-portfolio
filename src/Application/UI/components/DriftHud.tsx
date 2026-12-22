@@ -40,10 +40,10 @@ const RESULT: Record<string, (score: number) => string> = {
     empty: () => 'No drift points that lap',
 };
 
+// tenths, rounded down like the other times: rounding up can read 1:60.0
 const lapTime = (ms: number) => {
-    const minutes = Math.floor(ms / 60000);
-    const seconds = (ms % 60000) / 1000;
-    return `${minutes}:${seconds.toFixed(1).padStart(4, '0')}`;
+    const tenths = Math.floor(ms / 100);
+    return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}`;
 };
 
 // the drift park's score: the run's total, the chain building under it with
@@ -53,16 +53,19 @@ const DriftHud = ({ drift, best }: { drift: DriftHudState; best: number }) => {
     const key = drift.event ? `${drift.event.kind}:${drift.event.at}` : '';
     const [result, setResult] = useState<DriftHudState['result']>(null);
     const resultKey = drift.result ? `${drift.result.kind}:${drift.result.at}` : '';
+    // coming back from the garage or photo mode mounts this again: what it
+    // finds then was already shown
+    const [seen] = useState({ key, resultKey });
 
     useEffect(() => {
-        if (!drift.event) return;
+        if (!drift.event || key === seen.key) return;
         setFlash(drift.event);
         const timer = window.setTimeout(() => setFlash(null), FLASH_MS);
         return () => window.clearTimeout(timer);
     }, [key]);
 
     useEffect(() => {
-        if (!drift.result) return;
+        if (!drift.result || resultKey === seen.resultKey) return;
         setResult(drift.result);
         const timer = window.setTimeout(() => setResult(null), RESULT_MS);
         return () => window.clearTimeout(timer);

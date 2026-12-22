@@ -400,7 +400,8 @@ export const openNames = () => [
 export const resolveOpen = (name: string): OpenTarget | null => {
     const key = squash(name);
     if (!key) return null;
-    if (APPS[key]) return APPS[key];
+    // own names only: typing "constructor" would find Object's
+    if (Object.prototype.hasOwnProperty.call(APPS, key)) return APPS[key];
     for (const alias of Object.keys(APPS)) {
         if (squash(APPS[alias].app) === key) return APPS[alias];
     }

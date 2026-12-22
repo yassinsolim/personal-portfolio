@@ -107,3 +107,5 @@ if (out) {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, JSON.stringify({ summary, results }, null, 1));
 }
+// a failed run is only a line in the log above
+if (results.length < runs) process.exitCode = 1;
