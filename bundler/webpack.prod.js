@@ -13,6 +13,21 @@ module.exports = merge(
     {
         mode: 'production',
         devtool: false,
+        // three and react change far less often than the site, so a deploy
+        // leaves them in a returning visitor's cache. initial chunks only: a
+        // lazy chunk keeps the libraries only it uses
+        optimization: {
+            splitChunks: {
+                cacheGroups: {
+                    vendor: {
+                        test: /[\\/]node_modules[\\/](three|react|react-dom|scheduler)[\\/]/,
+                        name: 'vendor',
+                        chunks: 'initial',
+                        enforce: true,
+                    },
+                },
+            },
+        },
         plugins:
         [
             new CleanWebpackPlugin(),
