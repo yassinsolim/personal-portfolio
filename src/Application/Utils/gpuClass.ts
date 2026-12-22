@@ -32,12 +32,13 @@ const SOFTWARE =
     /swiftshader|llvmpipe|softpipe|lavapipe|software|microsoft basic render|mesa offscreen|virgl|vmware svga|parallels/i;
 const MOBILE =
     /mali|adreno|powervr|videocore|tegra|apple a\d|samsung xclipse|immortalis/i;
-// every intel part is an igpu except the arc a-series cards
-const INTEL_DISCRETE = /arc\(tm\) a\d{3}|arc a\d{3}/i;
+// every intel part is an igpu except the arc a-series cards and the b570 and
+// b580 (the other b names, b390 and the like, are igpus)
+const INTEL_DISCRETE = /arc(?:\(tm\))? (?:a\d{3}|b5[78]0)\b/i;
 // ryzen apus say "radeon(tm) graphics", "radeon vega 8 graphics", "radeon
-// 780m"; the old ones "radeon r7 graphics"
+// 780m"; the old ones "radeon r7 graphics". any of them can carry the (tm)
 const AMD_INTEGRATED =
-    /radeon(?:\(tm\))? graphics|radeon vega \d* ?graphics|vega \d+ graphics|radeon \d{3}m\b|radeon r[2-7] graphics|radeon hd \d{4}[dg]\b/i;
+    /radeon(?: ?\(tm\))? (?:graphics|vega \d* ?graphics|\d{3}m\b|r[2-7] graphics|hd \d{4}[dg]\b)|vega \d+ graphics/i;
 const NVIDIA_LOW =
     /geforce (?:mx ?\d+|gt ?\d+|\d{3}mx?\b|gtx? ?[4-7]\d0m?\b)|quadro [kmp]\d{3,4}m?\b|quadro nvs|nvidia t[56]00\b/i;
 // firefox hands out a few fixed stand ins instead of the real name, the

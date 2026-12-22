@@ -70,7 +70,9 @@ export default class GhostReplay {
     solid = false;
     playbackDurationMs: number;
     bestLapTimeMs: number;
+    // the car of the stored best lap, and of the lap being recorded
     carId: string;
+    recordingCarId: string;
     lastSampleAtMs: number;
     externalReplay: GhostLapReplay | null;
     lastCompletedLapReplay: GhostLapReplay | null;
@@ -80,6 +82,9 @@ export default class GhostReplay {
     ghostForward: THREE.Vector3;
     ghostSide: THREE.Vector3;
     ghostBasis: THREE.Matrix4;
+    sampleFrom = new THREE.Quaternion();
+    sampleTo = new THREE.Quaternion();
+    sampleRotation = new THREE.Quaternion();
 
     constructor(
         parent: THREE.Object3D,
@@ -124,6 +129,7 @@ export default class GhostReplay {
         this.playbackDurationMs = 0;
         this.bestLapTimeMs = 0;
         this.carId = 'unknown';
+        this.recordingCarId = 'unknown';
         this.lastSampleAtMs = -Infinity;
         this.externalReplay = null;
         this.lastCompletedLapReplay = null;
@@ -193,10 +199,6 @@ export default class GhostReplay {
             return;
         }
 
-        if (!this.externalReplay && telemetry.carId && telemetry.carId !== this.carId) {
-            this.setGhostCar(telemetry.carId);
-        }
-
         this.lastSampleAtMs = nowMs;
         const t = nowMs - this.lapStartMs;
         const sample: GhostSample = {
@@ -211,7 +213,7 @@ export default class GhostReplay {
         };
         this.recordingSamples.push(sample);
         this.compactRecordingSamples();
-        this.carId = telemetry.carId;
+        this.recordingCarId = telemetry.carId;
     }
 
     compactRecordingSamples() {
@@ -256,7 +258,7 @@ export default class GhostReplay {
         if (valid && this.recordingSamples.length >= 8) {
             this.lastCompletedLapReplay = {
                 lapTimeMs,
-                carId: this.carId,
+                carId: this.recordingCarId,
                 samples: this.recordingSamples.map((sample) => ({ ...sample })),
             };
         } else {
@@ -275,6 +277,7 @@ export default class GhostReplay {
         }
 
         this.bestLapTimeMs = lapTimeMs;
+        this.carId = this.recordingCarId;
         this.playbackSamples = [...this.recordingSamples];
         this.playbackDurationMs =
             this.playbackSamples[this.playbackSamples.length - 1]?.t || lapTimeMs;
@@ -578,9 +581,13 @@ export default class GhostReplay {
     sampleAt(timeMs: number, samples: GhostSample[]) {
         if (samples.length < 2) return null;
 
+        // the first sample the next one is at or past the time
         let i = 0;
-        for (; i < samples.length - 1; i++) {
-            if (samples[i + 1].t >= timeMs) break;
+        let high = samples.length - 1;
+        while (i < high) {
+            const middle = (i + high) >> 1;
+            if (samples[middle + 1].t >= timeMs) high = middle;
+            else i = middle + 1;
         }
 
         const a = samples[i];
@@ -590,9 +597,11 @@ export default class GhostReplay {
         if (a.t === b.t) return a;
 
         const alpha = (timeMs - a.t) / (b.t - a.t);
-        const qA = new THREE.Quaternion(a.qx, a.qy, a.qz, a.qw);
-        const qB = new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw);
-        const q = new THREE.Quaternion().slerpQuaternions(qA, qB, alpha);
+        const q = this.sampleRotation.slerpQuaternions(
+            this.sampleFrom.set(a.qx, a.qy, a.qz, a.qw),
+            this.sampleTo.set(b.qx, b.qy, b.qz, b.qw),
+            alpha
+        );
 
         return {
             x: THREE.MathUtils.lerp(a.x, b.x, alpha),

@@ -259,8 +259,8 @@ export default class CarCollisions {
             const ny = hit.nx * cos - hit.nz * sin;
             const own = physics.pointVelocity(pointX, pointY);
             // the other car's velocity at the contact, in this body frame
-            const ox = remote.vx - remote.yawRate * (pz - remote.z);
-            const oz = remote.vz + remote.yawRate * (px - remote.x);
+            const ox = remote.vx + remote.yawRate * (pz - remote.z);
+            const oz = remote.vz - remote.yawRate * (px - remote.x);
             const otherX = ox * sin + oz * cos;
             const otherY = ox * cos - oz * sin;
             const relVX = own.x - otherX;
