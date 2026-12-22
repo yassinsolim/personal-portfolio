@@ -1,31 +1,19 @@
-const getWebGLContext = () => {
-    const canvas = document.createElement('canvas');
+let available = false;
 
-    return (
-        canvas.getContext('webgl2') ||
-        canvas.getContext('webgl') ||
-        canvas.getContext('experimental-webgl')
-    );
-};
-
+// webgl2 only: three has no webgl1 renderer. asked a few times while loading,
+// so a yes is kept and the probe's context is let go
 const isWebGLAvailable = (): boolean => {
-    if (typeof window === 'undefined') {
-        return false;
-    }
-
-    const hasWebGLContext =
-        typeof WebGLRenderingContext !== 'undefined' ||
-        typeof WebGL2RenderingContext !== 'undefined';
-
-    if (!hasWebGLContext) {
-        return false;
-    }
+    if (available) return true;
+    if (typeof window === 'undefined') return false;
 
     try {
-        return !!getWebGLContext();
+        const context = document.createElement('canvas').getContext('webgl2');
+        available = Boolean(context);
+        context?.getExtension('WEBGL_lose_context')?.loseContext();
     } catch (error) {
         return false;
     }
+    return available;
 };
 
 export { isWebGLAvailable };
