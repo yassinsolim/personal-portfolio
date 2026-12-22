@@ -98,6 +98,43 @@ test('riding along a wall bleeds speed, whatever the step rate', () => {
     assert.ok(kph(brush) > 190, `a light brush left ${kph(brush).toFixed(0)} km/h`);
 });
 
+test('a driver who hits a wall at 15 degrees steers off it and drives on', () => {
+    for (const id of ['bmw-e92-m3', 'toyota-crown-platinum', 'mclaren-senna']) {
+        const car = makeCar(150, id);
+        car.yaw = (15 * Math.PI) / 180;
+        // meters left of the wall's face, for the car's center
+        let x = -2;
+        let turned = 0;
+        let lastTouch = 0;
+        let early = 0;
+        for (let t = 0; t < 4; t += DT) {
+            // steers for 6 degrees away from the wall until it's 3 m off it
+            const goal = x > -3 ? -0.1 : 0;
+            const steer = Math.max(-1, Math.min(1, (goal - car.yaw) * 4));
+            car.step(DT, { throttle: 1, brake: 0, handbrake: 0, steer }, ASPHALT, steer);
+            x += car.displacementX;
+            const sin = Math.sin(car.yaw);
+            const cos = Math.cos(car.yaw);
+            const corners = [2.2, -2.2].flatMap((cx) => [0.9, -0.9].map((cy) => [cx, cy]));
+            const reach = ([cx, cy]) => x + cx * sin + cy * cos;
+            const [cx, cy] = corners.reduce((a, b) => (reach(b) > reach(a) ? b : a));
+            const deep = reach([cx, cy]);
+            if (deep > 0) {
+                x -= deep;
+                car.wallContact(cx, cy, -sin, -cos);
+                lastTouch = t;
+            }
+            turned = Math.max(turned, Math.abs(car.yaw));
+            if (t < 1) early = kph(car);
+        }
+        assert.ok(lastTouch > 0, `${id} never reached the wall`);
+        assert.ok(early > 75, `${id} was down to ${early.toFixed(0)} km/h a second in`);
+        assert.ok(lastTouch < 2, `${id} was still on the wall after ${lastTouch.toFixed(1)} s`);
+        assert.ok(turned < 0.8, `${id} swung ${((turned * 180) / Math.PI).toFixed(0)} degrees round`);
+        assert.ok(car.vx * 3.6 > 110, `${id} was doing ${(car.vx * 3.6).toFixed(0)} km/h after 4 s`);
+    }
+});
+
 test('grass grip is patchy, always well under the road, and changes smoothly', () => {
     let min = Infinity;
     let max = -Infinity;
@@ -154,7 +191,7 @@ test('two wheels on the grass at full throttle do not drag the car into the wall
         grip: [grass, 1, grass, 1],
         drag: [SURFACE_DRAG.grass, 0, SURFACE_DRAG.grass, 0],
     };
-    // the verge is 3.5 m wide. a mild car, all wheel drive, and the wildest
+    // it was 7 m and more. a mild car, all wheel drive, and the wildest
     for (const id of ['bmw-e92-m3', 'toyota-crown-platinum', 'mclaren-senna']) {
         const car = makeCar(120, id);
         let sideways = 0;

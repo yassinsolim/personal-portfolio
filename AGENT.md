@@ -203,9 +203,11 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   the speed at 1 degree, 13% at 5, 24% at 10, 62% at 30 and nearly all of it head on;
   `walls-grass.test.mjs` holds the shape of that. With one side on the grass, `SPLIT_PULL` keeps
   only 5% of the turn from the other side pushing or braking harder: it used to drag a car on
-  the power 7 m sideways in 2 s, over the whole verge and into the wall. Kerbs are under its
-  threshold. Any change to these is a new season.
-- The road is 16 m with 3.5 m grass verges to the barriers (`NordschleifeTrack.ts`); the barrier
+  the power 7 m sideways in 2 s, over most verges and into the wall. Kerbs are under its
+  threshold. Any change to these is a new season. Check a change isn't a shortcut: laps before v7
+  leaned on walls and cut over grass because both were nearly free.
+- The road is 9 to 13 m wide with 1.3 to 16 m of grass to the barriers, half of it under 3 m
+  (`NordschleifeTrack.buildVerges`); the barrier
   collision is in `RaceVehicle.applyBarriers` using `track.queryFrame`, which also gives each
   wheel's surface (asphalt, kerb, grass). Test benches set `vehicle.trackBound = false`.
 - New laps carry a season tag on `car_id` (`SEASON_TAG` in `Leaderboard/season.ts`, `@v8` now;
