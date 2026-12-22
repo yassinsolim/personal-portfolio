@@ -40,8 +40,13 @@ const CarPicker = ({ selected, live, right = false, onSelect, onClose }: Props) 
     const grid = useRef<HTMLDivElement>(null);
     const cars = BY_PACE.filter((car) => filter === 'all' || classOf(car).id === filter);
 
+    // the keyboard goes back to the button that opened it. not after a click:
+    // a focused button would hold a hover panel open
     useEffect(() => {
+        const opener = document.activeElement;
+        const back = opener instanceof HTMLElement && opener.matches(':focus-visible') ? opener : null;
         grid.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+        return () => back?.focus();
     }, []);
 
     useEffect(() => {

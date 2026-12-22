@@ -17,15 +17,22 @@ const LapResultBanner = ({ hidden }: { hidden: boolean }) => {
         const onResult = (next: LapResult) => {
             if (next && Number.isFinite(next.lapTimeMs)) setResult(next);
         };
+        // a result of the track left behind isn't news on the way back
+        const onTrack = () => setResult(null);
         eventBus.on('race:lapResult', onResult);
-        return () => eventBus.remove('race:lapResult', onResult);
+        eventBus.on('race:trackState', onTrack);
+        return () => {
+            eventBus.remove('race:lapResult', onResult);
+            eventBus.remove('race:trackState', onTrack);
+        };
     }, []);
 
+    // its time only runs while it can be seen
     useEffect(() => {
-        if (!result) return undefined;
+        if (!result || hidden) return undefined;
         const timer = window.setTimeout(() => setResult(null), SHOW_MS);
         return () => window.clearTimeout(timer);
-    }, [result]);
+    }, [result, hidden]);
 
     if (!result || hidden) return null;
     const verdict = lapVerdict(result, formatTime);

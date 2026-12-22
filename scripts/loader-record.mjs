@@ -23,8 +23,10 @@
 
 import { chromium, webkit } from 'playwright';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { findChromium } from './find-chromium.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -68,20 +70,6 @@ const pageUrl = (variant) => {
     if (variant && variant !== 'main') url.searchParams.set('loader', kindOf(variant));
     if (tier) url.searchParams.set('raceTier', tier);
     return url.toString();
-};
-
-const findChromium = () => {
-    if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-    const cache = path.join(process.env.HOME || '', 'Library/Caches/ms-playwright');
-    const dirs = fs
-        .readdirSync(cache)
-        .filter((d) => /^chromium-\d+$/.test(d))
-        .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-    for (const dir of dirs) {
-        const exe = path.join(cache, dir, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
-        if (fs.existsSync(exe)) return exe;
-    }
-    return undefined;
 };
 
 const launch = () =>
@@ -356,7 +344,7 @@ const timeOnce = async (variant) => {
         await warmVisit(page, variant);
         await page.goto('about:blank');
     }
-    const load = execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().trim();
+    const load = os.loadavg().map((n) => n.toFixed(2)).join(' ');
     await page.goto(pageUrl(variant), { waitUntil: 'commit', timeout: 180000 });
     const readyMark = variant === 'monitor' ? 'ready' : null;
     await page.waitForFunction(
