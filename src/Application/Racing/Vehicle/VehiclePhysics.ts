@@ -230,12 +230,13 @@ const LONGITUDINAL_GRIP = 1.1;
 // wall hits treat the car as harder to spin than it is, which reads better
 // than a pinball bounce off a clipped barrier
 const IMPACT_INERTIA_SCALE = 3;
-// a wall gives little back, and rubs along the body like concrete does
-const WALL_RESTITUTION = 0.15;
-const WALL_FRICTION = 0.9;
-// how hard a hit is (m/s into the wall) for the car to keep 1/e of its speed:
-// a 3 degree graze at 200 km/h costs about a quarter, 10 degrees two thirds
-const WALL_SCRUB_SPEED = 10;
+// a wall gives little back, and rubs along the body
+const WALL_RESTITUTION = 0.1;
+const WALL_FRICTION = 0.4;
+// how hard a hit is (m/s into the wall) for the car to keep 1/e of its speed
+// on top of what the bounce takes: a 3 degree graze at 200 km/h costs under a
+// tenth, 10 degrees about a quarter. a head on crash still stops the car
+const WALL_SCRUB_SPEED = 45;
 
 // the rev limiter cuts the fuel this long each time the revs reach it
 const LIMITER_CUT = 0.06;

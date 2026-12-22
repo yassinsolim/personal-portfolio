@@ -1285,7 +1285,10 @@ export default class RaceManager {
         this.vehicle.modelHolder = null;
         // back on the pivot
         const model = this.vehicle.carModel;
-        if (model) this.vehicle.carPivot.add(model);
+        if (model) {
+            this.vehicle.carPivot.add(model);
+            this.vehicle.updateCarShadow();
+        }
         garage.stand.clear();
         stash.hidden.forEach((child) => (child.visible = true));
         const scene = this.scene;

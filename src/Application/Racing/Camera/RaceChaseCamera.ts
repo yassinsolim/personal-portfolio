@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import Application from '../../Application';
 import UIEventBus from '../../UI/EventBus';
-import RaceVehicle from '../Vehicle/RaceVehicle';
+import RaceVehicle, { type VehicleTelemetry } from '../Vehicle/RaceVehicle';
 import { probeHood, type HoodSpot } from './hoodProbe';
+import HeadMotion, { roadAhead, wrapAngle, type HeadInput } from './headMotion';
+import { Spring } from './spring';
 import { readGraphicsOff, type GraphicsOption } from '../Visuals/graphicsOptions';
 
 const MOUSE_SENSITIVITY_X = 0.0022;
@@ -98,11 +100,10 @@ const VIEWS: CameraView[] = [
     },
 ];
 const VIEW_STORAGE_KEY = 'yassinverse:nordschleife:cameraView:v1';
-// cockpit cam: meters the head gives per g, how far it turns into a slide,
-// and the speed fov's share (it stretches the cabin)
-const HEAD_LEAN = 0.025;
-const HEAD_SLIDE_MAX = 0.6;
+// cockpit cam: the speed fov's share (it stretches the cabin)
 const COCKPIT_FOV_KICK = 0.45;
+// how much of the driver's look into a corner the hood and bumper cams take
+const MOUNTED_LOOK_SHARE = 0.5;
 // the eyes look a little down the road, as a driver does: more of the dash
 // and the road, less headliner
 const COCKPIT_PITCH = 0.05;
@@ -116,6 +117,7 @@ const LOOK_BACK_RISE = 0.06;
 const FALLBACK_EYE = new THREE.Vector3(0.37, 1.08, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 // where a mounted view sits on the car, from its anchor: along is forward, up
 // is up. the hood cam uses the spot probed on the body when it has one
@@ -137,31 +139,11 @@ const mountOf = (
     return { along: body.z * (0.5 - view.hood.back), up, lookUp: up - 0.1 };
 };
 
-// critically damped spring toward a target, frame rate independent
-const spring = (
-    value: number,
-    velocity: number,
-    target: number,
-    omega: number,
-    dt: number
-): [number, number] => {
-    const x = omega * dt;
-    const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
-    const change = value - target;
-    const temp = (velocity + omega * change) * dt;
-    const nextVelocity = (velocity - omega * temp) * decay;
-    const nextValue = target + (change + temp) * decay;
-    return [nextValue, nextVelocity];
-};
-
 // smooth noise for shake: a few detuned sines, cheap and never repeats in play
 const wobble = (time: number, seed: number) =>
     Math.sin(time * 1.9 + seed) * 0.5 +
     Math.sin(time * 4.3 + seed * 2.1) * 0.3 +
     Math.sin(time * 9.7 + seed * 3.7) * 0.2;
-
-const wrapAngle = (angle: number) =>
-    Math.atan2(Math.sin(angle), Math.cos(angle));
 
 export default class RaceChaseCamera {
     application: Application;
@@ -210,31 +192,32 @@ export default class RaceChaseCamera {
         model: null,
         spot: null,
     };
-    // cockpit cam: the head's give to the g forces (in the car's frame) and
-    // its turn into a slide, each through a spring
-    headX = 0;
-    headXVelocity = 0;
-    headZ = 0;
-    headZVelocity = 0;
-    headYaw = 0;
-    headYawVelocity = 0;
+    // the driver's head (Camera/headMotion.ts), for the mounted views
+    head = new HeadMotion();
+    headInput: HeadInput = {
+        lateralG: 0,
+        longitudinalG: 0,
+        verticalSpeed: 0,
+        speed: 0,
+        slip: 0,
+        slideFollow: 0,
+        road: 0,
+        pitch: 0,
+        roll: 0,
+    };
     tmpEye = new THREE.Vector3();
     tmpTurn = new THREE.Quaternion();
+    tmpBody = new THREE.Quaternion();
     defaultFov: number;
     defaultNear: number;
     defaultFar: number;
     time: number;
     initialized: boolean;
-    heading: number;
-    headingVelocity: number;
-    distance: number;
-    distanceVelocity: number;
-    height: number;
-    heightVelocity: number;
-    fov: number;
-    fovVelocity: number;
-    lookY: number;
-    lookYVelocity: number;
+    heading = new Spring();
+    distance = new Spring();
+    height = new Spring();
+    fov = new Spring();
+    lookY = new Spring();
     impactShake: number;
     lastImpact: number;
     shakeOffset: THREE.Vector3;
@@ -269,16 +252,9 @@ export default class RaceChaseCamera {
         this.defaultFar = this.application.camera.instance.far;
         this.time = 0;
         this.initialized = false;
-        this.heading = 0;
-        this.headingVelocity = 0;
-        this.distance = VIEWS[0].distance;
-        this.distanceVelocity = 0;
-        this.height = VIEWS[0].height;
-        this.heightVelocity = 0;
-        this.fov = VIEWS[0].fov;
-        this.fovVelocity = 0;
-        this.lookY = 0;
-        this.lookYVelocity = 0;
+        this.distance.set(VIEWS[0].distance);
+        this.height.set(VIEWS[0].height);
+        this.fov.set(VIEWS[0].fov);
         this.impactShake = 0;
         this.lastImpact = 0;
         this.shakeOffset = new THREE.Vector3();
@@ -599,11 +575,11 @@ export default class RaceChaseCamera {
             this.time = 0;
             this.initialized = false;
             // springs start at rest, so the first frame is restPose()
-            this.headingVelocity = 0;
-            this.distanceVelocity = 0;
-            this.heightVelocity = 0;
-            this.fovVelocity = 0;
-            this.lookYVelocity = 0;
+            this.heading.velocity = 0;
+            this.distance.velocity = 0;
+            this.height.velocity = 0;
+            this.fov.velocity = 0;
+            this.lookY.velocity = 0;
             this.impactShake = 0;
             camera.near = RACE_CAMERA_NEAR;
             camera.far = this.farOverride || RACE_CAMERA_FAR;
@@ -740,11 +716,11 @@ export default class RaceChaseCamera {
         if (camera.view?.enabled) camera.clearViewOffset();
 
         if (view.cockpit) {
-            this.updateCockpit(view, carYaw, travelYaw, speed, dt);
+            this.updateCockpit(view, telemetry, carYaw, travelYaw, speed, dt);
             return;
         }
         if (view.mounted) {
-            this.updateMounted(view, carYaw, anchor, size, speed, dt);
+            this.updateMounted(view, telemetry, carYaw, travelYaw, speed, dt);
             return;
         }
 
@@ -753,15 +729,10 @@ export default class RaceChaseCamera {
         const slide = Math.min(1, speed / 12) * view.slideFollow;
         const targetHeading =
             carYaw + wrapAngle(travelYaw - carYaw) * slide + this.yawOffset;
-        if (!this.initialized) this.heading = targetHeading;
-        const headingError = wrapAngle(this.heading - targetHeading);
-        [this.heading, this.headingVelocity] = spring(
-            targetHeading + headingError,
-            this.headingVelocity,
-            targetHeading,
-            5.2,
-            dt
-        );
+        if (!this.initialized) this.heading.value = targetHeading;
+        // the short way round
+        this.heading.value = targetHeading + wrapAngle(this.heading.value - targetHeading);
+        const heading = this.heading.step(targetHeading, 5.2, dt);
 
         // hard acceleration pulls the car away a little, braking brings it close
         const surge = -telemetry.longitudinalG * 0.55;
@@ -773,48 +744,26 @@ export default class RaceChaseCamera {
             Math.min(1.2, speed * 0.012);
         const targetHeight = view.height * (0.85 + size * 0.15) + speed * 0.002;
         if (!this.initialized) {
-            this.distance = targetDistance;
-            this.height = targetHeight;
-            this.fov = view.fov;
-            this.lookY = anchor.y;
+            this.distance.value = targetDistance;
+            this.height.value = targetHeight;
+            this.fov.value = view.fov;
+            this.lookY.value = anchor.y;
         }
-        [this.distance, this.distanceVelocity] = spring(
-            this.distance,
-            this.distanceVelocity,
-            targetDistance,
-            4.5,
-            dt
-        );
-        [this.height, this.heightVelocity] = spring(
-            this.height,
-            this.heightVelocity,
-            targetHeight,
-            6,
-            dt
-        );
+        const distance = this.distance.step(targetDistance, 4.5, dt);
+        const height = this.height.step(targetHeight, 6, dt);
         // the look point rides the car but damps its bumps
-        [this.lookY, this.lookYVelocity] = spring(
-            this.lookY,
-            this.lookYVelocity,
-            anchor.y,
-            14,
-            dt
-        );
+        const lookY = this.lookY.step(anchor.y, 14, dt);
 
         const pitch = this.pitchOffset;
-        const forward = this.tmpForward.set(
-            Math.sin(this.heading),
-            0,
-            Math.cos(this.heading)
-        );
+        const forward = this.tmpForward.set(Math.sin(heading), 0, Math.cos(heading));
         const position = this.tmpPosition
             .copy(anchor)
-            .addScaledVector(forward, -this.distance * Math.cos(pitch))
-            .setY(this.lookY + this.height + this.distance * Math.sin(pitch));
+            .addScaledVector(forward, -distance * Math.cos(pitch))
+            .setY(lookY + height + distance * Math.sin(pitch));
         const look = this.tmpLook
             .copy(anchor)
             .addScaledVector(forward, view.lookAhead * size)
-            .setY(this.lookY + view.lookHeight);
+            .setY(lookY + view.lookHeight);
 
         // never under the ground
         const ground = vehicle.track.sampleGround(position.x, position.z);
@@ -850,20 +799,18 @@ export default class RaceChaseCamera {
         const forward = this.tmpForward.set(0, 0, 1).applyQuaternion(target.quaternion);
         const goal = Math.atan2(forward.x, forward.z) + this.watchAngle;
         if (!this.initialized) {
-            this.heading = goal;
-            this.headingVelocity = 0;
-            this.lookY = anchor.y;
-            this.lookYVelocity = 0;
+            this.heading.set(goal);
+            this.lookY.set(anchor.y);
         }
-        const error = wrapAngle(this.heading - goal);
-        [this.heading, this.headingVelocity] = spring(goal + error, this.headingVelocity, goal, 3.6, dt);
-        [this.lookY, this.lookYVelocity] = spring(this.lookY, this.lookYVelocity, anchor.y, 10, dt);
+        this.heading.value = goal + wrapAngle(this.heading.value - goal);
+        const heading = this.heading.step(goal, 3.6, dt);
+        const lookY = this.lookY.step(anchor.y, 10, dt);
         const distance = (this.watchLength + 3.4) * this.watchZoom;
         const pitch = 0.17 + this.watchPitch;
         const position = this.tmpPosition.set(
-            anchor.x - Math.sin(this.heading) * distance * Math.cos(pitch),
-            this.lookY + 0.9 + distance * Math.sin(pitch),
-            anchor.z - Math.cos(this.heading) * distance * Math.cos(pitch)
+            anchor.x - Math.sin(heading) * distance * Math.cos(pitch),
+            lookY + 0.9 + distance * Math.sin(pitch),
+            anchor.z - Math.cos(heading) * distance * Math.cos(pitch)
         );
         const ground = this.vehicle.track.sampleGround(position.x, position.z);
         if (ground !== null && position.y < ground + 0.55) position.y = ground + 0.55;
@@ -874,7 +821,7 @@ export default class RaceChaseCamera {
         }
         camera.position.copy(position);
         camera.up.set(0, 1, 0);
-        camera.lookAt(anchor.x, this.lookY + 0.8, anchor.z);
+        camera.lookAt(anchor.x, lookY + 0.8, anchor.z);
         this.initialized = true;
     }
 
@@ -1023,44 +970,78 @@ export default class RaceChaseCamera {
         return mountOf(view, vehicle.bodySize, vehicle.rideHeight, spot);
     }
 
-    // bumper and hood cams: fixed to the car, only the shake and fov move
+    // steps the driver's head and leaves the attitude it holds in tmpBody: the
+    // body's own, less the part of its quick pitch and roll the neck takes up
+    moveHead(
+        view: CameraView,
+        telemetry: VehicleTelemetry,
+        carYaw: number,
+        travelYaw: number,
+        speed: number,
+        dt: number
+    ) {
+        const { vehicle, head, headInput: input } = this;
+        const turn = vehicle.carPivot.quaternion;
+        input.lateralG = telemetry.lateralG;
+        input.longitudinalG = telemetry.longitudinalG;
+        input.verticalSpeed = vehicle.velocity.y;
+        input.speed = speed;
+        input.slip = speed > 3 ? wrapAngle(travelYaw - carYaw) : 0;
+        input.slideFollow = view.slideFollow;
+        // the player's own look round takes over from the road's
+        input.road = vehicle.trackBound
+            ? roadAhead(vehicle.track, vehicle.trackFrame.index, carYaw, speed) *
+              Math.max(0, 1 - Math.abs(this.yawOffset) / 0.5)
+            : 0;
+        const axis = this.tmpUp.set(0, 0, 1).applyQuaternion(turn);
+        input.pitch = Math.asin(THREE.MathUtils.clamp(axis.y, -1, 1));
+        axis.set(1, 0, 0).applyQuaternion(turn);
+        input.roll = Math.asin(THREE.MathUtils.clamp(axis.y, -1, 1));
+        if (!this.initialized) {
+            head.reset(input);
+            this.fov.set(view.fov);
+        }
+        head.update(input, dt, !this.shakeOff);
+        this.tmpBody
+            .copy(turn)
+            .multiply(this.tmpTurn.setFromAxisAngle(X_AXIS, -head.pitch))
+            .multiply(this.tmpTurn.setFromAxisAngle(Z_AXIS, head.roll));
+    }
+
+    // bumper and hood cams: fixed to the car, only the attitude is steadied,
+    // and the view turns a little into the road ahead
     updateMounted(
         view: CameraView,
+        telemetry: VehicleTelemetry,
         carYaw: number,
-        anchor: THREE.Vector3,
-        size: number,
+        travelYaw: number,
         speed: number,
         dt: number
     ) {
         const camera = this.application.camera.instance;
         const vehicle = this.vehicle;
-        const telemetry = vehicle.getTelemetry();
-        const up = this.tmpUp
-            .set(0, 1, 0)
-            .applyQuaternion(vehicle.carPivot.quaternion);
-        const forward = this.tmpForward
-            .set(0, 0, 1)
-            .applyQuaternion(vehicle.carPivot.quaternion)
-            .normalize();
+        this.moveHead(view, telemetry, carYaw, travelYaw, speed, dt);
         const mount = this.mount(view);
         const position = this.tmpPosition
-            .copy(anchor)
-            .addScaledVector(forward, mount.along)
-            .addScaledVector(up, mount.up);
+            .set(0, mount.up, mount.along)
+            .applyQuaternion(vehicle.carPivot.quaternion)
+            .add(vehicle.position);
+        const yaw = this.head.look.value * MOUNTED_LOOK_SHARE;
         const look = this.tmpLook
-            .copy(position)
-            .addScaledVector(forward, view.lookAhead)
-            .addScaledVector(up, mount.lookUp - mount.up);
-        if (!this.initialized) this.fov = view.fov;
+            .set(
+                Math.sin(yaw) * view.lookAhead,
+                mount.lookUp - mount.up,
+                Math.cos(yaw) * view.lookAhead
+            )
+            .applyQuaternion(this.tmpBody)
+            .add(position);
         this.applyShake(position, look, telemetry, speed, dt, 0.35);
         this.applyFov(view, telemetry, speed, dt);
         this.initialized = true;
         camera.position.copy(position);
-        camera.up.copy(up);
+        camera.up.set(0, 1, 0).applyQuaternion(this.tmpBody);
         camera.lookAt(look);
         camera.up.set(0, 1, 0);
-        void carYaw;
-        void size;
     }
 
     // the driver's eyes in the car's frame, from the model (Vehicle/cockpit.ts)
@@ -1071,48 +1052,32 @@ export default class RaceChaseCamera {
         return target;
     }
 
-    // cockpit cam: the driver's eyes, fixed to the body. the head gives a
-    // little to the g forces and turns toward where the car is going in a
-    // slide; the mouse and the pad's right stick look round the cabin
+    // cockpit cam: the driver's eyes in the car, moved by headMotion. the
+    // mouse and the pad's right stick look round the cabin
     updateCockpit(
         view: CameraView,
+        telemetry: VehicleTelemetry,
         carYaw: number,
         travelYaw: number,
         speed: number,
         dt: number
     ) {
         const camera = this.application.camera.instance;
-        const vehicle = this.vehicle;
-        const telemetry = vehicle.getTelemetry();
-        // out of a turn, forward under braking, back on the power
-        const leanX = THREE.MathUtils.clamp(-telemetry.lateralG, -1.5, 1.5) * HEAD_LEAN;
-        const leanZ = THREE.MathUtils.clamp(-telemetry.longitudinalG, -1.5, 1.5) * HEAD_LEAN;
-        const slip = speed > 3 ? wrapAngle(travelYaw - carYaw) : 0;
-        const slide = THREE.MathUtils.clamp(slip * view.slideFollow, -HEAD_SLIDE_MAX, HEAD_SLIDE_MAX);
-        if (!this.initialized) {
-            this.headX = leanX;
-            this.headZ = leanZ;
-            this.headYaw = slide;
-            this.headXVelocity = 0;
-            this.headZVelocity = 0;
-            this.headYawVelocity = 0;
-            this.fov = view.fov;
-        }
-        [this.headX, this.headXVelocity] = spring(this.headX, this.headXVelocity, leanX, 7, dt);
-        [this.headZ, this.headZVelocity] = spring(this.headZ, this.headZVelocity, leanZ, 7, dt);
-        [this.headYaw, this.headYawVelocity] = spring(this.headYaw, this.headYawVelocity, slide, 4, dt);
-
-        const yaw = this.yawOffset + this.headYaw;
+        const { vehicle, head } = this;
+        this.moveHead(view, telemetry, carYaw, travelYaw, speed, dt);
+        const yaw = this.yawOffset + head.yaw;
         const back = THREE.MathUtils.smoothstep(Math.abs(yaw), LOOK_BACK_START, LOOK_BACK_FULL);
         const eye = this.cockpitEye(this.tmpEye);
-        eye.x += this.headX - eye.x * back * 0.85;
-        eye.y += back * LOOK_BACK_RISE;
-        eye.z += this.headZ;
-        const turn = vehicle.carPivot.quaternion;
-        const position = this.tmpPosition.copy(eye).applyQuaternion(turn).add(vehicle.position);
+        eye.x += head.x.value - eye.x * back * 0.85;
+        eye.y += head.y.value + back * LOOK_BACK_RISE;
+        eye.z += head.z.value;
+        const position = this.tmpPosition
+            .copy(eye)
+            .applyQuaternion(vehicle.carPivot.quaternion)
+            .add(vehicle.position);
         // the camera looks down its -z, the car drives along its +z
         camera.quaternion
-            .copy(turn)
+            .copy(this.tmpBody)
             .multiply(this.tmpTurn.setFromAxisAngle(Y_AXIS, Math.PI + yaw))
             .multiply(this.tmpTurn.setFromAxisAngle(X_AXIS, -this.pitchOffset - COCKPIT_PITCH));
         this.applyShake(position, this.tmpLook.copy(position), telemetry, speed, dt, 0.25);
@@ -1125,7 +1090,7 @@ export default class RaceChaseCamera {
     // scales both, for views where the stretch shows
     applyFov(
         view: CameraView,
-        telemetry: ReturnType<RaceVehicle['getTelemetry']>,
+        telemetry: VehicleTelemetry,
         speed: number,
         dt: number,
         kick = 1
@@ -1138,14 +1103,9 @@ export default class RaceChaseCamera {
             this.paused || this.speedFovOff
                 ? view.fov
                 : view.fov + speedKick + accelKick;
-        [this.fov, this.fovVelocity] = spring(
-            this.fov,
-            this.fovVelocity,
-            target,
-            5,
-            dt
-        );
-        camera.fov = this.fov;
+        const fov = this.fov.step(target, 5, dt);
+        if (camera.fov === fov) return;
+        camera.fov = fov;
         camera.updateProjectionMatrix();
     }
 
@@ -1153,7 +1113,7 @@ export default class RaceChaseCamera {
     applyShake(
         position: THREE.Vector3,
         look: THREE.Vector3,
-        telemetry: ReturnType<RaceVehicle['getTelemetry']>,
+        telemetry: VehicleTelemetry,
         speed: number,
         dt: number,
         scale = 1
@@ -1191,7 +1151,7 @@ export default class RaceChaseCamera {
     // a hint of lean with cornering load, so turns feel like they have weight
     applyRoll(
         camera: THREE.PerspectiveCamera,
-        telemetry: ReturnType<RaceVehicle['getTelemetry']>
+        telemetry: VehicleTelemetry
     ) {
         const lean = Math.max(-1, Math.min(1, telemetry.lateralG)) * 0.012;
         camera.rotateZ(-lean);

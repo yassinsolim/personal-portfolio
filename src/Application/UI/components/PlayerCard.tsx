@@ -16,7 +16,7 @@ type PlayerState = {
     player: PlayerProfile | null;
     laps: LapEntry[];
     drift: DriftBest;
-    // their stock and tuned bests from before walls and grass cost time
+    // their stock and tuned bests from when walls and grass cost more time
     lastSeason?: LapEntry[];
     offline: boolean;
 };
@@ -293,7 +293,7 @@ const PlayerCard = ({ playerId, mine, local, covered, canUse, onUse, onLap, onEd
                                         <button
                                             type="button"
                                             onClick={() => onLap(lap)}
-                                            title="Before walls and grass cost time: the lap, its car, setup and replay"
+                                            title="From when walls and grass cost more time: the lap, its car, setup and replay"
                                         >
                                             <strong>{formatTime(lap.lapTimeMs)}</strong>
                                             <span>{label(lap.carId)}</span>

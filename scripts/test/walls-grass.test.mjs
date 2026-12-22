@@ -1,6 +1,5 @@
-// walls and grass cost time: a wall hit takes speed by how hard the car went
-// in, riding along a wall bleeds it fast, and grass is slippery, uneven and
-// slow, so staying on the road is always quicker
+// walls and grass are forgiving but never free: a graze or a wheel on the
+// grass costs a little, a crash a lot, and staying on the road is quicker
 //
 //   npm test
 import test from 'node:test';
@@ -66,9 +65,10 @@ test('a wall hit takes speed by how hard the car went in', () => {
     const graze = lost(3);
     const hit = lost(10);
     const crash = lost(30);
-    assert.ok(graze > 0.2 && graze < 0.45, `a 3 degree graze lost ${(graze * 100).toFixed(0)}%`);
-    assert.ok(hit > 0.55, `a 10 degree hit lost ${(hit * 100).toFixed(0)}%`);
-    assert.ok(crash > 0.85, `a 30 degree crash lost ${(crash * 100).toFixed(0)}%`);
+    assert.ok(graze > 0.03 && graze < 0.12, `a 3 degree graze lost ${(graze * 100).toFixed(0)}%`);
+    assert.ok(hit > 0.15 && hit < 0.35, `a 10 degree hit lost ${(hit * 100).toFixed(0)}%`);
+    assert.ok(crash > 0.5, `a 30 degree crash lost ${(crash * 100).toFixed(0)}%`);
+    assert.ok(lost(90) > 0.9, 'head on still stops the car');
 
     const leaving = makeCar(200);
     assert.equal(leaving.wallContact(2, 0.9, Math.sin(0.1), -Math.cos(0.1)), 0);
@@ -86,7 +86,7 @@ test('riding along a wall bleeds speed, whatever the step rate', () => {
         return kph(car);
     };
     const after = ride(1 / 60);
-    assert.ok(after < 100, `a second on the wall left ${after.toFixed(0)} km/h of 200`);
+    assert.ok(after > 130 && after < 170, `a second on the wall left ${after.toFixed(0)} km/h of 200`);
     assert.ok(Math.abs(ride(1 / 240) - after) < 6, 'the step rate barely matters');
 
     // brushing it costs a little
@@ -95,10 +95,10 @@ test('riding along a wall bleeds speed, whatever the step rate', () => {
         brush.vy += 0.5 * DT;
         brush.wallContact(0, 0.9, 0, -1);
     }
-    assert.ok(kph(brush) > 180, `a light brush left ${kph(brush).toFixed(0)} km/h`);
+    assert.ok(kph(brush) > 190, `a light brush left ${kph(brush).toFixed(0)} km/h`);
 });
 
-test('grass grip is patchy, never more than half the road, and changes smoothly', () => {
+test('grass grip is patchy, always well under the road, and changes smoothly', () => {
     let min = Infinity;
     let max = -Infinity;
     let jump = 0;
@@ -111,19 +111,20 @@ test('grass grip is patchy, never more than half the road, and changes smoothly'
         jump = Math.max(jump, Math.abs(value - last));
         last = value;
     }
-    assert.ok(min >= 0.7 && max <= 1.2, `patches ran ${min.toFixed(2)} to ${max.toFixed(2)}`);
-    assert.ok(max - min > 0.3, 'patches differ');
+    assert.ok(min >= 0.85 && max <= 1.1, `patches ran ${min.toFixed(2)} to ${max.toFixed(2)}`);
+    assert.ok(max - min > 0.15, 'patches differ');
     assert.ok(jump < 0.05, `grip jumped ${jump.toFixed(3)} in 5 cm`);
-    assert.ok(SURFACE_GRIP.grass * 1.2 < 0.5, 'its best patch is under half the road');
+    assert.ok(SURFACE_GRIP.grass * 1.1 < 0.75, 'its best patch is well under the road');
 });
 
-test('on grass a car slows on its own, stops late and corners at a fraction', () => {
+test('grass slows a car a little, and stops and corners worse than the road', () => {
     const coast = (surface) => {
         const car = makeCar(150);
         drive(car, { throttle: 0, brake: 0, handbrake: 0, steer: 0 }, surface, 3);
         return kph(car);
     };
-    assert.ok(coast(ASPHALT) - coast(GRASS) > 25, `grass took ${(coast(ASPHALT) - coast(GRASS)).toFixed(0)} km/h more in 3 s`);
+    const drag = coast(ASPHALT) - coast(GRASS);
+    assert.ok(drag > 4 && drag < 15, `grass took ${drag.toFixed(0)} km/h more in 3 s`);
 
     const stop = (surface) => {
         const car = makeCar(100);
@@ -133,7 +134,7 @@ test('on grass a car slows on its own, stops late and corners at a fraction', ()
         });
         return meters;
     };
-    assert.ok(stop(GRASS) > stop(ASPHALT) * 1.4, `stopping took ${stop(GRASS).toFixed(0)} m against ${stop(ASPHALT).toFixed(0)} m`);
+    assert.ok(stop(GRASS) > stop(ASPHALT) * 1.2, `stopping took ${stop(GRASS).toFixed(0)} m against ${stop(ASPHALT).toFixed(0)} m`);
 
     const corner = (surface) => {
         const car = makeCar(90);
@@ -143,5 +144,5 @@ test('on grass a car slows on its own, stops late and corners at a fraction', ()
         });
         return lateral;
     };
-    assert.ok(corner(GRASS) < corner(ASPHALT) * 0.5, `grass cornered at ${corner(GRASS).toFixed(2)} g against ${corner(ASPHALT).toFixed(2)} g`);
+    assert.ok(corner(GRASS) < corner(ASPHALT) * 0.8, `grass cornered at ${corner(GRASS).toFixed(2)} g against ${corner(ASPHALT).toFixed(2)} g`);
 });

@@ -228,7 +228,7 @@ const BoardTab = ({ track, board, myId, onBoard, onLap, onPlayer }: Props) => {
                     {query.track === 'drift'
                         ? 'Each driver’s best drift run. A name opens the driver.'
                         : query.season === 'last'
-                          ? 'Last season, before walls and grass cost time. Kept as it ended.'
+                          ? 'Last season, when walls and grass cost more time. Kept as it ended.'
                           : 'Each driver’s best verified lap. A name opens the driver, a lap its car and replay.'}
                 </span>
             </div>
@@ -243,7 +243,7 @@ const BoardTab = ({ track, board, myId, onBoard, onLap, onPlayer }: Props) => {
                           ? `No ${query.board} laps with the ${carLabel(query.carId)} ${query.season === 'last' ? 'last season' : 'yet'}.`
                           : query.season === 'last'
                             ? 'No laps on this board last season.'
-                            : 'No laps on this board yet. A new season started with the wall and grass update.'}
+                            : 'No laps on this board yet. A new season started with the softer walls and grass.'}
                 </p>
             ) : query.track === 'drift' ? (
                 <ol className="pmb-list pmb-drift">

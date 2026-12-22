@@ -350,8 +350,9 @@ export default class EngineVoice {
             loop.quietFor += dt;
             if (loop.source && loop.quietFor > 0.6) this.stopLoop(loop, now);
         }
-        loop.gain.gain.setTargetAtTime(weight, now, 0.035);
+        // most loops are off at any moment, and their gain is already down
         if (loop.source) {
+            loop.gain.gain.setTargetAtTime(weight, now, 0.035);
             loop.source.playbackRate.setTargetAtTime(rate, now, 0.018);
         }
     }

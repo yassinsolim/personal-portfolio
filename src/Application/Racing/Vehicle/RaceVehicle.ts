@@ -4,7 +4,7 @@ import Application from '../../Application';
 import Resources from '../../Utils/Resources';
 import UIEventBus from '../../UI/EventBus';
 import { applyBmwM5GlassTint } from '../../Utils/BmwM5GlassTint';
-import { applyCarFinish } from '../../Utils/CarFinish';
+import { applyCarFinish, type GlassZone } from '../../Utils/CarFinish';
 import { addContactShadow } from '../../World/CarContactShadow';
 import { getCheapSkyCube, toCheapCarMaterial } from '../Visuals/cheapMaterials';
 import { applyCarLook, isGarageMaterial } from '../Garage/carLook';
@@ -27,8 +27,8 @@ import {
     groupCabin,
     prepareCockpit,
     STEERING_SPIN,
-    type GlassZone,
 } from './cockpit';
+import CarShadow from './carShadow';
 import type { CarLook, CarTune } from '../Garage/garage';
 import { engineSound, type EngineSound } from '../Garage/engines';
 import DrivingInput from '../Input/DrivingInput';
@@ -45,6 +45,7 @@ import {
     type WheelGeometry,
 } from './carPhysics';
 import type { TrackFrame, TrackSurface } from '../Track/NordschleifeTrack';
+import { createGroundHit, groundGridOf, type GroundHit } from '../Track/GroundGrid';
 import {
     ASSIST_PRESETS,
     readAssistSettings,
@@ -95,8 +96,6 @@ const GROUND_FOLLOW_STEP_ALLOWANCE = 0.25;
 const MAX_GROUND_VERTICAL_SPEED = 25;
 const WHEEL_PROBE_CLEARANCE_BIAS = 0;
 const MAX_WHEEL_ANTI_SINK_LIFT = 0.018;
-const HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MIN = 0.7;
-const HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MAX = 4.8;
 const SUSPENSION_TRAVEL_METERS = 0.42;
 const SURFACE_NORMAL_BLEND_SPEED_MPS = 16;
 // slow low speed blends left the body trailing the road's pitch from rest,
@@ -192,7 +191,7 @@ const WHEEL_LINKED_ATTACHMENT_HINT_REGEX = /(rim|spoke)/i;
 const FRONT_HINTS = ['front', '_fl', '_fr', 'head', 'hood', 'grille'];
 const REAR_HINTS = ['rear', '_rl', '_rr', 'tail', 'trunk', 'exhaust'];
 
-type VehicleTelemetry = {
+export type VehicleTelemetry = {
     speedMps: number;
     speedKph: number;
     gear: number;
@@ -293,11 +292,9 @@ type SafeStateSnapshot = {
 };
 
 type GroundContact = {
-    hit: any;
+    hit: GroundHit;
     offsetX: number;
     offsetZ: number;
-    compression: number;
-    predictive?: boolean;
 };
 
 export default class RaceVehicle {
@@ -307,10 +304,22 @@ export default class RaceVehicle {
     track: NordschleifeTrack;
     // the track's chunked collider, or a flat pad in the test benches
     colliderMesh: THREE.Object3D;
-    raycaster: THREE.Raycaster;
+    // the road under the middle, under each wheel, and for one off checks
+    centerHit = createGroundHit();
+    groundHit = createGroundHit();
+    groundContactPool = Array.from(
+        { length: 4 },
+        (): GroundContact => ({ hit: createGroundHit(), offsetX: 0, offsetZ: 0 })
+    );
+    groundContacts: GroundContact[] = [];
+    frontGround = new THREE.Vector3();
+    rearGround = new THREE.Vector3();
+    leftGround = new THREE.Vector3();
+    rightGround = new THREE.Vector3();
     root: THREE.Group;
     carPivot: THREE.Group;
     carModel: THREE.Group | null;
+    carShadow = new CarShadow();
     // the garage's stand while the car is shown there, else the pivot
     modelHolder: THREE.Object3D | null = null;
     // the shown model's steering wheel, turned with the front wheels, for
@@ -419,7 +428,6 @@ export default class RaceVehicle {
         this.resources = this.application.resources;
         this.track = track;
         this.colliderMesh = this.track.getColliderMesh();
-        this.raycaster = new THREE.Raycaster();
         this.input = new DrivingInput();
 
         this.root = new THREE.Group();
@@ -427,6 +435,7 @@ export default class RaceVehicle {
         this.carPivot = new THREE.Group();
         this.carPivot.name = 'race-vehicle-pivot';
         this.root.add(this.carPivot);
+        this.carPivot.add(this.carShadow.root);
         parent.add(this.root);
         this.smoke = new DriftSmoke(parent);
         this.smokeSpawnCooldown = 0;
@@ -3887,19 +3896,40 @@ export default class RaceVehicle {
 
     // rims from another car need that car's model, which may still be loading
     applyLookTo(model: THREE.Object3D, carId: string, look: CarLook) {
-        if (look.wheels === 'stock' || look.wheels === carId) {
-            applyCarLook(model, carId, { ...look, wheels: 'stock' });
-            return;
-        }
-        const donor = this.getPreparedModel(look.wheels);
-        if (donor) {
-            applyCarLook(model, carId, look, { donor });
-            return;
-        }
-        applyCarLook(model, carId, { ...look, wheels: 'stock' });
+        const donor =
+            look.wheels === 'stock' || look.wheels === carId
+                ? null
+                : this.getPreparedModel(look.wheels);
+        const wear = (rims: THREE.Object3D | null) => {
+            applyCarLook(model, carId, rims ? look : { ...look, wheels: 'stock' }, {
+                donor: rims,
+            });
+            if (model === this.carModel) this.updateCarShadow();
+        };
+        wear(donor);
+        if (donor || look.wheels === 'stock' || look.wheels === carId) return;
         void this.ensurePreparedModel(look.wheels).then((loaded) => {
-            if (loaded) applyCarLook(model, carId, look, { donor: loaded });
+            if (loaded) wear(loaded);
         });
+    }
+
+    // the body's stand in for the sun's shadow, made again after any change to
+    // the car's parts. not while the garage has the car: a slider there changes
+    // it on every step, and the garage's light takes the car itself
+    updateCarShadow() {
+        const model = this.carModel;
+        if (!model || model.parent !== this.carPivot) return;
+        const moving = new Set<THREE.Object3D>();
+        ((model.userData.raceWheelRig || []) as WheelRig[]).forEach((wheel) => {
+            moving.add(wheel.object);
+            if (wheel.hub) moving.add(wheel.hub.object);
+            wheel.linkedVisuals.forEach((linked) => moving.add(linked.object));
+        });
+        [STEERING_SPIN, CABIN].forEach((name) => {
+            const part = model.getObjectByName(name);
+            if (part) moving.add(part);
+        });
+        this.carShadow.build(model, moving);
     }
 
     // wheelbase and track from the wheel rig, in the pivot frame (meters)
@@ -4115,13 +4145,7 @@ export default class RaceVehicle {
 
         const hit = this.raycastGroundAt(this.position.x, this.position.z);
         if (hit) {
-            const hitNormal = this.tmpVectorC
-                .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-                .transformDirection(hit.object.matrixWorld)
-                .normalize();
-            if (hitNormal.y < 0) {
-                hitNormal.multiplyScalar(-1);
-            }
+            const hitNormal = this.tmpVectorC.copy(hit.normal);
             if (!force && hitNormal.y < 0.8) {
                 return;
             }
@@ -4206,13 +4230,7 @@ export default class RaceVehicle {
             return false;
         }
 
-        const hitNormal = this.tmpVectorC
-            .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (hitNormal.y < 0) {
-            hitNormal.multiplyScalar(-1);
-        }
+        const hitNormal = this.tmpVectorC.copy(hit.normal);
         if (!this.isValidRecoveryNormal(hitNormal)) {
             return false;
         }
@@ -4290,7 +4308,7 @@ export default class RaceVehicle {
         this.fallAnchorSpeedMps = this.speedMps;
     }
 
-    raycastGroundAt(x: number, z: number) {
+    raycastGroundAt(x: number, z: number, hit = createGroundHit()) {
         const probeStartY =
             Math.max(
                 this.position.y,
@@ -4299,13 +4317,7 @@ export default class RaceVehicle {
             ) +
             RAYCAST_HEIGHT +
             900;
-        this.tmpVectorA.set(x, probeStartY, z);
-        this.tmpVectorB.set(0, -1, 0);
-        this.raycaster.layers.set(this.track.getColliderLayer());
-        this.raycaster.set(this.tmpVectorA, this.tmpVectorB);
-        this.raycaster.far = RAYCAST_DISTANCE + 2000;
-        const hit = this.raycaster.intersectObject(this.colliderMesh, true)[0];
-        return hit || null;
+        return groundGridOf(this.colliderMesh).cast(x, probeStartY, z, RAYCAST_DISTANCE + 2000, hit);
     }
 
     tryRestoreFromFallAnchor() {
@@ -4320,13 +4332,7 @@ export default class RaceVehicle {
             return false;
         }
 
-        const hitNormal = this.tmpVectorC
-            .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (hitNormal.y < 0) {
-            hitNormal.multiplyScalar(-1);
-        }
+        const hitNormal = this.tmpVectorC.copy(hit.normal);
         if (!this.isValidRecoveryNormal(hitNormal)) {
             this.fallRecoveryFailures++;
             return false;
@@ -4900,16 +4906,22 @@ export default class RaceVehicle {
         ];
     }
 
-    getHitWorldNormal(hit: any, target: THREE.Vector3) {
-        target
-            .copy(hit?.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (target.y < 0) {
-            target.multiplyScalar(-1);
+    // the middle of the wheels' ground on one side of the car, null for none
+    averageGround(
+        contacts: GroundContact[],
+        axis: 'offsetX' | 'offsetZ',
+        side: number,
+        past: number,
+        target: THREE.Vector3
+    ) {
+        let count = 0;
+        target.set(0, 0, 0);
+        for (const contact of contacts) {
+            if (contact[axis] * side <= past) continue;
+            target.add(contact.hit.point);
+            count++;
         }
-        this.clampNormalMinY(target, MIN_SURFACE_NORMAL_Y);
-        return target;
+        return count ? target.divideScalar(count) : null;
     }
 
     sampleGroundContacts() {
@@ -4929,51 +4941,26 @@ export default class RaceVehicle {
         }
         side.normalize();
 
-        const contacts: GroundContact[] = [];
-        const offsets = this.getGroundProbeOffsets();
-        this.suspensionCompression = [0, 0, 0, 0];
-
-        offsets.forEach((offset, index) => {
+        // one per wheel that has road under it, reused every step
+        const contacts = this.groundContacts;
+        contacts.length = 0;
+        this.suspensionCompression.fill(0);
+        this.getGroundProbeOffsets().forEach((offset, index) => {
             const x = this.position.x + side.x * offset.x + heading.x * offset.z;
             const z = this.position.z + side.z * offset.x + heading.z * offset.z;
-            const hit = this.raycastGroundAt(x, z);
-            if (!hit) return;
-            const targetY = hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
-            const compression = THREE.MathUtils.clamp(
+            const contact = this.groundContactPool[index];
+            if (!this.raycastGroundAt(x, z, contact.hit)) return;
+            const targetY = contact.hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
+            this.suspensionCompression[index] = THREE.MathUtils.clamp(
                 (targetY + SUSPENSION_TRAVEL_METERS - this.position.y) /
                     SUSPENSION_TRAVEL_METERS,
                 0,
                 1
             );
-            this.suspensionCompression[index] = compression;
-            contacts.push({
-                hit,
-                offsetX: offset.x,
-                offsetZ: offset.z,
-                compression,
-            });
+            contact.offsetX = offset.x;
+            contact.offsetZ = offset.z;
+            contacts.push(contact);
         });
-
-        const lookahead = THREE.MathUtils.clamp(
-            Math.abs(this.speedMps) * 0.045,
-            HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MIN,
-            HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MAX
-        );
-        if (Math.abs(this.speedMps) > 18) {
-            const predictedHit = this.raycastGroundAt(
-                this.position.x + heading.x * lookahead,
-                this.position.z + heading.z * lookahead
-            );
-            if (predictedHit) {
-                contacts.push({
-                    hit: predictedHit,
-                    offsetX: 0,
-                    offsetZ: lookahead,
-                    compression: 0,
-                    predictive: true,
-                });
-            }
-        }
 
         return contacts;
     }
@@ -5045,69 +5032,51 @@ export default class RaceVehicle {
         const lift = centerY - this.position.y;
         const points = this.getWheelContactPoints();
         for (const point of points) {
-            const hit = this.raycastGroundAt(point.x, point.z);
+            const hit = this.raycastGroundAt(point.x, point.z, this.groundHit);
             if (hit && point.y + lift <= hit.point.y + 0.01) return true;
         }
         return false;
     }
 
     groundToCollider(deltaSeconds: number) {
-        this.tmpVectorA.copy(this.position).add(new THREE.Vector3(0, RAYCAST_HEIGHT, 0));
-        this.tmpVectorB.set(0, -1, 0);
-
-        this.raycaster.layers.set(this.track.getColliderLayer());
-        this.raycaster.set(this.tmpVectorA, this.tmpVectorB);
-        this.raycaster.far = RAYCAST_DISTANCE;
-
-        const hits = this.raycaster.intersectObject(this.colliderMesh, true);
-        const hit = hits[0];
+        const hit = groundGridOf(this.colliderMesh).cast(
+            this.position.x,
+            this.position.y + RAYCAST_HEIGHT,
+            this.position.z,
+            RAYCAST_DISTANCE,
+            this.centerHit
+        );
         const wasGrounded = this.grounded;
 
         if (hit) {
             const contacts = this.sampleGroundContacts();
-            contacts.push({
-                hit,
-                offsetX: 0,
-                offsetZ: 0,
-                compression: 1,
-            });
-            const physicalContacts = contacts.filter((contact) => !contact.predictive);
             const centerTargetY = hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
             // the road under each wheel against the plane the car is tilted to:
             // measured straight up, any slope lifted every wheel off the road
             const normal = this.surfaceNormal;
             const normalY = Math.max(normal.y, MIN_SURFACE_NORMAL_Y);
-            const wheelRise = physicalContacts.map((contact) => {
-                const dx = contact.hit.point.x - hit.point.x;
-                const dz = contact.hit.point.z - hit.point.z;
+            let wheelRise = 0;
+            for (const { hit: wheel } of contacts) {
+                const dx = wheel.point.x - hit.point.x;
+                const dz = wheel.point.z - hit.point.z;
                 const planeY = hit.point.y - (normal.x * dx + normal.z * dz) / normalY;
-                return contact.hit.point.y - planeY;
-            });
-            const antiSinkLift = THREE.MathUtils.clamp(
-                Math.max(0, ...wheelRise),
-                0,
-                MAX_WHEEL_ANTI_SINK_LIFT
-            );
+                wheelRise = Math.max(wheelRise, wheel.point.y - planeY);
+            }
+            const antiSinkLift = Math.min(wheelRise, MAX_WHEEL_ANTI_SINK_LIFT);
             const targetGroundY = centerTargetY + antiSinkLift;
             if (!this.followGround(targetGroundY, deltaSeconds, wasGrounded)) {
                 this.wheelContactCount = 0;
-                this.suspensionCompression = [0, 0, 0, 0];
+                this.suspensionCompression.fill(0);
                 return;
             }
-            this.wheelContactCount = physicalContacts.length;
+            // the one under the middle counts too
+            this.wheelContactCount = contacts.length + 1;
 
-            const frontHits: GroundContact[] = [];
-            const rearHits: GroundContact[] = [];
-            const leftHits: GroundContact[] = [];
-            const rightHits: GroundContact[] = [];
-            physicalContacts.forEach((contact) => {
-                if (contact.offsetZ > 0.2) frontHits.push(contact);
-                if (contact.offsetZ < -0.2) rearHits.push(contact);
-                if (contact.offsetX < -0.1) leftHits.push(contact);
-                if (contact.offsetX > 0.1) rightHits.push(contact);
-            });
-            this.getHitWorldNormal(hit, this.tmpVectorC);
-            this.clampNormalMinY(this.tmpVectorC, MIN_SURFACE_NORMAL_Y);
+            this.clampNormalMinY(this.tmpVectorC.copy(hit.normal), MIN_SURFACE_NORMAL_Y);
+            const front = this.averageGround(contacts, 'offsetZ', 1, 0.2, this.frontGround);
+            const rear = this.averageGround(contacts, 'offsetZ', -1, 0.2, this.rearGround);
+            const left = this.averageGround(contacts, 'offsetX', -1, 0.1, this.leftGround);
+            const right = this.averageGround(contacts, 'offsetX', 1, 0.1, this.rightGround);
 
             const normalSpeedFactor = THREE.MathUtils.clamp(
                 Math.abs(this.speedMps) / SURFACE_NORMAL_BLEND_SPEED_MPS,
@@ -5129,27 +5098,15 @@ export default class RaceVehicle {
                   )
                 : 1;
             let hasGroundOrientationTarget = false;
-            if (frontHits.length && rearHits.length) {
-                const frontPoint = new THREE.Vector3();
-                const rearPoint = new THREE.Vector3();
-                frontHits.forEach((contact) => frontPoint.add(contact.hit.point));
-                rearHits.forEach((contact) => rearPoint.add(contact.hit.point));
-                frontPoint.multiplyScalar(1 / frontHits.length);
-                rearPoint.multiplyScalar(1 / rearHits.length);
-                this.tmpVectorG.subVectors(frontPoint, rearPoint);
+            if (front && rear) {
+                this.tmpVectorG.subVectors(front, rear);
                 if (this.tmpVectorG.lengthSq() > 1e-8) {
                     this.tmpVectorG.normalize();
                     if (this.tmpVectorG.dot(this.forward) < 0) {
                         this.tmpVectorG.multiplyScalar(-1);
                     }
-                    const leftPoint = new THREE.Vector3();
-                    const rightPoint = new THREE.Vector3();
-                    leftHits.forEach((contact) => leftPoint.add(contact.hit.point));
-                    rightHits.forEach((contact) => rightPoint.add(contact.hit.point));
-                    if (leftHits.length && rightHits.length) {
-                        leftPoint.multiplyScalar(1 / leftHits.length);
-                        rightPoint.multiplyScalar(1 / rightHits.length);
-                        this.tmpVectorI.subVectors(rightPoint, leftPoint);
+                    if (left && right) {
+                        this.tmpVectorI.subVectors(right, left);
                     } else {
                         this.tmpVectorI.crossVectors(this.tmpVectorC, this.tmpVectorG);
                     }

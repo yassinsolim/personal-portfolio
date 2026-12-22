@@ -12,6 +12,7 @@ import './ts-hooks.mjs';
 const { CABIN, cutWheel, outsideView, wheelFrame } = await import(
     '../../src/Application/Racing/Vehicle/cockpit.ts'
 );
+const { applyCarFinish } = await import('../../src/Application/Utils/CarFinish.ts');
 
 const CENTER = [0.37, 0.5, 0.3];
 const triangles = (geometry) =>
@@ -123,4 +124,23 @@ test("a remote player's clone of the car keeps its tint while the player sits in
     assert.equal(own.opacity, 0.5);
     assert.equal(glass.opacity, 0.12);
     assert.equal(clone.getObjectByName(CABIN).visible, false);
+});
+
+test('glass with no tint of its own is marked for the cockpit cam to clear', () => {
+    const pane = (name, extra = {}) =>
+        new THREE.Mesh(
+            new THREE.PlaneGeometry(1, 1),
+            new THREE.MeshStandardMaterial({ name, transparent: true, opacity: 0.25, ...extra })
+        );
+    const glass = pane('Car_2018Window_Material1');
+    const badge = pane('Car_2018BadgeA_Material1');
+    const lamp = pane('Lamp_Glass', { map: new THREE.Texture() });
+    const model = new THREE.Group().add(glass, badge, lamp);
+    applyCarFinish(model, { race: { visualForwardAxis: 'positiveZ' } });
+    assert.equal(glass.material.userData.tintZone, 'windshield');
+    // the look from outside, put back when the driver leaves the cockpit cam
+    assert.equal(glass.material.userData.tintOpacity, 0.25);
+    assert.equal(glass.material.opacity, 0.25);
+    assert.equal(badge.material.userData.tintZone, undefined);
+    assert.equal(lamp.material.userData.tintZone, undefined);
 });
