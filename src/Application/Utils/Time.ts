@@ -42,10 +42,14 @@ export default class Time extends EventEmitter {
         this.current = currentTime;
         this.elapsed = this.current - this.start;
 
-        this.trigger('tick');
-
-        window.requestAnimationFrame(() => {
-            this.tick();
-        });
+        // the next frame comes even if this one throws, or one error would
+        // freeze the site for good
+        try {
+            this.trigger('tick');
+        } finally {
+            window.requestAnimationFrame(() => {
+                this.tick();
+            });
+        }
     }
 }

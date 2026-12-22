@@ -1,5 +1,5 @@
 import UIEventBus from '../../UI/EventBus';
-import { BUTTON, currentPad, lookStick, padShared } from '../../Gamepad/pad';
+import { BUTTON, currentPad, leftStick, lookStick, padShared } from '../../Gamepad/pad';
 import { clampSteering, readSteering, steerRates, stickCurve } from './steering';
 
 // steer is positive to the left (toward positive yaw): A and the left arrow
@@ -312,7 +312,7 @@ export default class DrivingInput {
             this.padRewind = false;
             return null;
         }
-        const steerAxis = pad.axes[0] ?? 0;
+        const [steerAxis] = leftStick(pad);
         const magnitude = Math.max(
             0,
             (Math.abs(steerAxis) - STICK_DEADZONE) / (1 - STICK_DEADZONE)

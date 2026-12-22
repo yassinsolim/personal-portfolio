@@ -68,8 +68,50 @@ export const lookStick = (pad: PadLike, deadzone = 0.2): [number, number] =>
         ? stick(pad.axes[2] ?? 0, pad.axes[3] ?? 0, deadzone)
         : [0, 0];
 
+// a raw layout can have a pedal where a pad has its left stick, resting at one
+// end instead of the middle. an axis already at an end when the device shows up
+// isn't read until it has stayed in the middle for a while: a stick does that
+// when it's let go, a pedal only passes through. per pad index, null once the
+// axis is read, else when it came to the middle (Infinity while it's away)
+const CENTRED_MS = 500;
+const parked = new Map<number, (number | null)[]>();
+
+const watchParked = (pads: ArrayLike<PadLike | null>, now: number) => {
+    const here = new Set<number>();
+    for (let i = 0; i < pads.length; i++) {
+        const pad = pads[i];
+        if (!pad?.connected || pad.mapping === 'standard') continue;
+        here.add(pad.index);
+        const axes = parked.get(pad.index);
+        if (!axes) {
+            parked.set(
+                pad.index,
+                [0, 1].map((axis) => (Math.abs(pad.axes[axis]) >= 0.55 ? Infinity : null)),
+            );
+            continue;
+        }
+        axes.forEach((since, axis) => {
+            if (since === null) return;
+            if (!(Math.abs(pad.axes[axis]) < 0.1)) axes[axis] = Infinity;
+            else if (now - since >= CENTRED_MS) axes[axis] = null;
+            else axes[axis] = Math.min(since, now);
+        });
+    }
+    parked.forEach((_, index) => {
+        if (!here.has(index)) parked.delete(index);
+    });
+};
+
+// the left stick as the pad reports it, without the axes that aren't one
+export const leftStick = (pad: PadLike): [number, number] => {
+    const axes = parked.get(pad.index);
+    const read = (axis: number) =>
+        typeof axes?.[axis] === 'number' ? 0 : (pad.axes[axis] ?? 0);
+    return [read(0), read(1)];
+};
+
 const activeAxes = (pad: PadLike) =>
-    pad.axes.slice(0, pad.mapping === 'standard' ? 4 : 2).map(
+    (pad.mapping === 'standard' ? pad.axes.slice(0, 4) : leftStick(pad)).map(
         (value) => Number.isFinite(value) && Math.abs(value) >= 0.55,
     );
 
@@ -112,13 +154,19 @@ export class PadActivity {
 export class PadPicker {
     index = -1;
 
-    pick<T extends PadLike>(pads: ArrayLike<T | null>): T | null {
+    pick<T extends PadLike>(
+        pads: ArrayLike<T | null>,
+        now = performance.now(),
+    ): T | null {
+        watchParked(pads, now);
         let current: T | null = null;
         let used: T | null = null;
         let fallback: T | null = null;
         for (let i = 0; i < pads.length; i++) {
             const pad = pads[i];
-            if (!pad?.connected) continue;
+            // a pedal set on its own has no buttons, so nothing on the page
+            // could be pressed with it
+            if (!pad?.connected || !pad.buttons.length) continue;
             if (pad.index === this.index) current = pad;
             else if (!used && hasInput(pad)) used = pad;
             if (
@@ -157,8 +205,7 @@ export const padDirection = (pad: PadLike): Direction | null => {
     if (held(BUTTON.DOWN)) return 'down';
     if (held(BUTTON.LEFT)) return 'left';
     if (held(BUTTON.RIGHT)) return 'right';
-    const x = pad.axes[0] ?? 0;
-    const y = pad.axes[1] ?? 0;
+    const [x, y] = leftStick(pad);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (Math.max(Math.abs(x), Math.abs(y)) < 0.55) return null;
     if (Math.abs(x) > Math.abs(y)) return x > 0 ? 'right' : 'left';

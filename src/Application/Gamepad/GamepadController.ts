@@ -10,6 +10,7 @@ import {
     Repeat,
     buttonLabel,
     currentPad,
+    leftStick,
     lookStick,
     padDirection,
     padKind,
@@ -252,7 +253,7 @@ export default class GamepadController {
             : 0;
         this.lastFrame = now;
         const down = Array.from(pad.buttons, (button) => button.pressed);
-        const [lx, ly] = stick(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
+        const [lx, ly] = stick(...leftStick(pad));
         const [rx, ry] = lookStick(pad);
         const prev = this.prev;
         const frame: Frame = {
@@ -335,6 +336,7 @@ export default class GamepadController {
     enter(context: Context, key: string, now: number) {
         if (this.context === 'flipper') this.releaseFlipper();
         if (this.context === 'menu') this.setRev(false);
+        this.stopPhoto();
         if (this.key === 'screen:m1') this.releaseOs();
         if (this.current) this.memory.set(this.key, this.current);
         if (context !== this.context) this.since = now;
@@ -446,6 +448,14 @@ export default class GamepadController {
         } else if (frame.ry) {
             this.scroll(scope, frame.ry * SCROLL_SPEED * frame.dt);
         }
+    }
+
+    // the photo camera keeps its last move until told otherwise, so losing the
+    // stick (another input, a pad unplugged, the menu gone) has to stop it
+    stopPhoto() {
+        if (!this.photoMoving) return;
+        this.photoMoving = false;
+        UIEventBus.dispatch('race:photoMove', { x: 0, y: 0, z: 0, fast: false });
     }
 
     resume() {
@@ -1100,6 +1110,7 @@ export default class GamepadController {
         this.releaseFlipper();
         this.releaseOs();
         this.setRev(false);
+        this.stopPhoto();
         this.ring.classList.remove('on');
         this.hints.classList.remove('on');
         this.hintKey = '';

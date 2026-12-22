@@ -375,6 +375,7 @@ export default class Renderer {
         canvas.addEventListener('webglcontextrestored', () => {
             this.contextLost = false;
             this.hideContextLostOverlay();
+            this.frameStats.contextRestored();
             this.resize();
             UIEventBus.dispatch('graphics:contextRestored', {});
         });

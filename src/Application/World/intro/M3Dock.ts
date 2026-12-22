@@ -94,6 +94,9 @@ export default class M3Dock {
         UIEventBus.dispatch('intro:pullback', {
             progress: () => PULLBACK_EASE(Math.min(1, (performance.now() - start) / ms)),
         });
-        camera.transition(CameraKey.IDLE, ms, PULLBACK_EASE, arrive);
+        camera.transition(CameraKey.IDLE, ms, PULLBACK_EASE);
+        // not the camera's callback: a click on the way (the desk, the car)
+        // drops it, and the car's tag would never show
+        window.setTimeout(arrive, ms);
     }
 }
