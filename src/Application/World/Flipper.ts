@@ -9,6 +9,8 @@ import Sizes from '../Utils/Sizes';
 import UIEventBus from '../UI/EventBus';
 import { isLowPowerDevice, isMobileDevice } from '../Utils/Device';
 import FlipperDevice, { FlipperButton, FLIPPER_BUTTONS } from './flipper/FlipperDevice';
+import FlipperRoomBridge from './flipper/FlipperRoomBridge';
+import type { FlipperActionEvent, GlanceTarget } from './flipper/flipperRoomActions';
 
 // the flipper zero on the desk, running its real firmware (static/handheld).
 // model: scripts/blender/build-flipper.py, parts named flipper-body, -screen,
@@ -53,6 +55,7 @@ export default class Flipper {
     sizes: Sizes;
     model: THREE.Group;
     device: FlipperDevice;
+    bridge: FlipperRoomBridge;
     screenTexture: THREE.CanvasTexture;
     lowTier: boolean;
     buttons = new Map<FlipperButton, THREE.Mesh>();
@@ -68,6 +71,7 @@ export default class Flipper {
     private keyCentre = new THREE.Vector3();
     private heldByPointer: FlipperButton | null = null;
     private chip: HTMLDivElement;
+    private viewBtn: HTMLButtonElement | null = null;
     private raceActive = false;
     private rest = new THREE.Vector3();
     private bounds = new THREE.Sphere();
@@ -75,6 +79,18 @@ export default class Flipper {
     private matrix = new THREE.Matrix4();
     private temp = new THREE.Vector3();
     private temp2 = new THREE.Vector3();
+    private glancePos = new THREE.Vector3();
+    private glanceFocal = new THREE.Vector3();
+    private closePos = new THREE.Vector3();
+    private closeFocal = new THREE.Vector3();
+    private blendedPos = new THREE.Vector3();
+    private blendedFocal = new THREE.Vector3();
+    private carBox = new THREE.Box3();
+    private carCenter = new THREE.Vector3();
+    private glanceTarget: GlanceTarget = 'car';
+    private glanceUntil = 0;
+    private glanceMix = 0;
+    private roomViewLocked = false;
 
     constructor() {
         this.application = new Application();
@@ -108,6 +124,14 @@ export default class Flipper {
         });
 
         this.setModel();
+        this.bridge = new FlipperRoomBridge({
+            lowTier: this.lowTier,
+            onGlance: (target, ms) => this.startGlance(target, ms),
+            getFlipperOrigin: () => this.rest.clone().add(new THREE.Vector3(0, 70, 0)),
+        });
+        this.device.addEventListener('action', (event) => {
+            this.bridge.handleAction((event as CustomEvent<FlipperActionEvent>).detail);
+        });
         this.chip = this.createChip();
         this.bindInput();
         UIEventBus.on('raceMode:changed', (state: { active?: boolean } | undefined) => {
@@ -245,17 +269,26 @@ export default class Flipper {
             'pointer-events:none',
             'transition:opacity 200ms ease',
         ].join(';');
-        const hint = touch ? 'Tap the keys' : 'Arrows, Enter, Backspace &middot; Esc to leave';
+        const hint = touch
+            ? 'Tap keys &middot; Try Sub-GHz (Car), Infrared, Bad USB, NFC'
+            : 'Try Sub-GHz (Car), Infrared (Room), Bad USB, NFC &middot; Arrows, Enter, Backspace &middot; V room view &middot; Esc to leave';
         chip.innerHTML =
-            `${hint} &middot; Unofficial build of the Flipper Zero firmware 1.4.3, not affiliated ` +
-            `with Flipper Devices &middot; GPL-3.0, modified, ` +
-            `<a href="${SOURCE_URL}" target="_blank" rel="noopener" style="color:#ffb35c">source</a>`;
+            `${hint} &middot; Unofficial Flipper Zero 1.4.3 build (GPL-3.0, ` +
+            `<a href="${SOURCE_URL}" target="_blank" rel="noopener" style="color:#ffb35c">source</a>)`;
+        const viewBtn = document.createElement('button');
+        viewBtn.type = 'button';
+        viewBtn.textContent = 'Room view';
+        viewBtn.style.cssText =
+            'margin-left:10px;padding:3px 10px;border:1px solid rgba(255,179,92,0.55);border-radius:999px;background:rgba(255,138,22,0.16);color:#ffd29e;font:inherit;font-weight:600;cursor:pointer';
+        viewBtn.addEventListener('click', () => this.toggleRoomView());
+        chip.appendChild(viewBtn);
+        this.viewBtn = viewBtn;
         if (touch) {
             // phones have no esc key
             const done = document.createElement('button');
             done.textContent = 'Done';
             done.style.cssText =
-                'margin-left:10px;padding:3px 12px;border:0;border-radius:999px;background:#ff8a16;color:#1a1208;font:inherit;font-weight:600';
+                'margin-left:8px;padding:3px 12px;border:0;border-radius:999px;background:#ff8a16;color:#1a1208;font:inherit;font-weight:600';
             done.addEventListener('click', () => this.leave());
             chip.appendChild(done);
         }
@@ -351,11 +384,21 @@ export default class Flipper {
             event.stopPropagation();
             return;
         }
+        if (event.key === 'v' || event.key === 'V') {
+            if (down && !event.repeat) this.toggleRoomView();
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         const button = KEYS[event.key];
         if (!button) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return; // the firmware makes its own repeats
+        // navigating the menu brings the close-up lcd back cleanly unless pinned
+        if (down && button !== 'ok' && !this.roomViewLocked) {
+            this.glanceUntil = 0;
+        }
         if (down) this.device.press(button);
         else this.device.release(button);
     }
@@ -380,6 +423,10 @@ export default class Flipper {
     leave(moveCamera = true) {
         if (!this.focused) return;
         this.focused = false;
+        this.glanceUntil = 0;
+        this.glanceMix = 0;
+        this.roomViewLocked = false;
+        this.syncViewButton();
         this.releasePointer();
         this.device.releaseAll();
         this.device.setAwake(false);
@@ -392,7 +439,49 @@ export default class Flipper {
         this.updateRunning();
     }
 
-    // frame the device from its real size and the viewport's aspect
+    startGlance(target: GlanceTarget, ms: number) {
+        if (!this.focused) return;
+        this.glanceTarget = target;
+        this.glanceUntil = performance.now() + ms;
+    }
+
+    toggleRoomView() {
+        this.roomViewLocked = !this.roomViewLocked;
+        if (!this.roomViewLocked) this.glanceUntil = 0;
+        this.syncViewButton();
+    }
+
+    private syncViewButton() {
+        if (!this.viewBtn) return;
+        this.viewBtn.textContent = this.roomViewLocked ? 'Close-up' : 'Room view';
+        this.viewBtn.style.background = this.roomViewLocked ? '#ff8a16' : 'rgba(255,138,22,0.16)';
+        this.viewBtn.style.color = this.roomViewLocked ? '#1a1208' : '#ffd29e';
+    }
+
+    private computeGlancePose(target: GlanceTarget) {
+        if (target === 'car' && this.application.world.car?.model) {
+            this.carBox.setFromObject(this.application.world.car.model);
+            this.carBox.getCenter(this.carCenter);
+            // wide over-the-desk shot framing the entire car (headlights to rear) + flipper
+            this.glancePos.set(-3400, 2100, 10600);
+            this.glanceFocal.copy(this.carCenter).lerp(this.rest, 0.24);
+            this.glanceFocal.x -= 450;
+            this.glanceFocal.y += 140;
+            return;
+        }
+        if (target === 'terminal') {
+            const m3 = this.application.world.screens?.screens.m3.pose.center;
+            this.glancePos.set(1150, 620, 4050);
+            this.glanceFocal.copy(m3 || new THREE.Vector3(1358, 332, -344));
+            return;
+        }
+        // room overview: all three monitors, flipper on left, full RGB PC case on right & car behind
+        this.glancePos.set(550, 1250, 7800);
+        this.glanceFocal.set(150, -820, -600);
+    }
+
+    // frame the device from its real size and the viewport's aspect, blending
+    // smoothly to an over-the-flipper reaction view when a signal fires
     updateFocusPose() {
         const scale = this.model.scale.x;
         const center = this.temp.set(0, 0.0256, 0.001).multiplyScalar(scale).applyQuaternion(this.model.quaternion);
@@ -408,10 +497,28 @@ export default class Flipper {
             .set(0, Math.sin(FOCUS_ELEVATION), Math.cos(FOCUS_ELEVATION))
             .multiplyScalar(distance)
             .applyQuaternion(this.model.quaternion);
+        this.closePos.copy(center).add(offset);
+        this.closeFocal.copy(center);
+
+        const wantGlance = this.roomViewLocked || performance.now() < this.glanceUntil;
+        const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        const goal = wantGlance ? 1 : 0;
+        const speed = reduced ? 1 : wantGlance ? 0.14 : 0.08;
+        this.glanceMix += (goal - this.glanceMix) * speed;
+        if (Math.abs(this.glanceMix - goal) < 0.002) this.glanceMix = goal;
+
         const keyframe = this.camera.keyframes[CameraKey.FLIPPER] as unknown as {
             setPose: (p: THREE.Vector3, f: THREE.Vector3) => void;
         };
-        keyframe.setPose(center.clone().add(offset), center);
+        if (this.glanceMix > 0.001) {
+            this.computeGlancePose(this.glanceTarget);
+            const t = this.glanceMix * this.glanceMix * (3 - 2 * this.glanceMix);
+            this.blendedPos.lerpVectors(this.closePos, this.glancePos, t);
+            this.blendedFocal.lerpVectors(this.closeFocal, this.glanceFocal, t);
+            keyframe.setPose(this.blendedPos, this.blendedFocal);
+        } else {
+            keyframe.setPose(this.closePos, this.closeFocal);
+        }
     }
 
     // runs while focused or hovered, or while the desk view shows it; paused otherwise
@@ -434,6 +541,7 @@ export default class Flipper {
     update() {
         if (!this.model) return;
         if (this.focused) this.updateFocusPose();
+        this.bridge.update();
 
         // the camera went somewhere else (monitor, race, free cam): drop focus
         const key = this.camera.currentKeyframe ?? this.camera.targetKeyframe;

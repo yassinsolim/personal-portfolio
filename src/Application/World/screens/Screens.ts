@@ -158,6 +158,14 @@ export default class Screens {
         return this.screens.m3.display as TerminalDisplay | null;
     }
 
+    // TV-B-Gone IR power-off / restore visual across all three monitors
+    setPowerOff(off: boolean) {
+        for (const screen of Object.values(this.screens)) {
+            screen.container.classList.toggle('room-screen-poweroff', off);
+            screen.container.classList.toggle('room-screen-poweron', !off);
+        }
+    }
+
     // a loader that streams its log onto m3 claims it and switches it to the
     // shell itself. unclaimed, it becomes the shell when loading is done
     terminalClaimed = false;

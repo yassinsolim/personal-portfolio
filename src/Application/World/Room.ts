@@ -19,6 +19,9 @@ export default class Room {
     groups: THREE.Object3D[] = [];
     anchors = new Map<string, THREE.Vector3>();
     ledMaterial: THREE.MeshBasicMaterial;
+    ledAccent: THREE.Color | null = null;
+    private hoveredTarget: FocusTarget | null = null;
+    private bakedMaterials: THREE.MeshBasicMaterial[] = [];
     pc: THREE.Object3D | null = null;
 
     constructor() {
@@ -69,7 +72,9 @@ export default class Room {
             return;
         }
         if (name.startsWith('bake_')) {
-            mesh.material = new THREE.MeshBasicMaterial({ map: material.map, name });
+            const mat = new THREE.MeshBasicMaterial({ map: material.map, name });
+            mesh.material = mat;
+            this.bakedMaterials.push(mat);
         } else if (name === 'glass') {
             mesh.material = new THREE.MeshBasicMaterial({
                 name,
@@ -109,7 +114,34 @@ export default class Room {
     }
 
     setHover(target: FocusTarget | null) {
-        this.ledMaterial.color.copy(target === 'pc' ? LED_HOVER : LED_COLOR);
+        this.hoveredTarget = target;
+        this.syncLedColor();
+    }
+
+    setLedAccent(hex: number | null) {
+        this.ledAccent = hex === null ? null : new THREE.Color(hex);
+        this.syncLedColor();
+    }
+
+    // tints the unlit baked studio atlases so night-garage mode dims the whole room
+    setLightScale(scale: number) {
+        const clamped = THREE.MathUtils.clamp(scale, 0.2, 1);
+        const r = clamped * 0.94 + 0.06 * clamped;
+        const g = clamped * 0.96 + 0.04 * clamped;
+        const b = Math.min(1, clamped * 1.08);
+        for (const mat of this.bakedMaterials) {
+            mat.color.setRGB(r, g, b);
+        }
+    }
+
+    private syncLedColor() {
+        if (this.hoveredTarget === 'pc') {
+            this.ledMaterial.color.copy(LED_HOVER);
+        } else if (this.ledAccent) {
+            this.ledMaterial.color.copy(this.ledAccent);
+        } else {
+            this.ledMaterial.color.copy(LED_COLOR);
+        }
     }
 
     // the pc's panoramic corner, from low in front and to the left
