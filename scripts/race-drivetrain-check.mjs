@@ -14,11 +14,13 @@
 import './lib/ts-hooks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { REFERENCE } from './race-drivetrain-reference.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = (file) => path.join(here, '../src/Application', file);
+// a file url, import() takes a windows drive letter for a url scheme
+const src = (file) =>
+    pathToFileURL(path.join(here, '../src/Application', file)).href;
 
 const { default: VehiclePhysics, predictTopSpeed, rpmAtSpeed } = await import(
     src('Racing/Vehicle/VehiclePhysics.ts')
