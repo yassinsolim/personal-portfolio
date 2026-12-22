@@ -54,7 +54,9 @@ module.exports = {
             minify: true,
         }),
         new MiniCSSExtractPlugin({
-            chunkFilename: '[id].[contenthash].css',
+            // the name site.json caches for a year, and chunks with the same
+            // css share one file
+            chunkFilename: 'bundle.[contenthash].css',
             filename: 'bundle.[contenthash].css',
         }),
     ],

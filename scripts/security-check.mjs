@@ -192,26 +192,29 @@ if (sitemap.status === 'fulfilled' && sitemap.value.response.ok && /https:\/\/ya
 const localScriptMatches = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+\.js[^"']*)["'][^>]*>/gi)]
     .map((match) => match[1])
     .filter((src) => new URL(src, baseUrl).origin === baseUrl.origin);
-const mainScript = localScriptMatches.find((src) => /bundle\./.test(src)) || localScriptMatches[0];
-if (mainScript) {
-    const bundleUrl = resolveUrl(mainScript);
+// every script the page starts with: the site's own and the vendor chunk
+const bundleScripts = localScriptMatches.filter((src) => /bundle\./.test(src));
+const initialScripts = bundleScripts.length ? bundleScripts : localScriptMatches.slice(0, 1);
+for (const script of initialScripts) {
+    const bundleUrl = resolveUrl(script);
     const { response, text } = await fetchText(bundleUrl);
     if (!response.ok) {
-        fail(`Could not download main JS bundle: ${bundleUrl}`);
-    } else {
-        ok(`Downloaded main JS bundle: ${bundleUrl}`);
-        for (const pattern of riskyBundlePatterns) {
-            const count = text.split(pattern).length - 1;
-            if (count > 0) {
-                if (['@supabase', 'signInWithSolana', 'signInWithEthereum', 'supabase.auth', 'RealtimeClient'].includes(pattern)) {
-                    fail(`Main JS bundle contains risky auth/realtime marker "${pattern}" (${count})`);
-                } else {
-                    warn(`Main JS bundle contains "${pattern}" (${count})`);
-                }
+        fail(`Could not download JS bundle: ${bundleUrl}`);
+        continue;
+    }
+    ok(`Downloaded JS bundle: ${bundleUrl}`);
+    for (const pattern of riskyBundlePatterns) {
+        const count = text.split(pattern).length - 1;
+        if (count > 0) {
+            if (['@supabase', 'signInWithSolana', 'signInWithEthereum', 'supabase.auth', 'RealtimeClient'].includes(pattern)) {
+                fail(`${bundleUrl} contains risky auth/realtime marker "${pattern}" (${count})`);
+            } else {
+                warn(`${bundleUrl} contains "${pattern}" (${count})`);
             }
         }
     }
-} else {
+}
+if (!initialScripts.length) {
     warn('No local JS bundle found in homepage HTML');
 }
 
