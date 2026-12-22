@@ -167,14 +167,12 @@ export default class RaceTerrain {
         this.root.name = 'race-terrain';
         parent.add(this.root);
 
-        const detail = createGrassTexture();
-        detail.anisotropy = 8;
         // grass is fully rough anyway, lambert is the cheap version for weak gpus
         this.material =
             quality === 'high'
                 ? new THREE.MeshStandardMaterial({
                       vertexColors: true,
-                      map: detail,
+                      map: createGrassTexture(),
                       roughness: 0.96,
                       metalness: 0,
                   })
