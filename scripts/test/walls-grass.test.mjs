@@ -146,3 +146,21 @@ test('grass slows a car a little, and stops and corners worse than the road', ()
     };
     assert.ok(corner(GRASS) < corner(ASPHALT) * 0.8, `grass cornered at ${corner(GRASS).toFixed(2)} g against ${corner(ASPHALT).toFixed(2)} g`);
 });
+
+test('two wheels on the grass at full throttle do not drag the car into the wall', () => {
+    const { grass } = SURFACE_GRIP;
+    const leftOnGrass = {
+        ...ASPHALT,
+        grip: [grass, 1, grass, 1],
+        drag: [SURFACE_DRAG.grass, 0, SURFACE_DRAG.grass, 0],
+    };
+    // the verge is 3.5 m wide. a mild car, all wheel drive, and the wildest
+    for (const id of ['bmw-e92-m3', 'toyota-crown-platinum', 'mclaren-senna']) {
+        const car = makeCar(120, id);
+        let sideways = 0;
+        drive(car, { throttle: 1, brake: 0, handbrake: 0, steer: 0 }, leftOnGrass, 2, () => {
+            sideways += car.displacementX;
+        });
+        assert.ok(Math.abs(sideways) < 3.5, `${id} went ${sideways.toFixed(1)} m sideways in 2 s`);
+    }
+});

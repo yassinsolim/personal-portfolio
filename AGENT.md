@@ -201,7 +201,10 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   `SURFACE_GRIP`/`SURFACE_DRAG` (`surfaceGrip.ts`, grass grips 0.62 of the road and drags 0.09)
   and `WALL_FRICTION`/`WALL_SCRUB_SPEED` (`VehiclePhysics.ts`). At 200 km/h a wall takes 3% of
   the speed at 1 degree, 13% at 5, 24% at 10, 62% at 30 and nearly all of it head on;
-  `walls-grass.test.mjs` holds the shape of that. Any change to them is a new season.
+  `walls-grass.test.mjs` holds the shape of that. With one side on the grass, `SPLIT_PULL` keeps
+  only 5% of the turn from the other side pushing or braking harder: it used to drag a car on
+  the power 7 m sideways in 2 s, over the whole verge and into the wall. Kerbs are under its
+  threshold. Any change to these is a new season.
 - The road is 16 m with 3.5 m grass verges to the barriers (`NordschleifeTrack.ts`); the barrier
   collision is in `RaceVehicle.applyBarriers` using `track.queryFrame`, which also gives each
   wheel's surface (asphalt, kerb, grass). Test benches set `vehicle.trackBound = false`.

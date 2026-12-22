@@ -216,6 +216,11 @@ const VALVE_BIAS = 0.64;
 // line slip, so the fronts keep steering under the brakes
 const ABS_ELLIPSE = 1.15;
 const ABS_FLOOR = 0.3;
+// share of the turn a car gets from pushing or braking harder on one side that
+// it keeps with the other side on the grass. a kerb (0.1 less grip) is under it
+const SPLIT_PULL = 0.05;
+const SPLIT_START = 0.12;
+const SPLIT_BAND = 0.12;
 // with abs, braking keeps the front wheels this many peak slip angles either
 // side of where the front axle is going: past it they only scrub
 const BRAKING_STEER_REACH = 1.15;
@@ -1432,7 +1437,16 @@ export default class VehiclePhysics {
             const fy = (fl - sink) * sin + ft * cos;
             forceX += fx;
             forceY += fy;
-            moment += x * fy - y * fx;
+            // the grippier side of a split axle turns the car: on the power
+            // that's into the grass, and the wall is just behind it
+            const split = Math.abs(
+                (surface.grip[i] ?? 1) - (surface.grip[i ^ 1] ?? 1)
+            );
+            const pull =
+                1 -
+                (1 - SPLIT_PULL) *
+                    clamp((split - SPLIT_START) / SPLIT_BAND, 0, 1);
+            moment += x * fy - y * fx * pull;
         }
 
         // aero drag and the road's slope
