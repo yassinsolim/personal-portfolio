@@ -53,7 +53,12 @@
     let timer = 0;
     let asked = 0;
 
+    let online = null;
+
     function show(shown, when) {
+        // announced when the relay comes or goes, not every minute for a new time
+        status.setAttribute('aria-live', online === Boolean(shown) ? 'off' : 'polite');
+        online = Boolean(shown);
         section.classList.toggle('offline', !shown);
         for (const tile of tiles) {
             const game = shown && shown.games[tile.dataset.game];
