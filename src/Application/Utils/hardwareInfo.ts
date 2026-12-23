@@ -17,11 +17,14 @@ const apiOf = (text: string) => {
 
 // "ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)" to
 // "Apple M5", "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02)
-// Direct3D11 vs_5_0 ps_5_0, D3D11)" to "NVIDIA GeForce RTX 5080"
+// Direct3D11 vs_5_0 ps_5_0, D3D11)" to "NVIDIA GeForce RTX 5080", "ANGLE
+// (Qualcomm, Vulkan 1.3.128 (Adreno (TM) 740 (0x43050A01)), ...)" to
+// "Adreno 740"
 export const prettyGpu = (renderer: string) => {
     const raw = renderer.trim();
     const angle = /^ANGLE \((.*)\)$/.exec(raw);
-    const parts = angle ? angle[1].split(', ') : [raw];
+    // the comma in "Samsung Electronics Co., Ltd." isn't the end of the vendor
+    const parts = angle ? angle[1].replace(/, (?=(?:Ltd|Inc|LLC)\b)/g, ' ').split(', ') : [raw];
     let name = angle ? parts[1] || parts[0] : raw;
     const api = apiOf(angle ? parts.slice(1).join(' ') : raw);
     if (SOFTWARE.test(raw)) {
@@ -30,6 +33,7 @@ export const prettyGpu = (renderer: string) => {
     }
     name = name
         .replace(/^ANGLE \w+ Renderer: /i, '')
+        .replace(/^Vulkan [\d.]+ \((.*)\)$/i, '$1')
         .replace(/\((?:R|TM)\)/gi, '')
         .replace(/\(0x[0-9a-f]+\)/gi, '')
         .replace(/Direct3D\d+.*$/i, '')
