@@ -140,8 +140,8 @@ const sweep = (rings: THREE.Vector3[][]) => {
         for (let j = 0; j < m; j++) {
             const a = i * m + j;
             const b = i * m + ((j + 1) % m);
-            if (end) index.push(centre, a, b);
-            else index.push(centre, b, a);
+            if (end) index.push(centre, b, a);
+            else index.push(centre, a, b);
         }
     });
     // faces out: the enclosed volume comes out positive

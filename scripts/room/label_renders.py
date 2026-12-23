@@ -33,11 +33,10 @@ def place_column(items, top, bottom, gap):
     for item in items:
         item['by'] = max(y, item['y'] - item['bh'] / 2)
         y = item['by'] + item['bh'] + gap
-    # pushed off the bottom: shift the whole run back up
-    over = y - gap - bottom
-    if over > 0:
-        for item in items:
-            item['by'] = max(top, item['by'] - over)
+    # pushed off the bottom: move up only the boxes that are in the way
+    for item in reversed(items):
+        item['by'] = min(item['by'], bottom - item['bh'])
+        bottom = item['by'] - gap
 
 
 def label_image(png, meta):
