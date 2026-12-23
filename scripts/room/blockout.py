@@ -166,9 +166,10 @@ def cylinder(name, radius, height, center, color, rot=None, parent=None, axis='y
             verts.append((c, -s, y))
     for i in range(segments):
         j = (i + 1) % segments
-        faces.append((2 * i, 2 * j, 2 * j + 1, 2 * i + 1))
-    faces.append(tuple(2 * i for i in range(segments))[::-1])
-    faces.append(tuple(2 * i + 1 for i in range(segments)))
+        faces.append((2 * i, 2 * i + 1, 2 * j + 1, 2 * j))
+    # the ring runs clockwise seen from +z, so the bottom takes it as is
+    faces.append(tuple(2 * i for i in range(segments)))
+    faces.append(tuple(2 * i + 1 for i in range(segments))[::-1])
     mesh.from_pydata(verts, [], faces)
     mesh.materials.append(material(color))
     obj = bpy.data.objects.new(name, mesh)
