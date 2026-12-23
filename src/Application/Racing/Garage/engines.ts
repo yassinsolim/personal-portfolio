@@ -200,7 +200,8 @@ export const engineSound = (carId: string, tune: EngineTune): EngineSound => {
     else if (tune.induction === 'twin' && !turbo) mode = 'twin';
     else if (tune.induction === 'quad') mode = 'quad';
     return {
-        sound: def?.sound || carId,
+        // the m8 and the gt63 s share an engine family but have their own recordings
+        sound: swapped && def ? def.sound : carId,
         idleRpm: swapped ? shape.idleRpm : carOptionsById[carId]?.race.idleRpm || shape.idleRpm,
         redlineRpm: swapped ? shape.redlineRpm : carOptionsById[carId]?.race.redlineRpm || shape.redlineRpm,
         turbo: mode,
