@@ -137,18 +137,10 @@ export const detectGpu = (
     return { ...found, renderer, vendor, forced: false };
 };
 
-// a cpu rasterizer: every shader compile takes seconds there
-export const isSoftwareGl = (gl: WebGLRenderingContext | WebGL2RenderingContext) => {
-    try {
-        const info = gl.getExtension('WEBGL_debug_renderer_info');
-        const renderer = String(
-            info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
-        );
-        return /swiftshader|llvmpipe|softpipe|software/i.test(renderer);
-    } catch {
-        return false;
-    }
-};
+// a cpu rasterizer, or a virtual machine's stand-in gpu: every shader compile
+// takes seconds there. the same list the starting tier goes by
+export const isSoftwareGl = (gl: WebGLRenderingContext | WebGL2RenderingContext) =>
+    classifyGpu(readRenderer(gl)).kind === 'software';
 
 export const detectGpuTier = (
     gl: WebGLRenderingContext | WebGL2RenderingContext

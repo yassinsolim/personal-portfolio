@@ -147,6 +147,13 @@ export default class RacePostProcessing {
             0.45,
             2.6
         );
+        // bloom is soft anyway, run it at a quarter of the pixels. the
+        // composer hands every pass the full size, so it's halved in here:
+        // sized again after the composer, its targets were thrown away and
+        // allocated anew on every resize, even one that changed nothing
+        const setBloomSize = this.bloom.setSize.bind(this.bloom);
+        this.bloom.setSize = (width, height) =>
+            setBloomSize(Math.round(width / 2), Math.round(height / 2));
         // the low sun glinting off a rear window or a chrome tip is hundreds
         // bright, and bloomed as is it hazes over the whole car. the bloom
         // takes at most BLOOM_CLAMP of any pixel
@@ -187,12 +194,6 @@ export default class RacePostProcessing {
         const size = this.renderer.getSize(new THREE.Vector2());
         this.composer.setPixelRatio(this.renderer.getPixelRatio());
         this.composer.setSize(size.x, size.y);
-        // bloom is soft anyway, run it at a quarter of the pixels
-        const ratio = this.renderer.getPixelRatio();
-        this.bloom.setSize(
-            Math.round((size.x * ratio) / 2),
-            Math.round((size.y * ratio) / 2)
-        );
         this.grade.uniforms.uAspect.value = size.x / Math.max(1, size.y);
     }
 
