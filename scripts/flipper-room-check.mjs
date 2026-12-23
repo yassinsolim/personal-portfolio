@@ -23,9 +23,9 @@ const profileName = arg('profile', 'm5');
 const shots = arg('shots', '');
 const record = arg('record', '');
 const out = arg('out', '');
-const executablePath =
-    process.env.CHROMIUM_PATH ||
-    `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+const macChromium = `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+// playwright's own chromium anywhere else
+const executablePath = process.env.CHROMIUM_PATH || (fs.existsSync(macChromium) ? macChromium : undefined);
 
 const PROFILES = {
     m5: { viewport: { width: 1280, height: 720 }, dpr: 2, mobile: false, cpu: 1 },

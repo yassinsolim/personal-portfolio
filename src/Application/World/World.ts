@@ -4,8 +4,6 @@ import Resources from '../Utils/Resources';
 import Room from './Room';
 import Screens from './screens/Screens';
 import CoffeeSteam from './CoffeeSteam';
-import Cursor from './Cursor';
-import Hitboxes from './Hitboxes';
 import Car from './Car';
 import RaceTransition from './RaceTransition';
 import CarTag from './CarTag';
@@ -51,7 +49,6 @@ export default class World {
     // loader can dock its terminal on m3 (screens.get('m3'))
     screens: Screens;
     coffeeSteam: CoffeeSteam;
-    cursor: Cursor;
     car: Car;
     raceTransition: RaceTransition;
     carTag: CarTag | null = null;
@@ -99,8 +96,6 @@ export default class World {
             if (this.room.pc) {
                 this.screens.addTarget('pc', this.room.pc, () => this.room.pcPose());
             }
-            // const hb = new Hitboxes();
-            // this.cursor = new Cursor();
             this.warming = this.warmUp();
             this.carDressing = this.raceTransition.dressAtStart(this.warming);
             void this.warming.then(async () => {

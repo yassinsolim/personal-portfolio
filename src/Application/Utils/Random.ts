@@ -49,15 +49,6 @@ export function randomFloat01() {
     return randomUint32() / UINT32_RANGE;
 }
 
-export function randomRange(min: number, max: number) {
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) {
-        return min;
-    }
-    const low = Math.min(min, max);
-    const high = Math.max(min, max);
-    return low + randomFloat01() * (high - low);
-}
-
 export function randomInt(maxExclusive: number) {
     const max = Math.floor(maxExclusive);
     if (!Number.isFinite(max) || max <= 0) return 0;
@@ -68,11 +59,4 @@ export function randomInt(maxExclusive: number) {
         value = randomUint32();
     }
     return value % max;
-}
-
-export function randomChoice<T>(values: T[], fallback: T) {
-    if (!Array.isArray(values) || values.length === 0) {
-        return fallback;
-    }
-    return values[randomInt(values.length)] ?? fallback;
 }

@@ -59,6 +59,12 @@ TERRAIN_CELL = 30.0
 TERRAIN_MARGIN = 900.0
 
 
+def download(url, path):
+    # a tile cut off halfway must not count as cached
+    urllib.request.urlretrieve(url, path + '.part')
+    os.replace(path + '.part', path)
+
+
 def overpass(cache, name, query):
     path = os.path.join(cache, name)
     if os.path.exists(path):
@@ -79,7 +85,7 @@ def dem_tiles(cache):
     for e in ('E006', 'E007'):
         path = os.path.join(cache, f'dem_{e}.tif')
         if not os.path.exists(path):
-            urllib.request.urlretrieve(DEM_URL.format(e=e), path)
+            download(DEM_URL.format(e=e), path)
         arrays.append(tifffile.imread(path).astype(np.float64))
     # both tiles are 2400 wide at this latitude, 6 to 8 degrees east
     return np.hstack(arrays)
@@ -114,7 +120,7 @@ class Dgm1:
             else:
                 path = os.path.join(self.dir, name)
                 if not os.path.exists(path):
-                    urllib.request.urlretrieve(DGM1_URL + name, path)
+                    download(DGM1_URL + name, path)
                 data = tifffile.imread(path).astype(np.float64)
                 data[data < -1000] = np.nan
                 self.tiles[key] = data
