@@ -76,6 +76,9 @@ export const toCheapCarMaterial = (
         polygonOffsetFactor: m.polygonOffsetFactor,
         polygonOffsetUnits: m.polygonOffsetUnits,
     });
+    // gltf flips y for meshes without tangents, and some maps are toned down:
+    // at 1, 1 their relief is inside out or far too deep
+    phong.normalScale.copy(m.normalScale);
     // the garage tells rims apart by it (Garage/carLook.ts)
     phong.userData.garageMetalness = metal;
     // tinted glass, which the cockpit cam clears (Utils/CarFinish.ts)
