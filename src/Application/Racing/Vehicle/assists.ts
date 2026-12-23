@@ -40,7 +40,7 @@ export const readAssistSettings = (): StoredAssists => {
         const raw = window.localStorage.getItem(STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : null;
         const preset =
-            parsed && parsed.preset in ASSIST_PRESETS
+            parsed && Object.prototype.hasOwnProperty.call(ASSIST_PRESETS, parsed.preset)
                 ? parsed.preset
                 : 'standard';
         return { preset, autoGears: parsed?.autoGears !== false };

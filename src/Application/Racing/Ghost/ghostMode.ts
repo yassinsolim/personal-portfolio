@@ -1,4 +1,4 @@
-import { carOptionsById } from '../../carOptions';
+import { isCarId } from '../../carIds';
 import { SEASON_TAG } from '../Leaderboard/season';
 
 // which ghost races you on the ring: none, your own best lap, the lap on the
@@ -20,7 +20,7 @@ export const sanitizeGhostPick = (raw: unknown): GhostPick | null => {
     const id = String(source.id || '');
     const lapTimeMs = Math.floor(Number(source.lapTimeMs));
     const carId = String(source.carId || '');
-    if (!/^[0-9a-z-]{1,80}$/i.test(id) || !carOptionsById[carId]) return null;
+    if (!/^[0-9a-z-]{1,80}$/i.test(id) || !isCarId(carId)) return null;
     if (!(lapTimeMs >= 1000 && lapTimeMs <= 7_200_000)) return null;
     const name =
         Array.from(String(source.name || ''))
