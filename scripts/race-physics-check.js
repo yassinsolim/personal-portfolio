@@ -36,7 +36,8 @@
         ];
     };
 
-    window.__race = async function (ids, seconds = 30, options = {}) {
+    // undo collects what puts the game back afterwards
+    const race = async function (ids, seconds, options, undo) {
         const A = window.Application;
         const rm = await A.world.ensureRaceManager();
         if (!rm.active) {
@@ -49,11 +50,16 @@
         const V3 = v.position.constructor;
         const origUpdate = rm.update;
         rm.update = function () {};
+        undo.push(() => (rm.update = origUpdate));
         const controls = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
         const origGetState = v.input.getState;
         const origInputUpdate = v.input.update;
         v.input.getState = () => controls;
         v.input.update = () => {};
+        undo.push(() => {
+            v.input.getState = origGetState;
+            v.input.update = origInputUpdate;
+        });
         const reasons = [];
         let recoveredAtStep = Infinity;
         let currentStep = 0;
@@ -63,6 +69,7 @@
             recoveredAtStep = Math.min(recoveredAtStep, currentStep);
             return origRestore.call(this, reason);
         };
+        undo.push(() => (v.restoreFromSafeCheckpoint = origRestore));
 
         const curve = v.track.getCurve();
         const N = 8000;
@@ -499,17 +506,16 @@
             };
         }
 
-        v.input.getState = origGetState;
-        v.input.update = origInputUpdate;
-        v.restoreFromSafeCheckpoint = origRestore;
-        rm.update = origUpdate;
-        Object.assign(controls, {
-            throttle: 0,
-            brake: 0,
-            steer: 0,
-            handbrake: 0,
-        });
         return JSON.stringify({ steerSign, results }, null, 1);
+    };
+
+    window.__race = async (ids, seconds = 30, options = {}) => {
+        const undo = [];
+        try {
+            return await race(ids, seconds, options, undo);
+        } finally {
+            undo.forEach((step) => step());
+        }
     };
     return 'harness ready';
 })();

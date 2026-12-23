@@ -171,6 +171,8 @@ export default class SceneExportController {
             }
         } catch (error) {
             console.error('[SceneExport] export failed', error);
+            // the button can try again
+            this.hasExported = false;
         }
     }
 

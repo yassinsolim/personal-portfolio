@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import type { GLTFExporterOptions } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import * as WebGLTextureUtils from 'three/examples/jsm/utils/WebGLTextureUtils.js';
 
 const DEFAULT_EXPORT_OPTIONS: GLTFExporterOptions = {
     binary: true,
@@ -15,6 +16,8 @@ const exportSceneToGLB = (
     scene.updateMatrixWorld(true);
 
     const exporter = new GLTFExporter();
+    // loaded textures are ktx2, which can only be written decompressed
+    exporter.setTextureUtils(WebGLTextureUtils);
     const exportOptions = { ...DEFAULT_EXPORT_OPTIONS, ...options };
 
     return new Promise((resolve, reject) => {

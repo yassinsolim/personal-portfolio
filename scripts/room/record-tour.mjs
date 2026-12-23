@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { clearTour } from '../lib/clear-tour.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -26,8 +27,7 @@ const out = path.resolve(opt('out', '').replace(/^~/, os.homedir()) || '.tmp-val
 const width = 1512;
 const height = 900;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
+clearTour(out);
 
 const findChromium = () => {
     const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
