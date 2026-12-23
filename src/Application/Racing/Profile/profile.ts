@@ -1,4 +1,5 @@
-import { carOptions, carOptionsById } from '../../carOptions';
+import { isCarId } from '../../carIds';
+import { carOptions } from '../../carOptions';
 import {
     decodeLook,
     decodeTune,
@@ -131,14 +132,13 @@ export const sanitizeNumber = (value: unknown) => {
     return Number.isInteger(number) && number >= 0 && number <= 99 ? number : null;
 };
 
-export const sanitizeCar = (value: unknown) =>
-    typeof value === 'string' && carOptionsById[value] ? value : null;
+export const sanitizeCar = (value: unknown) => (isCarId(value) ? value : null);
 
 export const sanitizeGarage = (value: unknown): GarageCodes => {
     const garage: GarageCodes = {};
     if (!value || typeof value !== 'object' || Array.isArray(value)) return garage;
     Object.entries(value as Record<string, unknown>).forEach(([carId, entry]) => {
-        if (!carOptionsById[carId] || !entry || typeof entry !== 'object') return;
+        if (!isCarId(carId) || !entry || typeof entry !== 'object') return;
         const { look, tune } = entry as { look?: unknown; tune?: unknown };
         garage[carId] = {
             look: typeof look === 'string' && /^[0-9a-z.-]{0,80}$/.test(look) ? look : '',

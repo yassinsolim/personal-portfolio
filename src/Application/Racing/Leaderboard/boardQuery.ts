@@ -1,4 +1,4 @@
-import { carOptionsById } from '../../carOptions';
+import { isCarId } from '../../carIds';
 import type { Season } from './season';
 
 // what the pause menu's board shows: the ring's stock or tuned laps (all
@@ -18,7 +18,7 @@ export const sanitizeBoardQuery = (state: unknown): BoardQuery => {
     return {
         track: source.track === 'drift' ? 'drift' : 'ring',
         board: source.board === 'tuned' ? 'tuned' : 'stock',
-        carId: typeof source.carId === 'string' && carOptionsById[source.carId] ? source.carId : null,
+        carId: isCarId(source.carId) ? source.carId : null,
         season: source.season === 'last' ? 'last' : 'current',
     };
 };
