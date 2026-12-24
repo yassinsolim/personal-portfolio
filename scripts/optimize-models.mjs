@@ -1,4 +1,4 @@
-// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite] [carId|flipper ...]
+// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite] [carId|flipper|simrig ...]
 // reads the original sketchfab exports from --src and writes web-ready glbs to
 // --out at the same relative path, so carOptions model paths stay unchanged.
 // --lite reads the web glbs instead and writes <model>.lite.glb next to them:
@@ -60,12 +60,18 @@ const simplifyMaterialsByModel = {
 const dropTangentsByModel = new Set(['amg-one']);
 const normalMaxSizeByModel = { 'amg-one': 256 };
 
+// self-made (scripts/blender/build-*.py), already low poly and baked
 const extraModels = [
     {
-        // self-made (scripts/blender/build-flipper.py), already low poly and baked
         id: 'flipper',
         modelPath: 'models/Props/handheld.glb',
         lengthMeters: 0.1003,
+        simplifyAll: false,
+    },
+    {
+        id: 'simrig',
+        modelPath: 'models/SimRig/sim_rig.glb',
+        lengthMeters: 1.45,
         simplifyAll: false,
     },
 ];

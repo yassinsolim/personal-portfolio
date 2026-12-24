@@ -551,6 +551,7 @@ export default class Screens {
         this.extraTargets.forEach(({ object }) => list.push(object));
         world.room?.occluders().forEach((object) => list.push(object));
         if (world.car?.model) list.push(world.car.model);
+        if (world.simRig?.model) list.push(world.simRig.model);
         return list;
     }
 
@@ -747,6 +748,10 @@ export default class Screens {
             ['Play Solo on the Nordschleife', () => {
                 this.backOut(true);
                 void this.application.world.raceTransition?.start({ ask: false });
+            }],
+            ['Sim rig, drive in first person', () => {
+                this.backOut(true);
+                void this.application.world.raceTransition?.startFromRig();
             }],
         ];
         items.forEach(([label, action]) => {

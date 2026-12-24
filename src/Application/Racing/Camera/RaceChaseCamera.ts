@@ -156,6 +156,9 @@ export default class RaceChaseCamera {
     pitchOffset: number;
     lookIdle: number;
     viewIndex: number;
+    // the view this one drive started in, over the saved one: the sim rig's
+    // way in is always the cockpit. never stored, gone with the race
+    entryView: number | null = null;
     farOverride = 0;
     garage = false;
     // where the car stands in the garage scene, when it's there
@@ -548,8 +551,14 @@ export default class RaceChaseCamera {
         }
     }
 
+    setEntryView(name: string | null) {
+        const index = VIEWS.findIndex((view) => view.name === name);
+        this.entryView = index < 0 ? null : index;
+    }
+
     cycleView() {
-        this.viewIndex = (this.viewIndex + 1) % VIEWS.length;
+        this.viewIndex = ((this.entryView ?? this.viewIndex) + 1) % VIEWS.length;
+        this.entryView = null;
         this.initialized = false;
         try {
             window.localStorage.setItem(
@@ -565,7 +574,7 @@ export default class RaceChaseCamera {
     }
 
     getView() {
-        return VIEWS[this.viewIndex];
+        return VIEWS[this.entryView ?? this.viewIndex];
     }
 
     setActive(active: boolean) {
@@ -588,6 +597,7 @@ export default class RaceChaseCamera {
             return;
         }
 
+        this.entryView = null;
         this.exitPointerLock();
         this.pointerLocked = false;
         this.pointerLockRequestPending = false;

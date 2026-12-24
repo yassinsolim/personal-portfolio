@@ -25,11 +25,11 @@ import './gamepad.css';
 // the whole site on a controller. the race's car reads the pad itself
 // (Racing/Input/DrivingInput.ts); everything else goes through here: the
 // d-pad or left stick moves a focus between the page's buttons, the room's
-// screens, the car, the pc and the flipper, A presses, B goes back, like
-// esc. menus get their tabs on the bumpers, the garage turns the car on the
-// right stick. any mouse, touch or key hands the page back
+// screens, the car, the sim rig, the pc and the flipper, A presses, B goes
+// back, like esc. menus get their tabs on the bumpers, the garage turns the car
+// on the right stick. any mouse, touch or key hands the page back
 
-type RoomTarget = FocusTarget | 'car';
+type RoomTarget = FocusTarget | 'car' | 'rig';
 type Item =
     | { element: HTMLElement; target?: undefined }
     | { target: RoomTarget; element?: undefined };
@@ -56,9 +56,10 @@ type Frame = {
 
 const FOCUSABLE =
     'button, a[href], input, select, textarea, summary, [tabindex]';
-const TARGETS: RoomTarget[] = ['car', 'm1', 'm2', 'm3', 'pc', 'flipper'];
+const TARGETS: RoomTarget[] = ['car', 'rig', 'm1', 'm2', 'm3', 'pc', 'flipper'];
 const TARGET_LABELS: Record<RoomTarget, string> = {
     car: 'Drive the Nordschleife',
+    rig: 'Sim rig, first person',
     m1: 'yassinOS',
     m2: 'Widgets',
     m3: 'Terminal',
@@ -797,7 +798,7 @@ export default class GamepadController {
             )
                 old.element.blur();
         }
-        if (old?.target === 'car') this.releaseCar();
+        if (old?.target === 'car' || old?.target === 'rig') this.releaseCar();
         this.current = item;
         if (item?.element) {
             item.element.setAttribute('data-pad-focus', '');
@@ -818,7 +819,7 @@ export default class GamepadController {
                 active.closest('.look-hint')
             )
                 active.blur();
-            if (item.target === 'car') this.prepareCar();
+            if (item.target === 'car' || item.target === 'rig') this.prepareCar();
         }
     }
 
@@ -849,6 +850,11 @@ export default class GamepadController {
                 void world.raceTransition.start({ ask: false });
             return;
         }
+        if (target === 'rig') {
+            if (world.raceTransition?.canStart())
+                void world.raceTransition.startFromRig();
+            return;
+        }
         if (target === 'flipper') {
             world.screens.backOut(true);
             world.flipper?.focus();
@@ -857,7 +863,7 @@ export default class GamepadController {
         world.screens.focus(target);
     }
 
-    // hovering the car downloads and builds the race, so does the focus
+    // hovering the car or the rig downloads and builds the race, so does the focus
     prepareCar() {
         const transition = this.application.world.raceTransition;
         if (!transition || this.carPrepared) return;
@@ -931,7 +937,7 @@ export default class GamepadController {
         );
     }
 
-    // the room's screens, the car, the pc and the flipper that are in view
+    // the room's screens, the car, the rig, the pc and the flipper that are in view
     roomTargets(): Item[] {
         return TARGETS.filter((target) => this.targetBox(target)).map(
             (target) => ({ target }),
@@ -940,12 +946,13 @@ export default class GamepadController {
 
     targetObject(target: RoomTarget): THREE.Object3D | null {
         const world = this.application.world;
-        if (target === 'car') {
-            // from the idle view only: the desk view looks past it at the screens
+        if (target === 'car' || target === 'rig') {
+            // from the idle view only: the desk view looks past them at the screens
             const idle =
                 this.application.camera.currentKeyframe === CameraKey.IDLE;
+            const object = target === 'car' ? world.car : world.simRig;
             return idle && world.raceTransition?.canStart()
-                ? world.car?.model || null
+                ? object?.model || null
                 : null;
         }
         if (target === 'flipper') return world.flipper?.model || null;

@@ -387,7 +387,7 @@ const findCarPoint = (page) =>
             for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
                 const x = cx + Math.cos(a) * r;
                 const y = cy + Math.sin(a) * r - r * 0.3;
-                if (transition.hitsCar(x, y)) return { x, y };
+                if (transition.clickableAt(x, y) === 'car') return { x, y };
                 if (r === 0) break;
             }
         }
@@ -413,7 +413,7 @@ const measureRace = async (page, net) => {
     if (onCar && (onCar.x !== point.x || onCar.y !== point.y)) await page.mouse.move(onCar.x, onCar.y);
     const aim = await page.evaluate(({ x, y }) => {
         const t = window.Application?.world?.raceTransition;
-        return { canStart: t?.canStart(), hitsCar: t?.hitsCar(x, y), busy: t?.busy };
+        return { canStart: t?.canStart(), hitsCar: t?.clickableAt(x, y) === 'car', busy: t?.busy };
     }, onCar || point);
     await page.mouse.down();
     const clickAt = await page.evaluate(() => performance.now());

@@ -10,6 +10,7 @@ import Car from './Car';
 import RaceTransition from './RaceTransition';
 import CarTag from './CarTag';
 import Flipper from './Flipper';
+import SimRig from './SimRig';
 import UIEventBus from '../UI/EventBus';
 import { dressRoomCarAtStart, raceSources } from '../sources';
 import { isLowPowerDevice } from '../Utils/Device';
@@ -56,6 +57,8 @@ export default class World {
     raceTransition: RaceTransition;
     carTag: CarTag | null = null;
     flipper: Flipper;
+    simRig: SimRig;
+    rigTag: CarTag | null = null;
     raceManager: RaceManager | null;
     raceManagerLoading: Promise<RaceManager> | null;
     raceLoading: Promise<
@@ -94,8 +97,19 @@ export default class World {
             this.coffeeSteam = new CoffeeSteam();
             this.car = new Car();
             this.raceTransition = new RaceTransition();
-            this.carTag = new CarTag(this.raceTransition);
+            this.carTag = new CarTag(this.raceTransition, {
+                label: 'Play Solo',
+                target: 'car',
+                object: () => this.car?.model,
+            });
             this.flipper = new Flipper();
+            this.simRig = new SimRig();
+            this.rigTag = new CarTag(this.raceTransition, {
+                label: 'Drive in First Person',
+                target: 'rig',
+                object: () => this.simRig.seatBox,
+                yieldTo: this.carTag,
+            });
             if (this.room.pc) {
                 this.screens.addTarget('pc', this.room.pc, () => this.room.pcPose());
             }
@@ -276,7 +290,9 @@ export default class World {
         this.screens.update();
         if (this.coffeeSteam) this.coffeeSteam.update();
         if (this.flipper) this.flipper.update();
+        if (this.simRig) this.simRig.update();
         if (this.carTag) this.carTag.update();
+        if (this.rigTag) this.rigTag.update();
         if (this.raceManager) this.raceManager.update();
     }
 }
