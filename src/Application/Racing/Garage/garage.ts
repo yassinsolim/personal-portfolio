@@ -30,6 +30,8 @@ export type CarLook = {
     wingAngle: number;
     // -1 slammed to +1 raised, about 3 cm each way
     ride: number;
+    // the cabin's leather and trim, hex, null or missing keeps the factory's
+    interiorColor?: string | null;
 };
 
 export type CarTune = {
@@ -71,6 +73,7 @@ export const STOCK_LOOK: CarLook = {
     spoiler: 'none',
     wingAngle: 0,
     ride: 0,
+    interiorColor: null,
 };
 
 export const STOCK_BRAKE_BIAS = 0.64;
@@ -230,6 +233,9 @@ export const sanitizeLook = (raw: unknown): CarLook => {
         // in half steps
         wingAngle: Math.round(clamp(Number(source.wingAngle ?? 0), -1, 1) * 2) / 2,
         ride: clamp(Number(source.ride ?? 0), -1, 1),
+        interiorColor: isHex(source.interiorColor)
+            ? (source.interiorColor as string).toLowerCase()
+            : null,
     };
 };
 
@@ -564,7 +570,8 @@ const FINISH_LIST: PaintFinish[] = [
 const SPOILER_LIST: Spoiler[] = ['none', 'ducktail', 'wing'];
 
 // the look in ~30 characters for telemetry:
-// paint.finish.rims.calipers.wheels.spoiler.ride.wing (older clients stop at ride)
+// paint.finish.rims.calipers.wheels.spoiler.ride.wing.interior (older clients
+// stop at ride or wing)
 export const encodeLook = (look: CarLook) => {
     const fields: Array<string | number> = [
         look.paint ? look.paint.slice(1) : '',
@@ -575,12 +582,14 @@ export const encodeLook = (look: CarLook) => {
         SPOILER_LIST.indexOf(look.spoiler),
         Math.round(look.ride * 10),
     ];
-    if (look.spoiler === 'wing' && look.wingAngle) fields.push(Math.round(look.wingAngle * 2));
+    const wing = look.spoiler === 'wing' ? Math.round(look.wingAngle * 2) : 0;
+    if (wing || look.interiorColor) fields.push(wing || '');
+    if (look.interiorColor) fields.push(look.interiorColor.slice(1));
     return fields.join('.');
 };
 
 export const decodeLook = (code: string): CarLook => {
-    const [paint, finish, rims, calipers, wheels, spoiler, ride, wing] = String(
+    const [paint, finish, rims, calipers, wheels, spoiler, ride, wing, interior] = String(
         code || ''
     )
         .slice(0, 80)
@@ -594,5 +603,6 @@ export const decodeLook = (code: string): CarLook => {
         spoiler: SPOILER_LIST[Number(spoiler)] || 'none',
         wingAngle: Number(wing) / 2 || 0,
         ride: Number(ride) / 10 || 0,
+        interiorColor: interior ? `#${interior}` : null,
     });
 };

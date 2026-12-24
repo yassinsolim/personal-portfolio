@@ -419,6 +419,7 @@ export default class GamepadController {
                 UIEventBus.dispatch('race:garageOrbit', {
                     dx: frame.rx * GARAGE_TURN * frame.dt,
                     dy: frame.ry * GARAGE_TILT * frame.dt,
+                    stick: true,
                 });
             }
             this.setRev(Boolean(frame.down[BUTTON.RT]));

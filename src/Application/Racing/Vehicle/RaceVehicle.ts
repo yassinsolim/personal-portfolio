@@ -8,6 +8,7 @@ import { applyCarFinish, type GlassZone } from '../../Utils/CarFinish';
 import { addContactShadow } from '../../World/CarContactShadow';
 import { getCheapSkyCube, toCheapCarMaterial } from '../Visuals/cheapMaterials';
 import { applyCarLook, isGarageMaterial } from '../Garage/carLook';
+import { upholsteryOf } from '../Garage/interior';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
     applyTune,
@@ -3527,27 +3528,30 @@ export default class RaceVehicle {
             // them would scramble that order
             if (mesh.material.transparent) return;
             // plain parts group by how shiny they are, so tires stay matte.
-            // paint and calipers keep their own material for the garage, and
-            // wheels (rims) never go plain
+            // paint, calipers and upholstery keep their own material for the
+            // garage, and wheels (rims) never go plain
             const phong = mesh.material as THREE.MeshPhongMaterial;
-            const garage = isGarageMaterial(this.preparingCarId, mesh.material.name || '');
+            const cabin = Boolean(
+                upholsteryOf(this.preparingCarId, mesh.material.name || '', mesh.name)
+            );
+            const garage = cabin || isGarageMaterial(this.preparingCarId, mesh.material.name || '');
             const look =
                 !garage && root.userData.raceModelRoot && this.isPlainCheap(mesh.material)
                     ? `plain:${phong.side}:${Math.round(phong.reflectivity * 10)}:${Math.round(phong.shininess / 30)}`
-                    : this.materialSignature(mesh.material) + (garage ? `|${mesh.material.name}` : '');
+                    : this.materialSignature(mesh.material) +
+                      (garage ? `|${mesh.material.name}` : '') +
+                      // the same material can be on the body too
+                      (cabin ? '|cabin' : '');
             const key = `${look}|${mesh.castShadow}|${mesh.renderOrder}`;
             const list = groups.get(key);
             if (list) list.push(mesh);
             else groups.set(key, [mesh]);
         });
         const matrix = new THREE.Matrix4();
-        groups.forEach((meshes) => {
+        groups.forEach((meshes, key) => {
             if (meshes.length < 2) return;
             const indexed = meshes.every((mesh) => mesh.geometry.index);
-            const plain =
-                Boolean(root.userData.raceModelRoot) &&
-                !isGarageMaterial(this.preparingCarId, (meshes[0].material as THREE.Material).name || '') &&
-                this.isPlainCheap(meshes[0].material as THREE.Material);
+            const plain = key.startsWith('plain:');
             const needed = plain
                 ? { position: 3, normal: 3, color: 3 }
                 : this.attributesFor(meshes[0].material as THREE.Material);

@@ -1221,7 +1221,8 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - Adding a car: carOptions entry, `race-drivetrain-reference.mjs` and `docs/cars-drivetrain.md`
   (the drivetrain test runs every reference car), `race-car-geometry.json`, `PAINT` in
   `carLook.ts`, `WHEELS` in `Garage.tsx`, `STOCK_ENGINE`/`ENGINES`, a sound bank, credits in
-  `modelCredits.ts` and `CREDITS.md`, the eyes and steering wheel in `Vehicle/cockpit.ts`, and the
+  `modelCredits.ts` and `CREDITS.md`, the eyes and steering wheel in `Vehicle/cockpit.ts`, the
+  upholstery in `CABINS` (`Garage/interior.ts`), and the
   two car id regexes in `supabase/racing.sql` (then run it on the live project).
 - Saved setups (`yassinverse:garageLook:<car>`, `garageTune:<car>`, written on every change)
   show on the room car at load: paint at once (`World/Car.ts` swapCar), and rims, kit and ride
@@ -1229,6 +1230,19 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   saved look needs it (`RaceTransition`, `loadingScreenDone`). The race merges each wheel from
   many meshes; the wheel meta keeps their names (`parts`) so `copyCarLook` hides them on the room
   car too (the M5's spokes and tyre showed through swapped rims there and looked oversized).
+- Interior color (December 2026, `interiorColor` in the look, null is stock; ninth field of
+  `encodeLook`): `Garage/interior.ts` `CABINS` lists each car's upholstery by material name, plus a
+  mesh name where the outside shares the material, texture cells where the cabin is one atlas, and
+  a grey range that leaves icons, screens and print alone. `KEEP` names what is never tinted, and
+  a car without an entry only gets materials named after leather or alcantara. `tintInterior`
+  replaces the leather's hue and keeps its shading (texture and baked vertex colors); the pick is
+  the diffuse color, so a new one never compiles. Clamp what goes into `pow` there: interpolated
+  vertex colors dip under 0 at edges, and one NaN pixel blacks out the bloom.
+- Interior view: the garage's Interior tab, or Exterior / Interior under the car switcher
+  (`race:garageInterior`). `RaceChaseCamera` blends between the orbit and a seat between the
+  headrests at the cockpit eye's height, looking around only inside the cabin. The glass goes to
+  `COCKPIT_GLASS_OPACITY`. The cabin light hangs over the roof (it casts no shadow), or it glares
+  in the mirror, and is dimmed rather than removed, as another light count recompiles every shader.
 - Low speed orientation: the surface normal, forward and body slerp rates used to drop to 1.2 /
   4.5 / 5 per second near rest, so the body trailed the road's pitch and caught up while pulling
   away (a bob). They're 8 / 8 / 10 now.

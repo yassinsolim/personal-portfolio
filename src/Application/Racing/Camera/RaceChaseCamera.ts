@@ -24,6 +24,22 @@ const REFERENCE_CAR_LENGTH = 4.7;
 const PHOTO_SPEED = 4;
 const PHOTO_FAST = 14;
 const PHOTO_REACH = 60;
+// the garage's look round the cabin: how long the way in takes, how far the
+// head turns, and how far it swings the other way as it does, from a point
+// between the seats just ahead of the driver's eyes
+const INTERIOR_ENTER_S = 0.7;
+const INTERIOR_YAW = 0.3;
+const INTERIOR_PITCH = -0.32;
+const INTERIOR_MAX_YAW = 2.6;
+const INTERIOR_MIN_PITCH = -0.75;
+const INTERIOR_MAX_PITCH = 0.2;
+const INTERIOR_AHEAD = 0.04;
+const INTERIOR_SWING_X = 0.18;
+const INTERIOR_SWING_Z = 0.3;
+// what has to fit the free part of the screen, half angles
+const INTERIOR_VIEW_X = THREE.MathUtils.degToRad(42);
+const INTERIOR_VIEW_Y = THREE.MathUtils.degToRad(27);
+const INTERIOR_MAX_FOV = 100;
 
 type CameraView = {
     name: string;
@@ -168,6 +184,13 @@ export default class RaceChaseCamera {
     garageDragIdle = 10;
     // the screen area the garage panel leaves free, in css pixels
     garageFrame: { x: number; y: number; width: number; height: number } | null = null;
+    // the garage's interior view, and how far into it the camera is (0..1)
+    garageInterior = false;
+    interiorMix = 0;
+    interiorYaw = INTERIOR_YAW;
+    interiorPitch = INTERIOR_PITCH;
+    // the garage's own fov, put back on the way out
+    garageFov = 0;
     // photo mode: a free orbit around the paused car
     photo = false;
     photoAngle = 0;
@@ -279,7 +302,23 @@ export default class RaceChaseCamera {
             this.cycleView();
         };
         document.addEventListener('keydown', this.viewKeyHandler);
-        UIEventBus.on('race:garageOrbit', (state: { dx?: number; dy?: number } | undefined) => {
+        type Orbit = { dx?: number; dy?: number; stick?: boolean };
+        UIEventBus.on('race:garageOrbit', (state: Orbit | undefined) => {
+            if (this.garageInterior) {
+                // a drag pulls the cabin along, a stick turns the head
+                const way = state?.stick ? -1 : 1;
+                this.interiorYaw = THREE.MathUtils.clamp(
+                    this.interiorYaw + (state?.dx || 0) * 0.005 * way,
+                    -INTERIOR_MAX_YAW,
+                    INTERIOR_MAX_YAW
+                );
+                this.interiorPitch = THREE.MathUtils.clamp(
+                    this.interiorPitch + (state?.dy || 0) * 0.004 * way,
+                    INTERIOR_MIN_PITCH,
+                    INTERIOR_MAX_PITCH
+                );
+                return;
+            }
             this.garageAngle -= (state?.dx || 0) * 0.008;
             this.garagePitch = Math.min(0.6, Math.max(-0.25, this.garagePitch + (state?.dy || 0) * 0.004));
             this.garageDragIdle = 0;
@@ -637,7 +676,9 @@ export default class RaceChaseCamera {
         this.time += dt;
         // the cabin and the glass as seen from the seat, only while in it
         vehicle.setCockpitView(
-            Boolean(view.cockpit) && !this.garage && !this.photo && !this.watchTarget
+            this.garage
+                ? this.garageInterior || this.interiorMix > 0
+                : Boolean(view.cockpit) && !this.photo && !this.watchTarget
         );
 
         const speed = Math.hypot(vehicle.speedMps, vehicle.lateralSpeed);
@@ -684,7 +725,8 @@ export default class RaceChaseCamera {
 
         // garage: a slow orbit around the parked car, draggable
         if (this.garage) {
-            this.garageAngle += dt * (this.garageDragIdle > 1.5 ? 0.22 : 0);
+            const spin = !this.garageInterior && this.garageDragIdle > 1.5;
+            this.garageAngle += dt * (spin ? 0.22 : 0);
             this.garageDragIdle += dt;
             let radius = vehicle.bodySize.z * 0.95 + 2.2;
             // centered in what the panel leaves free, further back when that's small
@@ -700,7 +742,8 @@ export default class RaceChaseCamera {
                     width,
                     height
                 );
-                const focal = height / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+                const fov = this.interiorMix > 0 ? this.garageFov : camera.fov;
+                const focal = height / 2 / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
                 radius = Math.max(
                     radius,
                     (focal * vehicle.bodySize.z * 0.9) / (frame.width * 0.8),
@@ -720,6 +763,7 @@ export default class RaceChaseCamera {
             );
             camera.up.set(0, 1, 0);
             camera.lookAt(center.x, center.y + 0.45, center.z);
+            this.updateInterior(camera, center, this.garageAnchor ? 0 : carYaw, dt);
             this.initialized = false;
             return;
         }
@@ -787,6 +831,81 @@ export default class RaceChaseCamera {
         camera.position.copy(position);
         camera.lookAt(look);
         this.applyRoll(camera, telemetry);
+    }
+
+    // into the parked car's cabin or back out to the orbit
+    setGarageInterior(on: boolean) {
+        if (on === this.garageInterior) return;
+        this.garageInterior = on;
+        if (on && !this.interiorMix) {
+            this.garageFov = this.application.camera.instance.fov;
+            this.interiorYaw = INTERIOR_YAW;
+            this.interiorPitch = INTERIOR_PITCH;
+        }
+    }
+
+    // the garage closes: out of the cabin at once
+    leaveGarageInterior() {
+        this.garageInterior = false;
+        if (!this.interiorMix) return;
+        this.interiorMix = 0;
+        const camera = this.application.camera.instance;
+        camera.fov = this.garageFov;
+        camera.updateProjectionMatrix();
+    }
+
+    // the garage's interior view: between the seats, looking at the wheel and
+    // the dash, dragged round the cabin. blended with the orbit's pose, which
+    // the camera holds when this is called
+    updateInterior(
+        camera: THREE.PerspectiveCamera,
+        center: THREE.Vector3,
+        carYaw: number,
+        dt: number
+    ) {
+        if (!this.garageInterior && !this.interiorMix) return;
+        const step = dt / INTERIOR_ENTER_S;
+        this.interiorMix = THREE.MathUtils.clamp(
+            this.interiorMix + (this.garageInterior ? step : -step),
+            0,
+            1
+        );
+        const mix = THREE.MathUtils.smoothstep(this.interiorMix, 0, 1);
+        const outside = this.tmpSide.copy(camera.position);
+        const outsideTurn = this.tmpBody.copy(camera.quaternion);
+        const eye = this.cockpitEye(this.tmpEye);
+        const level = Math.cos(this.interiorPitch);
+        const look = this.tmpForward.set(
+            Math.sin(this.interiorYaw) * level,
+            Math.sin(this.interiorPitch),
+            Math.cos(this.interiorYaw) * level
+        );
+        camera.position
+            .set(
+                -look.x * INTERIOR_SWING_X,
+                eye.y,
+                eye.z + INTERIOR_AHEAD - look.z * INTERIOR_SWING_Z
+            )
+            .applyAxisAngle(Y_AXIS, carYaw)
+            .add(center);
+        look.applyAxisAngle(Y_AXIS, carYaw).add(camera.position);
+        camera.lookAt(look);
+        camera.position.lerp(outside, 1 - mix);
+        camera.quaternion.slerp(outsideTurn, 1 - mix);
+
+        const height = window.innerHeight;
+        const frame = this.garageFrame;
+        const focal = Math.min(
+            (frame?.width ?? window.innerWidth) / 2 / Math.tan(INTERIOR_VIEW_X),
+            (frame?.height ?? height) / 2 / Math.tan(INTERIOR_VIEW_Y)
+        );
+        const inside = THREE.MathUtils.radToDeg(2 * Math.atan(height / 2 / focal));
+        camera.fov = THREE.MathUtils.lerp(
+            this.garageFov,
+            Math.min(INTERIOR_MAX_FOV, inside),
+            mix
+        );
+        camera.updateProjectionMatrix();
     }
 
     // following a watched lap's car, or back on yours with null. each watch

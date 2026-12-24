@@ -28,6 +28,13 @@ const ENV_EYE = 0.7;
 const LIGHT_BARS = [-3.6, -1.2, 1.2, 3.6];
 const LIGHT_BAR_FOOT = 0.9;
 const LIGHT_BAR_HEIGHT = 3.2;
+// the cabin's fill: how bright, how far it carries, and where it hangs from
+// the driver's eyes. it's over the roof, which it shines through (it casts no
+// shadow): inside, it would glare in the mirror and fog the windscreen
+const CABIN_LIGHT = 2.6;
+const CABIN_LIGHT_REACH = 2.6;
+const CABIN_LIGHT_UP = 0.6;
+const CABIN_LIGHT_AHEAD = 0.1;
 
 type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
 
@@ -262,6 +269,8 @@ export default class GarageScene {
     // the car goes on this: its floor contact lands on the garage floor
     stand: THREE.Group;
     lights: THREE.Light[] = [];
+    // soft fill in the cabin, for the garage's interior view
+    private cabin = new THREE.PointLight(0xfff4e6, 0, CABIN_LIGHT_REACH, 1.2);
     environment: THREE.Texture | null = null;
     private built = false;
 
@@ -516,8 +525,17 @@ export default class GarageScene {
         // the neon's glow on the back wall
         const warm = new THREE.PointLight(0xeef2ff, 8, 8, 2);
         warm.position.set(2.6, 3.6, -DEPTH / 2 + 1.2);
-        this.lights = [hemi, key, ...fills, warm];
-        this.root.add(hemi, key, key.target, warm);
+        this.lights = [hemi, key, ...fills, warm, this.cabin];
+        this.root.add(hemi, key, key.target, warm, this.cabin);
         fills.forEach((fill) => this.root.add(fill, fill.target));
+    }
+
+    // the cabin's fill, up as the camera goes in. it's always in the scene and
+    // only dimmed: another light count would recompile every shader
+    lightCabin(amount: number, eye: THREE.Vector3) {
+        this.cabin.intensity = CABIN_LIGHT * amount;
+        this.cabin.position
+            .set(0, eye.y + CABIN_LIGHT_UP, eye.z + CABIN_LIGHT_AHEAD)
+            .add(this.stand.position);
     }
 }

@@ -1,5 +1,5 @@
-// puts a garage look on a prepared car model: paint and finish, rim and
-// caliper colors, rims from another car, a body kit and the ride height. it
+// puts a garage look on a prepared car model: paint and finish, rim, caliper
+// and cabin colors, rims from another car, a body kit and the ride height. it
 // works by material and node names, so it also works on the clones remote
 // cars use, and it can be applied again at any time (live garage preview).
 // materials are copied before they're changed, clones share them otherwise
@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { CarLook, PaintFinish, Spoiler } from './garage';
 import { rideOffsetMeters, STOCK_LOOK } from './garage';
 import { buildKitParts, type KitSurface } from './bodyKit';
+import { tintInterior, upholsteryOf } from './interior';
 
 // body paint material names per car, lowercase substrings
 const PAINT: Record<string, string[]> = {
@@ -1157,6 +1158,16 @@ export const applyCarLook = (
                 material.map = null;
             }
             material.needsUpdate = true;
+            return;
+        }
+        const upholstery = wheel ? null : upholsteryOf(carId, name, mesh.name);
+        if (upholstery) {
+            const owner = (mesh.material as THREE.Material).userData.garageOwner;
+            // never touched and staying stock keeps the shared material
+            if (!owner && !look.interiorColor) return;
+            const material = ownMaterial(model, mesh);
+            restore(material);
+            tintInterior(material, upholstery, look.interiorColor || null);
             return;
         }
         if (wheel && mesh.userData.garagePart === 'rim' && !BRAKE.test(lower)) {
