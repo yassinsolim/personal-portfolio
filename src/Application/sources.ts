@@ -49,6 +49,11 @@ const sources: Resource[] = [
         type: 'gltfModel',
         path: 'models/Props/handheld.glb',
     },
+    {
+        name: 'simRigModel',
+        type: 'gltfModel',
+        path: 'models/SimRig/sim_rig.glb',
+    },
 ];
 
 // race mode only: fetched with the race code, on the car hover or a race

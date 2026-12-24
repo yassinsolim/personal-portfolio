@@ -3,12 +3,22 @@ import Application from '../Application';
 import UIEventBus from '../UI/EventBus';
 import type RaceTransition from './RaceTransition';
 
-// a tag over the room's car asking for the click that starts a race. it rides
-// the car's roof on screen and steps aside whenever the car can't be clicked:
-// the loading screen, a focused screen, free cam, the race itself
+type TagOptions = {
+    label: string;
+    // what it rides, and the hover that lights it (RaceTransition.clickableAt)
+    target: 'car' | 'rig';
+    object: () => THREE.Object3D | null | undefined;
+    // the tag this one makes room for when the two would touch
+    yieldTo?: CarTag;
+};
+
+// a tag over the room's car (or the sim rig) asking for the click that starts
+// a race. it rides the roof on screen and steps aside whenever it can't be
+// clicked: the loading screen, a focused screen, free cam, the race itself
 export default class CarTag {
     application: Application;
     transition: RaceTransition;
+    options: TagOptions;
     element: HTMLDivElement;
     private ready = false;
     private shown = false;
@@ -24,14 +34,15 @@ export default class CarTag {
     private size = { w: 0, h: 0 };
     private measuredAt = -Infinity;
 
-    constructor(transition: RaceTransition) {
+    constructor(transition: RaceTransition, options: TagOptions) {
         this.application = new Application();
         this.transition = transition;
+        this.options = options;
         const element = document.createElement('div');
         element.className = 'car-tag';
         element.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
-        label.textContent = 'Play Solo';
+        label.textContent = options.label;
         element.appendChild(label);
         document.body.appendChild(element);
         this.element = element;
@@ -45,15 +56,15 @@ export default class CarTag {
     }
 
     update() {
-        const car = this.application.world?.car?.model;
+        const object = this.options.object();
         const show = Boolean(
-            this.ready && car && this.transition.canStart() && this.place(car)
+            this.ready && object && this.transition.canStart() && this.place(object)
         );
         if (show !== this.shown) {
             this.shown = show;
             this.element.classList.toggle('on', show);
         }
-        const hover = show && this.transition.hovering;
+        const hover = show && this.transition.hoverTarget === this.options.target;
         if (hover !== this.hover) {
             this.hover = hover;
             this.element.classList.toggle('hover', hover);
@@ -61,12 +72,12 @@ export default class CarTag {
     }
 
     // over the middle of the roof, in css pixels. false when that's off screen
-    private place(car: THREE.Object3D) {
+    private place(object: THREE.Object3D) {
         const now = performance.now();
         // the car only moves when it's swapped or rocks, so its box is cheap
         // to keep a second old
         if (now - this.anchorAt > 1000) {
-            this.box.setFromObject(car);
+            this.box.setFromObject(object);
             if (this.box.isEmpty()) return false;
             this.box.getCenter(this.anchor);
             this.anchor.y = this.box.max.y;
@@ -93,6 +104,14 @@ export default class CarTag {
             panel.width > 0 &&
             left - this.size.w / 2 < panel.right + 8 &&
             top - this.size.h - 24 < panel.bottom + 8
+        ) {
+            return false;
+        }
+        const other = this.options.yieldTo;
+        if (
+            other?.shown &&
+            Math.abs(left - other.x) < (this.size.w + other.size.w) / 2 + 8 &&
+            Math.abs(top - other.y) < this.size.h + 14
         ) {
             return false;
         }

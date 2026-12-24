@@ -84,7 +84,7 @@ for (const id of cars) {
         manager.chaseCamera.garagePitch = 0.12;
         await new Promise((resolve) => setTimeout(resolve, 2500));
         const camera = window.Application.camera.instance;
-        const Box = window.Application.world.raceTransition.carBox.constructor;
+        const Box = window.Application.world.raceTransition.pickBox.constructor;
         // the car's own meshes, not the soft shadow plane under it
         const b = new Box();
         manager.vehicle.carModel.traverse((child) => {

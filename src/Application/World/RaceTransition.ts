@@ -24,7 +24,13 @@ import { opensLobbyChoice } from './soloLaunch';
 // builds out from the car (Racing/Visuals/RaceReveal): the plate melts away
 // from the tyres outward, exactly where the ring comes out of the haze under
 // it. any key or click skips, prefers-reduced-motion gets a short cross-fade
+//
+// click the sim rig instead and the camera sits down in it first (SitIn),
+// then swings from its seat into the car's, and the race starts in the cockpit
+// view. the handoff is the same one
 const FLY_SECONDS = 1.9;
+const SIT_SECONDS = 0.95;
+const SIT_EASE = BezierEasing(0.4, 0, 0.15, 1);
 // slow to leave, long soft landing behind the car
 const FLY_EASE = BezierEasing(0.45, 0, 0.12, 1);
 // how long the camera waits behind the car for the race programs at most
@@ -45,6 +51,24 @@ type Pose = {
     fov: number;
 };
 
+// a seat to sit down in on the way: progress runs 0 to 1 with the camera
+export type Seat = {
+    position: THREE.Vector3;
+    look: THREE.Vector3;
+    fov: number;
+    progress?: (t: number) => void;
+};
+
+type SitIn = {
+    seat: Seat;
+    position: THREE.Vector3;
+    from: THREE.Quaternion;
+    fov: number;
+    seconds: number;
+    started: number;
+    resolve: () => void;
+};
+
 type Flight = {
     center: THREE.Vector3;
     from: Pose;
@@ -52,6 +76,9 @@ type Flight = {
     radius: [number, number];
     angle: [number, number];
     height: [number, number];
+    // from a seat the head turns to the car, from yaw and by how much. a
+    // lerped aim would swing through the camera, the seat faces away
+    head: { yaw: number; turn: number; pitch: [number, number] } | null;
     // the race's resolution, switched to at the end of the fly
     maxPixelRatio: number;
     resized: boolean;
@@ -69,6 +96,9 @@ const mark = (phase: string) => {
 };
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
+const yawOf = (direction: THREE.Vector3) => Math.atan2(direction.x, direction.z);
+const pitchOf = (direction: THREE.Vector3) =>
+    Math.atan2(direction.y, Math.hypot(direction.x, direction.z));
 
 // the room panel and the like sit over the scene, the car can be behind them
 const overUi = (event: MouseEvent) =>
@@ -79,18 +109,22 @@ export default class RaceTransition {
     busy: boolean;
     skipped: boolean;
     raycaster: THREE.Raycaster;
-    carBox = new THREE.Box3();
+    pickBox = new THREE.Box3();
     boxHit = new THREE.Vector3();
     boxSize = new THREE.Vector3();
     pointer: THREE.Vector2;
     lastHover: number;
-    hovering: boolean;
+    // what a click under the pointer would start
+    hoverTarget: 'car' | 'rig' | null;
     skipHandler: (event: Event) => void;
     plate: (RevealPlate & { dispose: () => void }) | null;
     groundMaterial: THREE.ShaderMaterial;
     groundCarMaterial: THREE.ShaderMaterial;
     groundOutlineMaterial: THREE.ShaderMaterial;
     private flight: Flight | null;
+    private sitting: SitIn | null = null;
+    // sat in the rig for this start
+    private seated = false;
     private streaming = false;
     private joining = false;
     private tickActions: Array<() => void> = [];
@@ -126,7 +160,7 @@ export default class RaceTransition {
         this.raycaster = new THREE.Raycaster();
         this.pointer = new THREE.Vector2();
         this.lastHover = 0;
-        this.hovering = false;
+        this.hoverTarget = null;
         this.plate = null;
         this.flight = null;
         this.lookMatrix = new THREE.Matrix4();
@@ -168,10 +202,12 @@ export default class RaceTransition {
             'mousedown',
             (event) => {
                 if (event.button !== 0 || !this.canStart() || overUi(event)) return;
-                if (!this.hitsCar(event.clientX, event.clientY)) return;
+                const target = this.clickableAt(event.clientX, event.clientY);
+                if (!target) return;
                 event.stopImmediatePropagation();
                 event.preventDefault();
-                void this.start({ ask: false });
+                if (target === 'rig') void this.startFromRig();
+                else void this.start({ ask: false });
             },
             true
         );
@@ -180,11 +216,11 @@ export default class RaceTransition {
             if (now - this.lastHover < 90) return;
             this.lastHover = now;
             const over =
-                this.canStart() &&
-                !overUi(event) &&
-                this.hitsCar(event.clientX, event.clientY);
-            if (over === this.hovering) return;
-            this.hovering = over;
+                this.canStart() && !overUi(event)
+                    ? this.clickableAt(event.clientX, event.clientY)
+                    : null;
+            if (over === this.hoverTarget) return;
+            this.hoverTarget = over;
             document.body.style.cursor = over ? 'pointer' : '';
             if (over) this.holdResolution();
             else if (!this.busy) this.letResolutionGo();
@@ -235,8 +271,8 @@ export default class RaceTransition {
         target.dispose();
     }
 
-    // the room's resolution stays put while the pointer is on the car and
-    // through the transition. a change resizes the canvas, which stalls
+    // the room's resolution stays put while the pointer is on the car or the
+    // rig and through the transition. a change resizes the canvas, which stalls
     // that frame on the gpu for 50 ms or more
     holdResolution() {
         if (this.releaseResolution) return;
@@ -259,10 +295,12 @@ export default class RaceTransition {
         return key === CameraKey.IDLE || key === CameraKey.DESK;
     }
 
-    // the car has to be the first thing under the pointer, not behind the desk
-    hitsCar(x: number, y: number) {
-        const car = this.application.world?.car?.model;
-        if (!car) return false;
+    // the car or the rig, when it's the first thing under the pointer and not
+    // behind the desk
+    clickableAt(x: number, y: number): 'car' | 'rig' | null {
+        const world = this.application.world;
+        const car = world?.car?.model;
+        const rig = world?.simRig?.model;
         const canvas = this.application.renderer.instance.domElement;
         const rect = canvas.getBoundingClientRect();
         this.pointer.set(
@@ -273,22 +311,30 @@ export default class RaceTransition {
             this.pointer,
             this.application.camera.instance
         );
-        // most moves miss the car's box, and that's one box test
-        this.carBox.setFromObject(car);
-        const far = this.raycaster.ray.intersectBox(this.carBox, this.boxHit);
-        if (!far) return false;
+        // most moves miss both boxes, and that's two box tests
+        let far = 0;
+        for (const object of [car, rig]) {
+            if (!object) continue;
+            this.pickBox.setFromObject(object);
+            const hit = this.raycaster.ray.intersectBox(this.pickBox, this.boxHit);
+            if (!hit) continue;
+            far = Math.max(
+                far,
+                hit.distanceTo(this.raycaster.ray.origin) +
+                    this.pickBox.getSize(this.boxSize).length()
+            );
+        }
+        if (!far) return null;
         const shown = (object: THREE.Object3D | null) => {
             for (let node = object; node; node = node.parent) {
                 if (!node.visible) return false;
             }
             return true;
         };
-        // over the box: the room between the camera and the car's far side,
-        // without the race world (prebuilt and hidden, but raycasts don't
-        // skip hidden objects)
-        this.raycaster.far =
-            far.distanceTo(this.raycaster.ray.origin) +
-            this.carBox.getSize(this.boxSize).length();
+        // over a box: the room between the camera and its far side, without
+        // the race world (prebuilt and hidden, but raycasts don't skip hidden
+        // objects)
+        this.raycaster.far = far;
         const room = this.application.scene.children.filter(
             (child) => !child.userData.raceRoot
         );
@@ -296,16 +342,21 @@ export default class RaceTransition {
             .intersectObjects(room, true)
             .find((h) => (h.object as THREE.Mesh).isMesh && shown(h.object));
         this.raycaster.far = Infinity;
-        if (!hit) return false;
-        let node: THREE.Object3D | null = hit.object;
-        while (node) {
-            if (node === car) return true;
-            node = node.parent;
+        for (let node = hit?.object ?? null; node; node = node.parent) {
+            if (node === car) return 'car';
+            if (node === rig) return 'rig';
         }
-        return false;
+        return null;
     }
 
-    async start(options?: { ask?: boolean }) {
+    // sit down in the rig, then the same race start in the cockpit view
+    startFromRig() {
+        const seat = this.application.world.simRig?.seat();
+        return this.start({ ask: false, view: 'cockpit', seat });
+    }
+
+    // view: the race camera's for this drive only, else the player's own
+    async start(options?: { ask?: boolean; view?: string; seat?: Seat }) {
         const car = this.application.world?.car?.model;
         if (!car || this.busy) return;
         this.askAfter = options?.ask !== false;
@@ -330,7 +381,16 @@ export default class RaceTransition {
         );
         const camera = this.application.camera;
         const baseY = car.position.y;
-        if (!reduced && !this.toGarage) this.rock(car, baseY);
+        const seat = options?.seat;
+        this.seated = Boolean(seat);
+        if (seat) {
+            // only the download runs next to the glide: the build holds up
+            // frames, and a seated driver doesn't mind the wait
+            void this.application.world.loadRace().catch(() => undefined);
+            await this.sit(seat, reduced);
+        } else if (!reduced && !this.toGarage) {
+            this.rock(car, baseY);
+        }
 
         // the race world builds while the car rocks, then the camera flies,
         // so the fly never stutters on the build
@@ -349,6 +409,7 @@ export default class RaceTransition {
         // solo goes to the track picked on the room panel (the drift park
         // comes on once the fly in is done); an invite is always the ring
         manager.startTrack = !invite && readStartTrack() === 'drift' ? 'drift' : null;
+        manager.chaseCamera.setEntryView(options?.view ?? null);
         camera.currentKeyframe = undefined;
         camera.targetKeyframe = undefined;
         // the fly and the race start run inside the app's frame, before it
@@ -430,6 +491,7 @@ export default class RaceTransition {
     // the transition's part of every frame, from the camera's update: the fly,
     // the race world's uploads streamed while it flies, one-off actions
     tick() {
+        this.sitStep();
         this.flyStep();
         // from a few frames in, so the camera starts off clean
         const flight = this.flight;
@@ -485,6 +547,61 @@ export default class RaceTransition {
             })
             .onComplete(() => (car.position.y = baseY))
             .start();
+    }
+
+    // the camera glides into a seat with its eyes on where it will look. it
+    // comes in over the back of it, level first and then down, so it never
+    // cuts through the headrest
+    sit(seat: Seat, reduced: boolean) {
+        const camera = this.application.camera;
+        const instance = camera.instance;
+        // a camera move still on its way would keep writing the pose
+        if (camera.targetKeyframe !== undefined) TWEEN.removeAll();
+        camera.currentKeyframe = undefined;
+        camera.targetKeyframe = undefined;
+        return new Promise<void>((resolve) => {
+            this.sitting = {
+                seat,
+                position: instance.position.clone(),
+                from: instance.quaternion.clone(),
+                fov: instance.fov,
+                seconds: reduced ? 0 : SIT_SECONDS,
+                started: performance.now(),
+                resolve,
+            };
+            camera.externalControl = () => this.tick();
+        });
+    }
+
+    sitStep() {
+        const sitting = this.sitting;
+        if (!sitting) return;
+        const { seat, position, from, fov, seconds } = sitting;
+        const camera = this.application.camera;
+        const instance = camera.instance;
+        const elapsed = (performance.now() - sitting.started) / 1000;
+        const t = this.skipped || elapsed >= seconds ? 1 : elapsed / seconds;
+        const level = SIT_EASE(Math.min(1, t / 0.8));
+        const drop = SIT_EASE(Math.max(0, (t - 0.2) / 0.8));
+        const e = SIT_EASE(t);
+        instance.position.set(
+            THREE.MathUtils.lerp(position.x, seat.position.x, level),
+            THREE.MathUtils.lerp(position.y, seat.position.y, drop),
+            THREE.MathUtils.lerp(position.z, seat.position.z, level)
+        );
+        this.lookMatrix.lookAt(instance.position, seat.look, WORLD_UP);
+        instance.quaternion
+            .setFromRotationMatrix(this.lookMatrix)
+            .slerp(from, 1 - SIT_EASE(Math.min(1, t / 0.6)));
+        instance.fov = THREE.MathUtils.lerp(fov, seat.fov, e);
+        instance.updateProjectionMatrix();
+        seat.progress?.(t);
+        if (t < 1) return;
+        // the fly picks the camera up from here
+        camera.position.copy(seat.position);
+        camera.focalPoint.copy(seat.look);
+        this.sitting = null;
+        sitting.resolve();
     }
 
     // the race itself starts later, from the transition
@@ -636,11 +753,28 @@ export default class RaceTransition {
             radius: [Math.max(1, Math.hypot(a.x, a.z)), Math.max(1, Math.hypot(b.x, b.z))],
             angle: [angleFrom, angleFrom + shortest],
             height: [a.y, b.y],
+            head: null,
             maxPixelRatio,
             resized: false,
             started: 0,
             resolve: () => {},
         };
+        if (this.seated) {
+            // out of the seat and into the car next to it: straight there,
+            // the head turning past the car and not away from it
+            const out = from.look.clone().sub(from.position);
+            const into = to.look.clone().sub(to.position);
+            const yaw = yawOf(out);
+            const near = wrapAngle(yawOf(into) - yaw);
+            const other = near - Math.sign(near || 1) * Math.PI * 2;
+            const toCar = yawOf(center.clone().sub(from.position)) - yaw;
+            const facesCar = (turn: number) => Math.cos(turn / 2 - toCar);
+            flight.head = {
+                yaw,
+                turn: facesCar(other) > facesCar(near) ? other : near,
+                pitch: [pitchOf(out), pitchOf(into)],
+            };
+        }
         // round the side where the desk and the rest block the car least
         const boxes = this.roomBoxes || this.obstacles(car);
         const blocked = (turn: number) => {
@@ -664,7 +798,8 @@ export default class RaceTransition {
             }
             return count;
         };
-        const turn = blocked(longest) < blocked(shortest) ? longest : shortest;
+        const turn =
+            !this.seated && blocked(longest) < blocked(shortest) ? longest : shortest;
         flight.angle[1] = angleFrom + turn;
         return new Promise<void>((resolve) => {
             flight.started = performance.now();
@@ -716,7 +851,17 @@ export default class RaceTransition {
             this.application.renderer.matchScenePixelRatio(flight.maxPixelRatio);
         }
         this.pathPoint(flight, e, instance.position);
-        const look = flight.from.look.clone().lerp(flight.to.look, e);
+        const look = flight.from.look.clone();
+        if (flight.head) {
+            const { yaw, turn, pitch } = flight.head;
+            look.setFromSphericalCoords(
+                1000,
+                Math.PI / 2 - THREE.MathUtils.lerp(pitch[0], pitch[1], e),
+                yaw + turn * e
+            ).add(instance.position);
+        } else {
+            look.lerp(flight.to.look, e);
+        }
         const up = flight.from.up.clone().lerp(flight.to.up, e).normalize();
         this.lookMatrix.lookAt(instance.position, look, up);
         instance.quaternion.setFromRotationMatrix(this.lookMatrix);
@@ -945,12 +1090,20 @@ export default class RaceTransition {
         // the camera jump and the race start still happen, just at once
         TWEEN.removeAll();
         UIEventBus.dispatch('race:transitionSkip', {});
+        this.sitStep();
         this.flyStep();
         this.application.world.raceManager?.visuals.reveal.finish();
     }
 
-    // undoes start() when the race never loaded, before anything moved
+    // undoes start() when the race never loaded, before anything moved, or
+    // gets back up out of the rig
     abort() {
+        if (this.seated) {
+            this.seated = false;
+            const camera = this.application.camera;
+            camera.externalControl = null;
+            camera.transition(CameraKey.IDLE);
+        }
         this.busy = false;
         this.toGarage = false;
         this.letResolutionGo();

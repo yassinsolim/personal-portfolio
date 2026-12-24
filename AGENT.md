@@ -96,6 +96,12 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   the pipeline stages. Screens exist from the start, before the room has loaded.
 - The flipper's spot (`flipper_spot`) and focus pose (`Room.flipperPose`) are reserved for the
   clickable Flipper Zero.
+- The sim rig right of the pc (`World/SimRig.ts`, placed and seated by `World/simRigLayout.ts`, in
+  room metres) is one 135 KB glb of 18.6k triangles, no textures: lit like the car, its shading
+  baked into the vertex colors. Rebuild it with `blender -b -P scripts/blender/build-sim-rig.py --
+  --out models-src/models/SimRig/sim_rig.glb`, then `node scripts/optimize-models.mjs simrig`.
+  `SimWheelRim` is the hub, it turns about its own x. Invisible boxes catch the clicks between its
+  thin parts, and the tag rides the seat's (`CarTag`, which gives way to the car's).
 
 ## Runtime Notes
 - Requires Node 20.10 or newer (`engines` in `package.json`), Node 22 LTS recommended: webpack-cli 7
@@ -266,6 +272,11 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   the race car are clones of one model, so `roomCar.matrixWorld * inverse(raceCar.matrixWorld)`
   maps the race camera into the room. The fly and the race start run inside the camera's update
   (`Camera.externalControl`), before the frame draws, so a canvas resize never shows blank.
+- Click the sim rig instead (`startFromRig`) and the camera sits down in it first (`sit`, 0.95 s,
+  only the download runs meanwhile), then swings into the car, and the race opens in the cockpit
+  view. The view is that start's alone: `RaceChaseCamera.setEntryView` isn't saved and clears when
+  the race ends, so the car still opens in the player's own view, chase unless they changed it.
+  `clickableAt` says which of the two is under the pointer, `hoverTarget` which one is hovered.
 - At the handoff the room's last frame is copied off the drawing buffer (the plate), plus a pass
   that writes where each pixel lands on the ring (ground offset, height, a flag for both cars'
   outlines). The race starts under it with the car parked (`RaceManager.transitionHold`), so the
@@ -417,7 +428,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   keeps the car off the pad while a menu or the fly in has it, and `padShared.active` (also
   `html.pad-mode`) is on until a real mouse move, touch, wheel or key.
 - Contexts: room (the d-pad or left stick moves between the panel's buttons and the car, the
-  screens, the pc and the flipper, steered by their centres, `Gamepad/spatial.ts`), menus
+  sim rig, the screens, the pc and the flipper, steered by their centres, `Gamepad/spatial.ts`), menus
   (car picker, garage, pause menu, lobby card: A presses, B is Esc or resume, bumpers switch
   tabs, left and right move sliders and selects), a focused m2 or m3 (their own buttons), m1
   (a pointer inside yassinOS over the bridge, `yassinos:pointer`, yassinOS's
