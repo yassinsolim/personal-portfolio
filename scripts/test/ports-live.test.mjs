@@ -41,9 +41,9 @@ test('a count that is not a whole number shows as 0', () => {
     assert.equal(shown.total, 0);
 });
 
-test('all eight titles are counted by name, whatever the page shows', () => {
-    const games = ['mw3', 'mw2', 'cod4', 'aw', 'bo3', 'waw', 'bo1', 'ghosts'].map((game) => ({ game, players: 1, lobbies: 0, peakToday: 1 }));
-    assert.equal(Object.keys(view({ v: 1, games, total: { players: 8 } }).games).length, 8);
+test('all nine titles are counted by name, whatever the page shows', () => {
+    const games = ['mw3', 'mw2', 'cod4', 'aw', 'bo3', 'waw', 'bo1', 'ghosts', 'bo2'].map((game) => ({ game, players: 1, lobbies: 0, peakToday: 1 }));
+    assert.equal(Object.keys(view({ v: 1, games, total: { players: 9 } }).games).length, 9);
 });
 
 test('one and many', () => {
@@ -53,7 +53,9 @@ test('one and many', () => {
 
 test('the tiles come from the cards (none for a title not yet released), and the policy may ask the relay', () => {
     const page = fs.readFileSync(new URL('static/ports/index.html', root), 'utf8');
-    for (const game of ['mw3', 'mw2', 'cod4', 'aw', 'bo3', 'waw', 'bo1', 'ghosts']) assert.match(page, new RegExp(`<article class="card" id="${game}"`));
+    for (const game of ['mw3', 'mw2', 'cod4', 'aw', 'bo3', 'waw', 'bo1', 'ghosts', 'bo2']) assert.match(page, new RegExp(`<article class="card" id="${game}"`));
+    // The relay counts Advanced Warfare's Switch players under aw, so its card has no id and gets no tile of its own.
+    assert.match(page, /<article class="card" style="[^"]*">(?:(?!<\/article>)[\s\S])*Advanced Warfare for Nintendo Switch/);
     assert.doesNotMatch(page, /data-game=/, 'tiles are built from the cards, not listed twice');
     assert.match(page, /<script src="\/ports\/live\.js" defer><\/script>/);
     const rules = require('../../site.json').headers;

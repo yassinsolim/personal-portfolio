@@ -427,14 +427,16 @@ test('cd, cat and ls find projects, and complete them and their files', () => {
             'WaW-releases.url',
             'BO1-releases.url',
             'Ghosts-releases.url',
+            'BO2-releases.url',
+            'AW-Switch-releases.url',
             'Discord.url',
         ]
     );
     assert.equal(kit.projectFiles(ports)[2].url, 'https://yassin.app/ports');
-    for (const file of kit.projectFiles(ports).slice(3, 11))
+    for (const file of kit.projectFiles(ports).slice(3, 13))
         assert.match(
             file.url,
-            /^https:\/\/github\.com\/yassinsolim\/\w+-recomp\/releases$/
+            /^https:\/\/github\.com\/yassinsolim\/(\w+-recomp|aw-nx)\/releases$/
         );
     assert.equal(kit.completeInput('open mw3', ports), 'open mw3-releases.url');
 });
