@@ -86,10 +86,9 @@ export const toCheapCarMaterial = (
     return phong;
 };
 
-// a tiny sky cube for those reflections: blue above, dark green below. six 16 px faces, sampled directly (no prefiltering)
-let skyCube: THREE.CubeTexture | null = null;
-export const getCheapSkyCube = () => {
-    if (skyCube) return skyCube;
+// a tiny cube for those reflections, six 16 px faces sampled directly (no
+// prefiltering): one color above and one below
+const cubeFaces = (above: string, below: string) => {
     const face = (top: string, bottom: string) => {
         const canvas = document.createElement('canvas');
         canvas.width = 16;
@@ -104,18 +103,50 @@ export const getCheapSkyCube = () => {
         }
         return canvas;
     };
-    const sky = '#6f9bd1';
-    const ground = '#3f4a33';
-    const side = face(sky, ground);
-    skyCube = new THREE.CubeTexture([
-        side,
-        side,
-        face(sky, sky),
-        face(ground, ground),
-        side,
-        side,
-    ]);
-    skyCube.colorSpace = THREE.SRGBColorSpace;
-    skyCube.needsUpdate = true;
-    return skyCube;
+    const side = face(above, below);
+    return [side, side, face(above, above), face(below, below), side, side];
 };
+
+// outside it's the sky over dark green, from the driver's seat a dim grey
+// cabin, or the sky turns the dash and the carpet blue
+export const showCheapCube = (cube: THREE.CubeTexture, indoors: boolean) => {
+    cube.images = indoors ? cubeFaces('#666c73', '#303336') : cubeFaces('#6f9bd1', '#3f4a33');
+    cube.needsUpdate = true;
+};
+
+// phong gets no light from the sky, so in the shade of the roof the wheel and
+// the printed gauges go black. a plain white light map is a soft light on
+// every part, and its strength is only a uniform: no recompile at the seat
+const CABIN_LIGHT = 0.8;
+const DARKEST = 0.03;
+let white: THREE.DataTexture | null = null;
+export const addCabinLight = (root: THREE.Object3D) => {
+    if (!white) {
+        white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+        white.needsUpdate = true;
+    }
+    root.traverse((child) => {
+        const material = (child as THREE.Mesh).material;
+        if (!(material instanceof THREE.MeshPhongMaterial) || material.transparent) return;
+        material.lightMap = white;
+        material.lightMapIntensity = 0;
+        // the crown's plastics are pure black, which no light can show
+        const { color } = material;
+        if (!material.map) color.setRGB(...(color.toArray().map((c) => Math.max(c, DARKEST)) as [number, number, number]));
+    });
+};
+
+export const setCabinLight = (material: THREE.Material, on: boolean) => {
+    if (material instanceof THREE.MeshPhongMaterial && material.lightMap)
+        material.lightMapIntensity = on ? CABIN_LIGHT : 0;
+};
+
+export const createCheapCube = () => {
+    const cube = new THREE.CubeTexture();
+    cube.colorSpace = THREE.SRGBColorSpace;
+    showCheapCube(cube, false);
+    return cube;
+};
+
+let skyCube: THREE.CubeTexture | null = null;
+export const getCheapSkyCube = () => (skyCube ??= createCheapCube());

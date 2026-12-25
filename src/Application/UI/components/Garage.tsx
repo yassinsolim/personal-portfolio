@@ -91,7 +91,7 @@ type Props = {
     onSelectCar: (carId: string) => void;
 };
 
-type Tab = 'paint' | 'wheels' | 'body' | 'engine' | 'tuning';
+type Tab = 'paint' | 'wheels' | 'interior' | 'body' | 'engine' | 'tuning';
 
 const PAINTS = [
     '#f4f4f2',
@@ -125,6 +125,18 @@ const CALIPERS = [
     '#111214',
     '#ff5a1f',
 ];
+const INTERIORS: Record<string, string> = {
+    '#141518': 'Obsidian',
+    '#9e5b31': 'Saddle Tan',
+    '#b86b35': 'Cognac',
+    '#7a1622': 'Oxblood Red',
+    '#a61c28': 'Crimson',
+    '#dfd6c7': 'Ivory Cream',
+    '#3b404a': 'Alcantara Slate',
+    '#1a2b4c': 'Midnight Navy',
+    '#1b3b2b': 'British Green',
+    '#4b1d6e': 'Royal Purple',
+};
 export const FINISHES: Array<[PaintFinish, string]> = [
     ['stock', 'Factory'],
     ['gloss', 'Gloss'],
@@ -213,12 +225,15 @@ export const SWAPS: Array<[Exclude<Drivetrain, 'stock'>, string, string]> = [
 
 const Swatches = ({
     colors,
+    names,
     value,
     onPick,
     factory = 'Factory',
     disabled = false,
 }: {
     colors: string[];
+    // what each color is called, by hex
+    names?: Record<string, string>;
     value: string | null;
     onPick: (hex: string | null) => void;
     factory?: string;
@@ -228,6 +243,7 @@ const Swatches = ({
         <button
             type="button"
             className={`garage-factory ${value === null ? 'on' : ''}`}
+            aria-pressed={value === null}
             onClick={() => onPick(null)}
             disabled={disabled}
         >
@@ -239,7 +255,9 @@ const Swatches = ({
                 key={hex}
                 className={`garage-swatch ${value === hex ? 'on' : ''}`}
                 style={{ background: hex }}
-                aria-label={hex}
+                aria-label={names?.[hex] ?? hex}
+                aria-pressed={value === hex}
+                title={names?.[hex]}
                 onClick={() => onPick(hex)}
                 disabled={disabled}
             />
@@ -311,6 +329,8 @@ const picking = () => Boolean(document.querySelector('.car-picker'));
 
 const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props) => {
     const [tab, setTab] = useState<Tab>('paint');
+    // the garage camera: round the car, or in its cabin
+    const [inside, setInside] = useState(false);
     const [look, setLook] = useState<CarLook>(state?.look || STOCK_LOOK);
     const [tune, setTune] = useState<CarTune>(state?.tune || STOCK_TUNE);
     const carId = state?.carId || '';
@@ -340,6 +360,14 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
             eventBus.dispatch('race:garageFrame', null);
         };
     }, []);
+
+    useEffect(() => {
+        eventBus.dispatch('race:garageInterior', { on: inside });
+    }, [inside]);
+    useEffect(
+        () => () => eventBus.dispatch('race:garageInterior', { on: false }),
+        []
+    );
 
     const stepCar = (direction: number) => {
         const index = carOptions.findIndex((car) => car.id === carId);
@@ -471,18 +499,42 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                             ›
                         </button>
                     </div>
-                    <small>Drag to turn the car</small>
+                    <div
+                        className="garage-view"
+                        role="group"
+                        aria-label="Camera"
+                        onPointerDown={(e) => e.stopPropagation()}
+                    >
+                        {(['Exterior', 'Interior'] as const).map((name) => {
+                            const on = inside === (name === 'Interior');
+                            return (
+                                <button
+                                    type="button"
+                                    key={name}
+                                    className={on ? 'on' : ''}
+                                    aria-pressed={on}
+                                    onClick={() => setInside(name === 'Interior')}
+                                >
+                                    {name}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <small>{inside ? 'Drag to look around' : 'Drag to turn the car'}</small>
                 </div>
             </div>
             <div className="garage-panel">
                 <div className="garage-tabs">
-                    {(['paint', 'wheels', 'body', 'engine', 'tuning'] as Tab[]).map(
+                    {(['paint', 'wheels', 'interior', 'body', 'engine', 'tuning'] as Tab[]).map(
                         (name) => (
                             <button
                                 type="button"
                                 key={name}
                                 className={tab === name ? 'on' : ''}
-                                onClick={() => setTab(name)}
+                                onClick={() => {
+                                    setTab(name);
+                                    setInside(name === 'interior');
+                                }}
                             >
                                 {name[0].toUpperCase() + name.slice(1)}
                             </button>
@@ -566,6 +618,32 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                                     texture, so they keep their color.
                                 </p>
                             )}
+                        </>
+                    )}
+                    {tab === 'interior' && (
+                        <>
+                            <h4>
+                                Interior color
+                                <span className="garage-h4-note">
+                                    {look.interiorColor
+                                        ? INTERIORS[look.interiorColor] || look.interiorColor
+                                        : 'Stock'}
+                                </span>
+                            </h4>
+                            <Swatches
+                                colors={Object.keys(INTERIORS)}
+                                names={INTERIORS}
+                                value={look.interiorColor ?? null}
+                                onPick={(interiorColor) => {
+                                    setInside(true);
+                                    setL({ interiorColor });
+                                }}
+                                factory="Stock"
+                            />
+                            <p className="garage-note">
+                                Colors the seats, door cards and armrests. The wheel, dash and
+                                screens stay stock.
+                            </p>
                         </>
                     )}
                     {tab === 'body' && (
@@ -1079,7 +1157,7 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                 <p className={`garage-board ${tuned ? 'tuned' : ''}`}>
                     {tuned
                         ? 'Tuned: your laps go on the tuned leaderboard.'
-                        : 'Stock setup: your laps count on the stock leaderboard. Paint and wheels are only looks.'}
+                        : 'Stock setup: your laps count on the stock leaderboard. Paint, wheels and interior are only looks.'}
                 </p>
                 <div className="garage-actions">
                     <button

@@ -646,6 +646,7 @@ export default class RaceManager {
             this.garageOpen = open;
             this.rewind.clear();
             this.chaseCamera.garage = open;
+            this.chaseCamera.leaveGarageInterior();
             if (open) this.showGarageScene();
             else this.hideGarageScene();
             this.garageRev.held = false;
@@ -661,6 +662,10 @@ export default class RaceManager {
                 this.startLapTimer();
             }
             UIEventBus.dispatch('race:inputReset', { source: 'garage' });
+        });
+
+        UIEventBus.on('race:garageInterior', (state: { on?: boolean } | undefined) => {
+            this.chaseCamera.setGarageInterior(this.garageOpen && Boolean(state?.on));
         });
 
         UIEventBus.on('race:garageRev', (state: { on?: boolean } | undefined) => {
@@ -1043,6 +1048,7 @@ export default class RaceManager {
         if (this.garageOpen) {
             this.garageOpen = false;
             this.chaseCamera.garage = false;
+            this.chaseCamera.leaveGarageInterior();
             this.hideGarageScene();
         }
         // no realtime traffic outside race mode, the lobby is rejoined on return
@@ -1263,9 +1269,7 @@ export default class RaceManager {
         scene.background = new THREE.Color(0x0b0c0e);
         garage.root.visible = true;
         this.placeOnStand();
-        const model = this.vehicle.carModel;
-        if (model) garage.stand.add(model);
-        this.vehicle.modelHolder = garage.stand;
+        this.vehicle.setModelHolder(garage.stand);
         this.chaseCamera.garageAnchor = GARAGE_ORIGIN.clone().add(garage.stand.position);
     }
 
@@ -1273,7 +1277,9 @@ export default class RaceManager {
     // again on every frame: a car picked in the garage has its own ride height
     placeOnStand() {
         const stand = this.garageScene?.stand;
-        if (stand) stand.position.set(0, this.vehicle.rideHeight + TURNTABLE_TOP, 0);
+        if (!stand) return;
+        stand.position.set(0, this.vehicle.rideHeight + TURNTABLE_TOP, 0);
+        this.chaseCamera.garageAnchor?.copy(GARAGE_ORIGIN).add(stand.position);
     }
 
     hideGarageScene() {
@@ -1282,13 +1288,7 @@ export default class RaceManager {
         this.garageStash = null;
         const garage = this.garageScene!;
         garage.root.visible = false;
-        this.vehicle.modelHolder = null;
-        // back on the pivot
-        const model = this.vehicle.carModel;
-        if (model) {
-            this.vehicle.carPivot.add(model);
-            this.vehicle.updateCarShadow();
-        }
+        this.vehicle.setModelHolder(null);
         garage.stand.clear();
         stash.hidden.forEach((child) => (child.visible = true));
         const scene = this.scene;
@@ -2881,6 +2881,10 @@ export default class RaceManager {
             );
         }
         this.chaseCamera.update(delta);
+        if (this.garageOpen) {
+            const camera = this.chaseCamera;
+            this.garageScene?.lightCabin(camera.interiorMix, camera.cockpitEye(camera.tmpEye));
+        }
         if (this.lineView) {
             if (this.photoMode || this.watch) {
                 this.lineView.mesh.visible = false;

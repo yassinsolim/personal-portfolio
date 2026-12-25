@@ -4064,8 +4064,8 @@ body.race-mode-touch .race-minimap {
     }
 }
 
-/* narrow portrait: gauges above the pedals, map above the gauges, the
-   rotate hint above the map */
+/* narrow portrait: gauges above the pedals, map above the gauges, small
+   enough to leave a driver's seat its speedometer */
 @media (max-width: 600px) {
     body.race-mode-touch .race-gauges {
         transform: scale(0.68);
@@ -4073,10 +4073,14 @@ body.race-mode-touch .race-minimap {
 
     body.race-mode-touch .race-minimap {
         bottom: calc(var(--race-touch-row) + 130px);
+        width: 92px;
+        height: 92px;
     }
 
+    /* over the sky: lower down it covers the car's own gauges from the
+       driver's seat */
     body.race-mode-touch .race-rotate-hint {
-        bottom: calc(var(--race-touch-row) + 262px);
+        bottom: 62dvh;
     }
 }
 
@@ -4190,6 +4194,40 @@ body.race-mode-touch .race-minimap {
     white-space: nowrap;
 }
 
+/* round the car or in its cabin */
+.garage-view {
+    display: flex;
+    width: max-content;
+    margin: 0 0 6px;
+    padding: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    background: rgba(8, 10, 14, 0.72);
+    pointer-events: auto;
+    text-shadow: none;
+}
+
+.garage-view button {
+    padding: 5px 12px;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    color: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.garage-view button:hover,
+.garage-view button:focus-visible {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.garage-view button.on {
+    background: #fff;
+    color: #111;
+}
+
 .garage-panel {
     width: min(400px, 92vw);
     display: flex;
@@ -4204,7 +4242,7 @@ body.race-mode-touch .race-minimap {
 
 .garage-tabs {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, auto);
     gap: 4px;
 }
 
@@ -4226,6 +4264,12 @@ body.race-mode-touch .race-minimap {
 .garage-factory.on {
     background: #fff;
     color: #111;
+}
+
+/* six in a row, each as wide as its name */
+.garage-tabs button {
+    padding: 7px 4px;
+    font-size: 12px;
 }
 
 .garage-body {

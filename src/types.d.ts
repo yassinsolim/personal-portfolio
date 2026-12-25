@@ -42,14 +42,14 @@ type JsonResource = {
 };
 
 type EnclosingPlane = {
-    size: THREE.Vector2;
-    position: THREE.Vector3;
-    rotation: THREE.Euler;
+    size: import('three').Vector2;
+    position: import('three').Vector3;
+    rotation: import('three').Euler;
 };
 
 type CameraKeyframe = {
-    position: THREE.Vector3;
-    focalPoint: THREE.Vector3;
+    position: import('three').Vector3;
+    focalPoint: import('three').Vector3;
 };
 
 type LoadedResource =
@@ -59,11 +59,11 @@ type LoadedResource =
     | LoadedAudio
     | LoadedJson;
 
-type LoadedTexture = THREE.Texture;
+type LoadedTexture = import('three').Texture;
 
 type LoadedModel = import('three/examples/jsm/loaders/GLTFLoader').GLTF;
 
-type LoadedCubeTexture = THREE.CubeTexture;
+type LoadedCubeTexture = import('three').CubeTexture;
 
 type LoadedAudio = AudioBuffer;
 

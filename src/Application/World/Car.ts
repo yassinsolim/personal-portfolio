@@ -111,13 +111,15 @@ export default class Car {
 
         this.model = car;
         this.scene.add(car);
-        // the saved paint straight away; rims and the kit need the race's
-        // prepared car (RaceTransition.dressRoomCar)
+        // the saved paint straight away; rims, the kit and the cabin need the
+        // race's prepared car (RaceTransition.dressRoomCar)
         applyCarLook(car, this.currentCarId, {
             ...loadLook(this.currentCarId),
             wheels: 'stock',
             spoiler: 'none',
             ride: 0,
+            // the cut that keeps the dash stock is made with that car too
+            interiorColor: null,
         });
     }
 

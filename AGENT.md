@@ -1057,6 +1057,13 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - Lite cars: `node scripts/optimize-models.mjs --lite` writes `<model>.lite.glb` next to each
   web glb (1 cm simplify error, 512 px textures). Only weak gpus load them, with Phong materials and
   a tiny generated sky cube for reflections. Rebuild them whenever a car glb changes.
+- Close car: a lite cabin falls apart from the driver's seat, so in the cockpit view and the garage a
+  weak gpu shows the driven car in full (`RaceVehicle.loadCloseModel`), and the lite one again for
+  the chase cams. It loads in the background once the lite car is up, one is kept, and lite stays
+  if it fails. The GT63 S and Crown are too heavy for that and have a `<model>.close.glb`
+  (`closeModel` in `carOptions.ts`, `optimize-models.mjs --close`). From the seat its reflections
+  turn from sky to dark cabin (`showCheapCube`), and a white light map lights its parts softly
+  (`addCabinLight`): phong gets no light from the sky, so the wheel and printed gauges were black.
 - Every car is merged per material at prepare time (`mergeStaticMeshes`): linked wheel parts are
   attached to their wheel and merged inside it, materials match by look (exports repeat them per
   primitive), transparent parts stay separate for sorting. The M8 went from 1141 draws to 33.
@@ -1221,7 +1228,8 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - Adding a car: carOptions entry, `race-drivetrain-reference.mjs` and `docs/cars-drivetrain.md`
   (the drivetrain test runs every reference car), `race-car-geometry.json`, `PAINT` in
   `carLook.ts`, `WHEELS` in `Garage.tsx`, `STOCK_ENGINE`/`ENGINES`, a sound bank, credits in
-  `modelCredits.ts` and `CREDITS.md`, the eyes and steering wheel in `Vehicle/cockpit.ts`, and the
+  `modelCredits.ts` and `CREDITS.md`, the eyes and steering wheel in `Vehicle/cockpit.ts`, the
+  upholstery in `CABINS` (`Garage/interior.ts`) and `TRIMS` (`Garage/upholsteryCut.ts`), and the
   two car id regexes in `supabase/racing.sql` (then run it on the live project).
 - Saved setups (`yassinverse:garageLook:<car>`, `garageTune:<car>`, written on every change)
   show on the room car at load: paint at once (`World/Car.ts` swapCar), and rims, kit and ride
@@ -1229,6 +1237,23 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   saved look needs it (`RaceTransition`, `loadingScreenDone`). The race merges each wheel from
   many meshes; the wheel meta keeps their names (`parts`) so `copyCarLook` hides them on the room
   car too (the M5's spokes and tyre showed through swapped rims there and looked oversized).
+- Interior color (December 2026, `interiorColor` in the look, null is stock; ninth field of
+  `encodeLook`): `Garage/interior.ts` `CABINS` lists each car's upholstery by material name, plus a
+  mesh name where the outside shares the material, texture cells where the cabin is one atlas, and
+  a grey range that leaves icons, screens and print alone. `KEEP` names what is never tinted, and
+  a car without an entry only gets materials named after leather or alcantara. `tintInterior`
+  replaces the leather's hue and keeps its shading (texture and baked vertex colors); the pick is
+  the diffuse color, so a new one never compiles. Clamp what goes into `pow` there: interpolated
+  vertex colors dip under 0 at edges, and one NaN pixel blacks out the bloom.
+  Models paint the whole cabin with one leather, so `Garage/upholsteryCut.ts` first cuts each
+  upholstery mesh in two by where its panels sit (`TRIMS`, measured off each model): seats, door
+  cards and the center console take the color, the dash, pillars, headliner, mirror and steering
+  wheel are marked `cabinStock` and never do. A new car needs a `TRIMS` entry too.
+- Interior view: the garage's Interior tab, or Exterior / Interior under the car switcher
+  (`race:garageInterior`). `RaceChaseCamera` blends between the orbit and a seat between the
+  headrests at the cockpit eye's height, looking around only inside the cabin. The glass goes to
+  `COCKPIT_GLASS_OPACITY`. The cabin light hangs over the roof (it casts no shadow), or it glares
+  in the mirror, and is dimmed rather than removed, as another light count recompiles every shader.
 - Low speed orientation: the surface normal, forward and body slerp rates used to drop to 1.2 /
   4.5 / 5 per second near rest, so the body trailed the road's pitch and caught up while pulling
   away (a bob). They're 8 / 8 / 10 now.
@@ -1274,7 +1299,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   the geometry json, and run the check.
 
 ## KTX2 Notes (2026-09-28)
-- Cars (full and lite) have `<model>.ktx2.glb` twins from `node scripts/build-ktx2-cars.mjs`
+- Cars (full, lite and close) have `<model>.ktx2.glb` twins from `node scripts/build-ktx2-cars.mjs`
   (gltfpack 0.18+ with BasisU, default `~/Assets/webstrafe/tools/bin/gltfpack` or `GLTFPACK=`).
   Rebuild them whenever a car glb changes; the webp glb stays as the fallback.
 - The decoder is a real same origin worker, `basis/ktx2-worker.js`, generated in prebuild by
@@ -1321,7 +1346,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   column's line, forward and low enough to see out: straight ahead at least 6 degrees clear down
   over the dash (the road from about 10 m out), as much as the model has up under the header (10
   to 32), nothing nearer than about 12 cm, the wheel's rim still in the picture. The low cars had
-  the headliner over half the screen before that. The view looks 0.05 rad down
+  the headliner over half the screen before that. The view looks 0.09 rad down
   (`COCKPIT_PITCH`). Nothing is worked out from the body at load; a car missing from the table
   falls back to `eyeFrom` (the hood probe's profile), so give a new car an entry.
 - The steering wheel turns on all 21 cars. Where the model keeps it apart it's found by node or
@@ -1347,7 +1372,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   tangents and caps its normal maps at 256 px. Room cars scale by `UNITS_PER_METRE` (they used to
   scale off the default car's glb size, which a new AMG One would have changed).
 - Weak gpus used to drop the cabin's parts (`dropHiddenParts`). They're kept in a `race-cabin`
-  group now, merged within itself and hidden, shown only from the cockpit cam; engine bay parts
+  group now, merged within itself and hidden, shown up close only (the close car above); engine bay parts
   are still dropped.
 - Window tint is a look from outside: every pane's material carries its zone and opacity
   (`tintZone`, `tintOpacity`), and `RaceVehicle.setCockpitView` caps them from the seat
@@ -1361,3 +1386,9 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   `raceTransition.start`, then each car through `carChange`, `chaseCamera.update(0)` and
   `renderer.update()`, copied off the canvas into one sheet. Animation frames stop in a hidden
   tab or an IDE browser panel that's off screen, so don't wait on them there.
+- December 2026: the seat's vertical fov is `cockpitFov(aspect)` (65, taller on narrow screens to
+  keep 78 degrees across, 92 at most), and a car can set its own `pitch` in `COCKPITS`. `hide` cuts
+  out a part that only the driver shouldn't see (the Jesko's wiper, `race-outside`). Cars whose
+  model has a blank or painted-on screen get a live one from `SCREENS` (`Vehicle/clusterReadout.ts`),
+  shown from the seat only.
+- The Valkyrie's red and white screen is its real center display's menu, not a broken uv.
