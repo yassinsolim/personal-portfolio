@@ -796,6 +796,28 @@ begin
   end if;
   reset role;
 
+
+  -- Column grant check: anon cannot insert or update created_at on ghost replays
+  if has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'created_at', 'INSERT')
+     or has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'created_at', 'UPDATE') then
+    raise exception 'anon must not have insert/update privilege on ghost created_at';
+  end if;
+  if not has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'samples', 'INSERT')
+     or not has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'samples', 'UPDATE') then
+    raise exception 'anon must retain insert/update privilege on ghost samples';
+  end if;
+
+  -- Guest name with zero-width / bidi characters cannot bypass taken-name check
+  perform set_config('request.headers', '{"sb-forwarded-for":"198.51.100.77"}', true);
+  begin
+    insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id)
+      values (E'QA Pro\u200b', 410000, 'bmw-e92-m3@v99');
+    raise exception 'zero-width guest name bypassed taken-name check';
+  exception when unique_violation then
+    null;
+  end;
+  perform set_config('request.headers', '', true);
+
   delete from public.nordschleife_leaderboard where car_id like '%@v9%';
   delete from public.drift_park_scores where car_id like '%@d99%';
   delete from public.racing_players where id = pro;
