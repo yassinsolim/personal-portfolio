@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Call of Duty on Android: native ports from your own disc | yassin</title>
-  <meta name="description" content="Unofficial native Android ports of eight Xbox 360 Call of Duty games, built on your phone from your own disc. Measured speeds, setup in three steps, downloads from GitHub.">
+  <meta name="description" content="Unofficial native Android ports of nine Xbox 360 Call of Duty games, built on your phone from your own disc, and Advanced Warfare on the Nintendo Switch. Measured speeds, setup in three steps, downloads from GitHub.">
   <link rel="canonical" href="https://yassin.app/ports/">
   <meta name="theme-color" content="#000000">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="yassin">
   <meta property="og:url" content="https://yassin.app/ports/">
   <meta property="og:title" content="Call of Duty on Android: native ports from your own disc">
-  <meta property="og:description" content="Unofficial fan ports of eight Xbox 360 Call of Duty games, built on your phone from your own disc. 103 to 119 FPS on an AYN Thor.">
+  <meta property="og:description" content="Unofficial fan ports of nine Xbox 360 Call of Duty games, built on your phone from your own disc. 96 to 119 FPS on an AYN Thor. Advanced Warfare also runs on the Nintendo Switch.">
   <meta property="og:image" content="https://yassin.app/ports/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -33,8 +33,8 @@
     <section class="hero">
       <p class="eyebrow">game ports</p>
       <h1>Call of Duty on Android</h1>
-      <p class="lead">Native ports of Xbox 360 games, made by static recompilation. Not an emulator and nothing is streamed: the game is built on your own phone from your own disc, then measured at 103 to 119 FPS on an AYN Thor and 57 to 60 FPS on a Retroid Pocket Flip 2.</p>
-      <p class="notice"><strong>Unofficial fan project.</strong> Not affiliated with or endorsed by Activision or Microsoft. No game files are here or in the downloads: you use your own disc, and we can&rsquo;t help you get the game. The only official downloads are the GitHub releases pages linked below; they are never copied to this site.</p>
+      <p class="lead">Native ports of Xbox 360 games, made by static recompilation. Not an emulator and nothing is streamed: the game is built on your own phone from your own disc, then measured at 96 to 119 FPS on an AYN Thor and 56 to 60 FPS on a Retroid Pocket Flip 2. Advanced Warfare also runs on a modded <a href="#aw-switch">Nintendo Switch</a>.</p>
+      <p class="notice"><strong>Unofficial fan project.</strong> Not affiliated with or endorsed by Activision, Microsoft or Nintendo. No game files are here or in the downloads: you use your own disc, and we can&rsquo;t help you get the game. The only official downloads are the GitHub releases pages linked below; they are never copied to this site.</p>
     </section>
 
     <section id="live-players" class="live offline" aria-labelledby="live">
@@ -258,6 +258,60 @@
       <p class="note">A first release and little played: read its known limits before you start.</p>
       <p class="links"><a href="https://github.com/yassinsolim/ghosts-recomp#readme" rel="noopener">README and source</a> <a href="https://github.com/yassinsolim/ghosts-recomp/issues/new/choose" rel="noopener">Report a problem</a></p>
     </article>
+    <article class="card" id="bo2" style="--a:#FF8A3D">
+      <header>
+        <img src="/ports/bo2.webp" width="72" height="72" alt="" loading="lazy" decoding="async">
+        <div>
+          <h3>Black Ops II</h3>
+          <p class="modes">Campaign, Zombies and multiplayer with bots</p>
+        </div>
+      </header>
+      <a class="download" href="https://github.com/yassinsolim/bo2-recomp/releases/latest" rel="noopener">Download for Android <span>from GitHub releases</span></a>
+      <h4>What it needs</h4>
+      <ul>
+        <li>Your own Black Ops II disc as an .iso file (8.7 GB). The region-free release of 2012 is accepted.</li>
+        <li>An Android 10 or newer phone with a Snapdragon 865 or better.</li>
+        <li>About 9 GB free for the disc image (on the phone or an SD card).</li>
+      </ul>
+      <h4>Measured on these phones</h4>
+      <table>
+        <tbody>
+          <tr><th scope="row">AYN Thor</th><td>96 to 111 FPS</td></tr>
+          <tr><th scope="row">Retroid Pocket Flip 2</th><td>56 to 59 FPS</td></tr>
+          <tr><th scope="row">Skyth K56 (Mali-G57)</th><td>8 to 10 FPS</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">Only the three phones above are tested; on the K56 it runs, but it is too slow to play. Other Snapdragon phones (Adreno 6xx, 7xx, 8xx) and other Mali, Xclipse and PowerVR chips are not measured with this game.</p>
+      <p class="note">A first release and little played, with no online play yet: read its known limits before you start.</p>
+      <p class="links"><a href="https://github.com/yassinsolim/bo2-recomp#readme" rel="noopener">README and source</a> <a href="https://github.com/yassinsolim/bo2-recomp/issues/new/choose" rel="noopener">Report a problem</a></p>
+    </article>
+    <article class="card" style="--a:#3DD68C">
+      <header>
+        <img src="/ports/aw-nx.webp" width="72" height="72" alt="" loading="lazy" decoding="async">
+        <div>
+          <h3 id="aw-switch">Advanced Warfare for Nintendo Switch</h3>
+          <p class="modes">Campaign, multiplayer, Exo Survival and Exo Zombies</p>
+        </div>
+      </header>
+      <a class="download" href="https://github.com/yassinsolim/aw-nx/releases/latest" rel="noopener">Download for Nintendo Switch <span>from GitHub releases</span></a>
+      <h4>What it needs</h4>
+      <ul>
+        <li>A modded Switch running Atmosph&egrave;re, with about 12 GB free on the SD card.</li>
+        <li>Both of your own Advanced Warfare discs, each as an .iso file (8.7 GB each): the game disc and the install disc. Exo Zombies also needs your own title update 17 and map packs.</li>
+        <li>The download is only the launcher. You build the game once from your discs, on a PC (Windows with WSL, or Linux) or online with <a href="https://github.com/yassinsolim/aw-nx-builder" rel="noopener">aw-nx-builder</a>.</li>
+      </ul>
+      <h4>Measured on this console</h4>
+      <table>
+        <tbody>
+          <tr><th scope="row">Switch OLED, multiplayer</th><td>39 FPS on average (31 to 47 by match)</td></tr>
+          <tr><th scope="row">Switch OLED, Exo Zombies</th><td>29 to 37 FPS</td></tr>
+          <tr><th scope="row">Switch OLED, campaign</th><td>19 to 37 FPS, by level</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">Handheld at 1280x720 and the console&rsquo;s own clocks. Only the OLED is tested: the V2 and Lite have the same chip, the original 2017 console has an older one. Docked play has not been tried in a dock.</p>
+      <p class="note">A test release: read its known limits before you start. It shares the online relay with the Android version, whose live count includes its players.</p>
+      <p class="links"><a href="https://github.com/yassinsolim/aw-nx#readme" rel="noopener">README and source</a> <a href="https://github.com/yassinsolim/aw-nx/issues/new/choose" rel="noopener">Report a problem</a></p>
+    </article>
       </div>
     </section>
 
@@ -268,7 +322,7 @@
         <li><strong>Pick your disc image.</strong> An .iso in the Downloads folder is usually found by itself; the app checks that it is the right game and only reads it.</li>
         <li><strong>Tap Build the game, then Play.</strong> The build runs on the phone, no PC needed: a few minutes (3 to 15, by game and phone). Keep the charger in; you can leave the app.</li>
       </ol>
-      <p class="fine">The app updates itself. The full guide for each game is in its README.</p>
+      <p class="fine">The app updates itself. The full guide for each game is in its README. These steps are for the Android apps; the Switch version is set up as <a href="https://github.com/yassinsolim/aw-nx#quick-start" rel="noopener">its README</a> says.</p>
     </section>
 
     <section aria-labelledby="faq">
