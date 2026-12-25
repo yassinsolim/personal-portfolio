@@ -4,6 +4,7 @@ import UIEventBus from '../UI/EventBus';
 import { CameraKey } from '../Camera/Camera';
 import type { FocusTarget } from '../World/screens/Screens';
 import type { FlipperButton } from '../World/flipper/FlipperDevice';
+import type { ThorButton } from '../World/thor/ThorOs';
 import {
     BUTTON,
     PadActivity,
@@ -25,7 +26,7 @@ import './gamepad.css';
 // the whole site on a controller. the race's car reads the pad itself
 // (Racing/Input/DrivingInput.ts); everything else goes through here: the
 // d-pad or left stick moves a focus between the page's buttons, the room's
-// screens, the car, the sim rig, the pc and the flipper, A presses, B goes
+// screens, the car, the sim rig, the pc and the handhelds, A presses, B goes
 // back, like esc. menus get their tabs on the bumpers, the garage turns the car
 // on the right stick. any mouse, touch or key hands the page back
 
@@ -39,6 +40,7 @@ type Context =
     | 'drive'
     | 'menu'
     | 'flipper'
+    | 'thor'
     | 'freecam'
     | 'screen'
     | 'room';
@@ -56,7 +58,16 @@ type Frame = {
 
 const FOCUSABLE =
     'button, a[href], input, select, textarea, summary, [tabindex]';
-const TARGETS: RoomTarget[] = ['car', 'rig', 'm1', 'm2', 'm3', 'pc', 'flipper'];
+const TARGETS: RoomTarget[] = [
+    'car',
+    'rig',
+    'm1',
+    'm2',
+    'm3',
+    'pc',
+    'flipper',
+    'thor',
+];
 const TARGET_LABELS: Record<RoomTarget, string> = {
     car: 'Drive the Nordschleife',
     rig: 'Sim rig, first person',
@@ -65,6 +76,7 @@ const TARGET_LABELS: Record<RoomTarget, string> = {
     m3: 'Terminal',
     pc: 'The PC',
     flipper: 'Flipper Zero',
+    thor: 'AYN Thor',
 };
 // the overlays, topmost first
 const OVERLAYS = [
@@ -118,6 +130,15 @@ const FLIPPER_KEYS: [number, FlipperButton][] = [
     [BUTTON.A, 'ok'],
     [BUTTON.B, 'back'],
 ];
+const THOR_KEYS: [number, ThorButton][] = [
+    [BUTTON.A, 'a'],
+    [BUTTON.B, 'b'],
+    [BUTTON.X, 'x'],
+    [BUTTON.Y, 'y'],
+    [BUTTON.LB, 'l1'],
+    [BUTTON.RB, 'r1'],
+    [BUTTON.VIEW, 'select'],
+];
 
 const isTextField = (element: Element | null) =>
     element instanceof HTMLTextAreaElement ||
@@ -169,6 +190,7 @@ export default class GamepadController {
     hints: HTMLDivElement;
     hintKey = '';
     flipperHeld = new Set<FlipperButton>();
+    thorHeld = new Set<ThorButton>();
     revving = false;
     // the photo camera was moving last frame, so letting go sends one stop
     photoMoving = false;
@@ -308,6 +330,7 @@ export default class GamepadController {
         if (camera.introLock || !key || key === CameraKey.LOADING)
             return 'busy';
         if (world.flipper?.focused) return 'flipper';
+        if (world.thor?.focused) return 'thor';
         if (camera.freeCam) return 'freecam';
         if (key === CameraKey.ORBIT_CONTROLS_START) return 'busy';
         if (world.screens.focused) return 'screen';
@@ -335,6 +358,7 @@ export default class GamepadController {
 
     enter(context: Context, key: string, now: number) {
         if (this.context === 'flipper') this.releaseFlipper();
+        if (this.context === 'thor') this.releaseThor();
         if (this.context === 'menu') this.setRev(false);
         if (this.key === 'screen:m1') this.releaseOs();
         if (this.current) this.memory.set(this.key, this.current);
@@ -361,6 +385,8 @@ export default class GamepadController {
                 return this.handleMenu(frame);
             case 'flipper':
                 return this.handleFlipper(frame);
+            case 'thor':
+                return this.handleThor(frame);
             case 'freecam':
                 return this.handleFreeCam(frame);
             case 'screen':
@@ -666,6 +692,44 @@ export default class GamepadController {
         this.flipperHeld.clear();
     }
 
+    // the thor has the pad's own buttons. menu is its start key in a game and
+    // puts it down anywhere else
+    handleThor(frame: Frame) {
+        const thor = this.application.world.thor;
+        const direction = padDirection(frame.pad);
+        const held = new Set<ThorButton>();
+        if (direction) held.add(direction);
+        // the press that opened it is still down, it isn't one of these
+        THOR_KEYS.forEach(([index, button]) => {
+            const known = this.thorHeld.has(button) || frame.pressed(index);
+            if (frame.down[index] && known) held.add(button);
+        });
+        held.forEach((button) => {
+            if (this.thorHeld.has(button)) return;
+            this.thorHeld.add(button);
+            thor.os.press(button);
+        });
+        this.thorHeld.forEach((button) => {
+            if (held.has(button)) return;
+            this.thorHeld.delete(button);
+            thor.os.release(button);
+        });
+        if (!frame.pressed(BUTTON.MENU)) return;
+        if (thor.os.view === 'game') {
+            thor.os.press('start');
+            thor.os.release('start');
+            return;
+        }
+        this.releaseThor();
+        thor.leave();
+    }
+
+    releaseThor() {
+        const os = this.application.world?.thor?.os;
+        this.thorHeld.forEach((button) => os?.release(button));
+        this.thorHeld.clear();
+    }
+
     // look around: either stick orbits, the triggers zoom
     handleFreeCam(frame: Frame) {
         const controls = this.application.camera.orbitControls;
@@ -861,6 +925,11 @@ export default class GamepadController {
             world.flipper?.focus();
             return;
         }
+        if (target === 'thor') {
+            world.screens.backOut(true);
+            world.thor?.focus();
+            return;
+        }
         world.screens.focus(target);
     }
 
@@ -957,6 +1026,7 @@ export default class GamepadController {
                 : null;
         }
         if (target === 'flipper') return world.flipper?.model || null;
+        if (target === 'thor') return world.thor?.model || null;
         if (target === 'pc')
             return world.screens.extraTargets.get('pc')?.object || null;
         return world.screens.screens[target].hole;
@@ -1106,6 +1176,7 @@ export default class GamepadController {
             element.blur();
         this.setCurrent(null);
         this.releaseFlipper();
+        this.releaseThor();
         this.releaseOs();
         this.setRev(false);
         this.ring.classList.remove('on');
@@ -1200,6 +1271,19 @@ export default class GamepadController {
                     [label('B'), 'Back'],
                     [label('MENU'), 'Leave'],
                 ];
+            case 'thor':
+                return [
+                    ['D-pad', 'Move'],
+                    [label('A'), 'OK'],
+                    [label('B'), 'Back'],
+                    [bumpers, 'Panels'],
+                    [
+                        label('MENU'),
+                        this.application.world.thor?.os.view === 'game'
+                            ? 'Pause'
+                            : 'Leave',
+                    ],
+                ];
             case 'freecam':
                 return [
                     ['Sticks', 'Orbit'],
@@ -1230,7 +1314,9 @@ export default class GamepadController {
         this.hints.classList.toggle('on', list.length > 0);
         this.hints.classList.toggle(
             'raised',
-            this.context === 'flipper' || this.context === 'screen',
+            this.context === 'flipper' ||
+                this.context === 'thor' ||
+                this.context === 'screen',
         );
         this.hints.classList.toggle('corner', this.context === 'menu');
         if (!list.length) return;

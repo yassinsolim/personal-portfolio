@@ -17,6 +17,7 @@ import {
     DeskKeyframe,
     OrbitControlsStart,
     FlipperKeyframe,
+    ThorKeyframe,
     roomFov,
 } from './CameraKeyframes';
 
@@ -28,6 +29,7 @@ export enum CameraKey {
     DESK = 'desk',
     ORBIT_CONTROLS_START = 'orbitControlsStart',
     FLIPPER = 'flipper',
+    THOR = 'thor',
 }
 export default class Camera extends EventEmitter {
     application: Application;
@@ -53,7 +55,7 @@ export default class Camera extends EventEmitter {
     introLock = false;
 
 
-    // room objects that handle their own clicks (World/Flipper.ts); true means taken
+    // room objects that handle their own clicks (World/Flipper.ts, World/Thor.ts); true means taken
     clickInterceptors: Array<(event: MouseEvent) => boolean> = [];
     // clicks an interceptor took, so later listeners (the car's look around) skip them
     handledClicks = new WeakSet<Event>();
@@ -87,6 +89,7 @@ export default class Camera extends EventEmitter {
             desk: new DeskKeyframe(),
             orbitControlsStart: new OrbitControlsStart(),
             flipper: new FlipperKeyframe(),
+            thor: new ThorKeyframe(),
         };
 
         document.addEventListener('mousedown', (event) => {

@@ -54,6 +54,16 @@ const sources: Resource[] = [
         type: 'gltfModel',
         path: 'models/SimRig/sim_rig.glb',
     },
+    {
+        name: 'thorModel',
+        type: 'gltfModel',
+        path: 'models/Props/ayn_thor.glb',
+    },
+    {
+        name: 'pcTowerModel',
+        type: 'gltfModel',
+        path: 'models/Props/pc_tower.glb',
+    },
 ];
 
 // race mode only: fetched with the race code, on the car hover or a race

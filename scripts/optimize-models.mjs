@@ -1,4 +1,4 @@
-// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite|--close] [carId|flipper|simrig ...]
+// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite|--close] [carId|flipper|simrig|thor|pctower ...]
 // reads the original sketchfab exports from --src and writes web-ready glbs to
 // --out at the same relative path, so carOptions model paths stay unchanged.
 // --lite and --close read the web glbs instead and write <model>.lite.glb or
@@ -72,6 +72,18 @@ const extraModels = [
         id: 'simrig',
         modelPath: 'models/SimRig/sim_rig.glb',
         lengthMeters: 1.45,
+        simplifyAll: false,
+    },
+    {
+        id: 'thor',
+        modelPath: 'models/Props/ayn_thor.glb',
+        lengthMeters: 0.1626,
+        simplifyAll: false,
+    },
+    {
+        id: 'pctower',
+        modelPath: 'models/Props/pc_tower.glb',
+        lengthMeters: 0.528,
         simplifyAll: false,
     },
 ];

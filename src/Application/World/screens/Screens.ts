@@ -25,7 +25,7 @@ import './screens.css';
 // late and paused whenever it can't be seen), m2 and m3 are plain dom.
 // hover shows a target, a click focuses it, esc or a click elsewhere backs out
 
-export type FocusTarget = ScreenId | 'flipper' | 'pc';
+export type FocusTarget = ScreenId | 'flipper' | 'thor' | 'pc';
 
 type Pose = { position: THREE.Vector3; focal: THREE.Vector3 };
 
@@ -45,6 +45,7 @@ const LABELS: Record<FocusTarget, string> = {
     m2: 'Widgets',
     m3: 'Terminal',
     flipper: 'Flipper Zero',
+    thor: 'AYN Thor',
     pc: 'The PC',
 };
 // how much of the viewport each screen fills when focused
@@ -552,6 +553,7 @@ export default class Screens {
         world.room?.occluders().forEach((object) => list.push(object));
         if (world.car?.model) list.push(world.car.model);
         if (world.simRig?.model) list.push(world.simRig.model);
+        if (world.thor?.model) list.push(world.thor.model);
         return list;
     }
 
@@ -744,6 +746,11 @@ export default class Screens {
             ['Flipper Zero', () => {
                 this.backOut(true);
                 this.application.world.flipper?.focus();
+            }],
+            // and so does the thor (World/Thor.ts)
+            ['AYN Thor, dual screen handheld', () => {
+                this.backOut(true);
+                this.application.world.thor?.focus();
             }],
             ['Play Solo on the Nordschleife', () => {
                 this.backOut(true);

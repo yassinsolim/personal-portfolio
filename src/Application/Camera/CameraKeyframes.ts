@@ -107,6 +107,11 @@ const keys: { [key in CameraKey]: CameraKeyframe } = {
         position: new THREE.Vector3(-1500, 300, 2000),
         focalPoint: new THREE.Vector3(-1500, -400, 1300),
     },
+    // the same for World/Thor.ts
+    thor: {
+        position: new THREE.Vector3(1880, 600, 1100),
+        focalPoint: new THREE.Vector3(1880, -800, 760),
+    },
 };
 
 export class FocusKeyframe extends CameraKeyframeInstance {
@@ -234,6 +239,17 @@ export class OrbitControlsStart extends CameraKeyframeInstance {
 export class FlipperKeyframe extends CameraKeyframeInstance {
     constructor() {
         super(keys.flipper);
+    }
+
+    setPose(position: THREE.Vector3, focalPoint: THREE.Vector3) {
+        this.position.copy(position);
+        this.focalPoint.copy(focalPoint);
+    }
+}
+
+export class ThorKeyframe extends CameraKeyframeInstance {
+    constructor() {
+        super(keys.thor);
     }
 
     setPose(position: THREE.Vector3, focalPoint: THREE.Vector3) {

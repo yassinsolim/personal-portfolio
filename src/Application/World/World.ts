@@ -11,6 +11,7 @@ import RaceTransition from './RaceTransition';
 import CarTag from './CarTag';
 import Flipper from './Flipper';
 import SimRig from './SimRig';
+import Thor from './Thor';
 import UIEventBus from '../UI/EventBus';
 import { dressRoomCarAtStart, raceSources } from '../sources';
 import { isLowPowerDevice } from '../Utils/Device';
@@ -58,6 +59,7 @@ export default class World {
     carTag: CarTag | null = null;
     flipper: Flipper;
     simRig: SimRig;
+    thor: Thor;
     rigTag: CarTag | null = null;
     raceManager: RaceManager | null;
     raceManagerLoading: Promise<RaceManager> | null;
@@ -104,6 +106,7 @@ export default class World {
             });
             this.flipper = new Flipper();
             this.simRig = new SimRig();
+            this.thor = new Thor();
             this.rigTag = new CarTag(this.raceTransition, {
                 label: 'Drive in First Person',
                 target: 'rig',
@@ -291,6 +294,7 @@ export default class World {
         if (this.coffeeSteam) this.coffeeSteam.update();
         if (this.flipper) this.flipper.update();
         if (this.simRig) this.simRig.update();
+        if (this.thor) this.thor.update();
         if (this.carTag) this.carTag.update();
         if (this.rigTag) this.rigTag.update();
         if (this.raceManager) this.raceManager.update();

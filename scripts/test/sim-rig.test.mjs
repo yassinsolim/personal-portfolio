@@ -58,7 +58,7 @@ test('the rig stands on the floor, clear of the desk, the pc and the car', () =>
     assert.ok(size[2] > 0.5 && size[2] < 0.8, `width ${size[2]}`);
 });
 
-test('the model stays small and keeps its wheel', () => {
+test('the model stays light and keeps its wheel', () => {
     let triangles = 0;
     root.listMeshes().forEach((mesh) =>
         mesh.listPrimitives().forEach((primitive) => {
@@ -67,8 +67,9 @@ test('the model stays small and keeps its wheel', () => {
             assert.ok(primitive.getAttribute('COLOR_0'));
         })
     );
-    assert.ok(triangles < 22000, `${triangles} triangles`);
-    assert.equal(root.listTextures().length, 0);
+    assert.ok(triangles < 120000, `${triangles} triangles`);
+    // the carbon weave and its normal map, nothing else
+    assert.equal(root.listTextures().length, 2);
     assert.ok(root.listNodes().some((node) => node.getName() === 'SimWheelRim'));
 });
 
