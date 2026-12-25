@@ -6,9 +6,17 @@ import UIEventBus from '../../UI/EventBus';
 import { applyBmwM5GlassTint } from '../../Utils/BmwM5GlassTint';
 import { applyCarFinish, type GlassZone } from '../../Utils/CarFinish';
 import { addContactShadow } from '../../World/CarContactShadow';
-import { getCheapSkyCube, toCheapCarMaterial } from '../Visuals/cheapMaterials';
+import {
+    addCabinLight,
+    createCheapCube,
+    getCheapSkyCube,
+    setCabinLight,
+    showCheapCube,
+    toCheapCarMaterial,
+} from '../Visuals/cheapMaterials';
 import { applyCarLook, isGarageMaterial } from '../Garage/carLook';
-import { upholsteryOf } from '../Garage/interior';
+import { matte, upholsteryOf } from '../Garage/interior';
+import { cutUpholstery } from '../Garage/upholsteryCut';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
     applyTune,
@@ -25,10 +33,14 @@ import {
 import {
     CABIN,
     COCKPIT_GLASS_OPACITY,
+    COCKPIT_PITCH,
     groupCabin,
+    groupOutside,
+    OUTSIDE,
     prepareCockpit,
     STEERING_SPIN,
 } from './cockpit';
+import ClusterReadout, { CLUSTER, SCREENS } from './clusterReadout';
 import CarShadow from './carShadow';
 import type { CarLook, CarTune } from '../Garage/garage';
 import { engineSound, type EngineSound } from '../Garage/engines';
@@ -298,6 +310,30 @@ type GroundContact = {
     offsetZ: number;
 };
 
+type CloseCar = {
+    carId: string;
+    model: THREE.Group | null;
+    loading: Promise<THREE.Group | null>;
+    // its own reflections, which are the cabin's from the driver's seat
+    sky: THREE.CubeTexture;
+};
+
+// a car that won't show again leaves the gpu. anything it shared with another
+// car is uploaded again when that one draws
+const freeModel = (model: THREE.Object3D) => {
+    model.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.geometry.dispose();
+        [mesh.material].flat().forEach((material) => {
+            Object.values(material).forEach((value) => {
+                if (value instanceof THREE.Texture && !value.isRenderTargetTexture) value.dispose();
+            });
+            material.dispose();
+        });
+    });
+};
+
 export default class RaceVehicle {
     application: Application;
     resources: Resources;
@@ -328,10 +364,12 @@ export default class RaceVehicle {
     steeringSpin: THREE.Object3D | null = null;
     // the camera is in the driver's seat (Camera/RaceChaseCamera.ts)
     cockpitView = false;
+    cluster = new ClusterReadout();
     currentCarId: string;
     currentTuning: CarRaceConfig;
     cachedModels: Map<string, THREE.Group>;
     loadingPromises: Map<string, Promise<THREE.Group>>;
+    closeCar: CloseCar | null = null;
     wheelWarningCarIds: Set<string>;
     active: boolean;
     grounded: boolean;
@@ -635,16 +673,33 @@ export default class RaceVehicle {
 
     setModel(carId: string) {
         this.setCarTuning(carId);
-        const car = this.getPreparedModel(carId);
-        if (car) {
-            this.swapModel(car);
+        this.showModel(carId);
+    }
+
+    // the light car a weak gpu races falls apart up close
+    seenCloseUp() {
+        return this.cheapMaterials && (this.cockpitView || this.modelHolder !== null);
+    }
+
+    // puts the car on screen in the version for where it's seen from, once
+    // it's loaded
+    showModel(carId: string) {
+        const closeUp = this.seenCloseUp();
+        const close = this.closeCar?.carId === carId ? this.closeCar.model : null;
+        const ready = closeUp ? close : this.getPreparedModel(carId);
+        if (ready) {
+            this.swapModel(ready);
             return;
         }
 
-        this.ensurePreparedModel(carId).then((model) => {
-            // a load from before a switch between lite and full isn't shown
-            if (!model || Boolean(model.userData.raceLite) !== this.cheapMaterials)
-                return;
+        const loading = closeUp
+            ? this.loadCloseModel(carId).then((model) => model || this.ensurePreparedModel(carId))
+            : this.ensurePreparedModel(carId);
+        void loading.then((model) => {
+            // a load from before a switch between lite and full, or before the
+            // camera moved in or out, isn't shown
+            if (!model || Boolean(model.userData.raceLite) !== this.cheapMaterials) return;
+            if (closeUp !== this.seenCloseUp()) return;
             this.swapModelIfCurrent(carId, model);
         });
     }
@@ -664,6 +719,7 @@ export default class RaceVehicle {
         if (!this.cheapMaterials) return;
         this.cheapMaterials = false;
         this.cachedModels.clear();
+        this.closeCar = null;
         if (this.currentCarId && this.carModel)
             this.setModel(this.currentCarId);
     }
@@ -721,6 +777,43 @@ export default class RaceVehicle {
             .catch(() => null);
     }
 
+    // the driven car as a weak gpu shows it up close: in full, or the lighter
+    // close version of the heaviest ones. only one is kept
+    loadCloseModel(carId: string): Promise<THREE.Group | null> {
+        if (this.closeCar?.carId === carId) return this.closeCar.loading;
+        const option = carOptionsById[carId];
+        if (!option) return Promise.resolve(null);
+
+        const last = this.closeCar?.model;
+        if (last && last !== this.carModel) freeModel(last);
+        const preloaded = !option.closeModel && this.resources.items.gltfModel[option.resourceName];
+        const loading = new Promise<GLTF>((resolve, reject) => {
+            if (preloaded) {
+                resolve(preloaded);
+                return;
+            }
+            const ending = option.closeModel ? '.close.glb' : '.glb';
+            this.resources.loadModel(option.modelPath.replace(/\.glb$/, ending), resolve, reject);
+        })
+            .then((gltf) => {
+                // another car was picked, or quality, while it loaded
+                if (this.closeCar !== car) return null;
+                car.model = this.prepareModel(gltf.scene.clone(true), carId, car.sky);
+                car.model.userData.raceLite = true;
+                car.model.userData.raceClose = true;
+                addCabinLight(car.model);
+                return car.model;
+            })
+            .catch((error) => {
+                console.warn(`[RaceVehicle] Failed to load the close model for ${carId}`, error);
+                if (this.closeCar === car) this.closeCar = null;
+                return null;
+            });
+        const car: CloseCar = { carId, model: null, loading, sky: createCheapCube() };
+        this.closeCar = car;
+        return loading;
+    }
+
     getPreparedModel(carId: string) {
         const cached = this.cachedModels.get(carId);
         if (cached) return cached;
@@ -738,7 +831,7 @@ export default class RaceVehicle {
         return prepared;
     }
 
-    prepareModel(model: THREE.Group, carId: string) {
+    prepareModel(model: THREE.Group, carId: string, sky = getCheapSkyCube()) {
         this.preparingCarId = carId;
         model.userData.raceModelRoot = true;
         this.cloneMaterials(model);
@@ -826,18 +919,26 @@ export default class RaceVehicle {
         );
 
         const steering = prepareCockpit(model, carId, shiftedSize.z, rideHeight);
+        cutUpholstery(model, carId);
+        const outside = groupOutside(model, carId);
         let cabin: THREE.Group | null = null;
         if (this.cheapMaterials) {
             cabin = groupCabin(model);
             this.dropHiddenParts(model);
-            const envMap = getCheapSkyCube();
             model.traverse((child) => {
                 const mesh = child as THREE.Mesh;
                 if (!mesh.isMesh || Array.isArray(mesh.material)) return;
-                mesh.material = toCheapCarMaterial(mesh.material, envMap);
+                const cheap = toCheapCarMaterial(mesh.material, sky);
+                if (
+                    cheap instanceof THREE.MeshPhongMaterial &&
+                    upholsteryOf(carId, cheap.name, mesh.name)
+                )
+                    matte(cheap);
+                mesh.material = cheap;
             });
         }
-        this.mergeStaticMeshes(model, wheelRig, [steering, cabin]);
+        this.mergeStaticMeshes(model, wheelRig, [steering, cabin, outside]);
+        this.cluster.addTo(model, carId);
 
         // soft darkening right under the car, the sun shadow alone reads as
         // floating at the contact patches
@@ -3531,9 +3632,9 @@ export default class RaceVehicle {
             // paint, calipers and upholstery keep their own material for the
             // garage, and wheels (rims) never go plain
             const phong = mesh.material as THREE.MeshPhongMaterial;
-            const cabin = Boolean(
-                upholsteryOf(this.preparingCarId, mesh.material.name || '', mesh.name)
-            );
+            const cabin =
+                !mesh.userData.cabinStock &&
+                Boolean(upholsteryOf(this.preparingCarId, mesh.material.name || '', mesh.name));
             const garage = cabin || isGarageMaterial(this.preparingCarId, mesh.material.name || '');
             const look =
                 !garage && root.userData.raceModelRoot && this.isPlainCheap(mesh.material)
@@ -3581,6 +3682,8 @@ export default class RaceVehicle {
             mesh.castShadow = first.castShadow;
             mesh.receiveShadow = first.receiveShadow;
             mesh.renderOrder = first.renderOrder;
+            // it can take its name from a part the garage recolours
+            if (meshes.some((original) => original.userData.cabinStock)) mesh.userData.cabinStock = true;
             root.add(mesh);
             meshes.forEach((original) => original.removeFromParent());
         });
@@ -3793,32 +3896,55 @@ export default class RaceVehicle {
 
     swapModel(model: THREE.Group) {
         const holder = this.modelHolder || this.carPivot;
-        if (this.carModel && this.carModel !== model) {
-            this.carModel.removeFromParent();
-        }
+        const last = this.carModel;
         this.carModel = model;
+        if (last && last !== model) {
+            last.removeFromParent();
+            if (last.userData.raceClose && last !== this.closeCar?.model) freeModel(last);
+        }
         holder.add(model);
         this.applyModelMetadata(model);
         this.steeringSpin = model.getObjectByName(STEERING_SPIN) || null;
         this.applyCockpitView();
+        // ready for when the driver's seat or the garage opens
+        if (this.cheapMaterials) void this.loadCloseModel(this.currentCarId);
     }
 
     // from the driver's seat a weak gpu's cabin shows, and tinted glass is no
     // darker than a driver sees through it (the tint is a look from outside)
     setCockpitView(on: boolean) {
         if (on === this.cockpitView) return;
+        const closeUp = this.seenCloseUp();
         this.cockpitView = on;
         this.applyCockpitView();
+        if (closeUp !== this.seenCloseUp()) this.showModel(this.currentCarId);
+    }
+
+    // the garage's stand takes the car, or null puts it back on its pivot
+    setModelHolder(holder: THREE.Object3D | null) {
+        this.modelHolder = holder;
+        if (!this.carModel) return;
+        (holder || this.carPivot).add(this.carModel);
+        this.updateCarShadow();
+        if (this.cheapMaterials) this.showModel(this.currentCarId);
     }
 
     applyCockpitView() {
         const model = this.carModel;
         if (!model) return;
         const cabin = model.getObjectByName(CABIN);
-        if (cabin) cabin.visible = this.cockpitView;
+        if (cabin) cabin.visible = this.cockpitView || this.seenCloseUp();
+        const outside = model.getObjectByName(OUTSIDE);
+        if (outside) outside.visible = !this.cockpitView;
+        const cluster = model.getObjectByName(CLUSTER);
+        if (cluster) cluster.visible = this.cockpitView;
+        if (this.cockpitView) this.cluster.fit(this.currentCarId);
+        this.updateCluster();
+        if (model === this.closeCar?.model) showCheapCube(this.closeCar.sky, this.cockpitView);
         model.traverse((child) => {
             const material = (child as THREE.Mesh).material;
             if (!material || Array.isArray(material)) return;
+            setCabinLight(material, this.cockpitView);
             const tinted = material.userData.tintOpacity as number | undefined;
             if (tinted === undefined) return;
             const clear = COCKPIT_GLASS_OPACITY[material.userData.tintZone as GlassZone] ?? tinted;
@@ -3834,6 +3960,11 @@ export default class RaceVehicle {
         target.fromArray(eye);
         target.y += rideOffsetMeters(this.look);
         return target;
+    }
+
+    // how far down the road the driver looks, in radians
+    getCockpitPitch() {
+        return Number(this.carModel?.userData.raceCockpitPitch ?? COCKPIT_PITCH);
     }
 
     applyModelMetadata(model: THREE.Group) {
@@ -4552,6 +4683,7 @@ export default class RaceVehicle {
         this.syncDrivetrain();
         this.updateWheelVisuals(dt, controls.throttle);
         this.turnSteeringWheel();
+        this.updateCluster();
         this.updateDriftSmoke(dt);
         this.input.rumble(this.getDriftIntensity(), this.impact);
     }
@@ -5494,6 +5626,19 @@ export default class RaceVehicle {
     turnSteeringWheel() {
         if (!this.steeringSpin) return;
         this.steeringSpin.rotation.z = this.steerVisualAngle * STEERING_RATIO;
+    }
+
+    // the live screen on the dash, for the cars that have one
+    updateCluster() {
+        if (!this.cockpitView || !SCREENS[this.currentCarId]) return;
+        const { redlineRpm, tachMaxRpm } = this.currentTuning;
+        this.cluster.update({
+            speedKph: Math.hypot(this.physics.vx, this.physics.vy) * 3.6,
+            gear: this.gear,
+            rpm: this.rpm,
+            redlineRpm,
+            maxRpm: tachMaxRpm || redlineRpm + 500,
+        });
     }
 
     getWheelVisualSteerDirectionMultiplier() {

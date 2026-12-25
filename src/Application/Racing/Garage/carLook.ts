@@ -8,6 +8,7 @@ import type { CarLook, PaintFinish, Spoiler } from './garage';
 import { rideOffsetMeters, STOCK_LOOK } from './garage';
 import { buildKitParts, type KitSurface } from './bodyKit';
 import { tintInterior, upholsteryOf } from './interior';
+import { cutUpholstery } from './upholsteryCut';
 
 // body paint material names per car, lowercase substrings
 const PAINT: Record<string, string[]> = {
@@ -1160,7 +1161,7 @@ export const applyCarLook = (
             material.needsUpdate = true;
             return;
         }
-        const upholstery = wheel ? null : upholsteryOf(carId, name, mesh.name);
+        const upholstery = wheel || mesh.userData.cabinStock ? null : upholsteryOf(carId, name, mesh.name);
         if (upholstery) {
             const owner = (mesh.material as THREE.Material).userData.garageOwner;
             // never touched and staying stock keeps the shared material
@@ -1245,6 +1246,10 @@ export const copyCarLook = (
         child.visible = true;
         delete child.userData.garageHiddenPart;
     });
+    // the cabin is measured in the race's frame, where the same part of the
+    // source model sits
+    target.updateMatrixWorld(true);
+    cutUpholstery(target, carId, new THREE.Matrix4().copy(target.matrixWorld).invert().premultiply(source.matrix));
     applyCarLook(
         target,
         carId,

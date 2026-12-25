@@ -9,8 +9,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import './ts-hooks.mjs';
 
-const { CABIN, cutWheel, outsideView, wheelFrame } = await import(
+const { CABIN, OUTSIDE, cockpitFov, cutWheel, groupOutside, outsideView, wheelFrame } = await import(
     '../../src/Application/Racing/Vehicle/cockpit.ts'
+);
+const { CLUSTER, SCREENS, clusterText } = await import(
+    '../../src/Application/Racing/Vehicle/clusterReadout.ts'
 );
 const { applyCarFinish } = await import('../../src/Application/Utils/CarFinish.ts');
 
@@ -143,4 +146,54 @@ test('glass with no tint of its own is marked for the cockpit cam to clear', () 
     assert.equal(glass.material.opacity, 0.25);
     assert.equal(badge.material.userData.tintZone, undefined);
     assert.equal(lamp.material.userData.tintZone, undefined);
+});
+
+test('the cockpit view keeps the dash in frame on any screen', () => {
+    const across = (aspect) => {
+        const half = THREE.MathUtils.degToRad(cockpitFov(aspect)) / 2;
+        return THREE.MathUtils.radToDeg(Math.atan(Math.tan(half) * aspect)) * 2;
+    };
+    for (const aspect of [16 / 9, 21 / 9, 844 / 390]) assert.equal(cockpitFov(aspect), 65);
+    // a tablet and a squarer window get taller to see as far to the sides
+    for (const aspect of [4 / 3, 1, 0.9]) {
+        assert.ok(cockpitFov(aspect) >= 65 && cockpitFov(aspect) <= 92, `${aspect}`);
+        assert.ok(across(aspect) >= 78 - 1e-6, `${aspect}: ${across(aspect)}`);
+    }
+    // a phone held upright stops where the edges would stretch
+    assert.equal(cockpitFov(390 / 844), 92);
+});
+
+test("the live screen shows the car's gear, speed and revs", () => {
+    const state = { speedKph: 0, gear: 1, rpm: 0, redlineRpm: 7000, maxRpm: 8000 };
+    assert.deepEqual(clusterText(state), { speed: '0', gear: '1', lit: 0, red: 35 });
+    assert.equal(clusterText({ ...state, gear: 0 }).gear, 'N');
+    assert.equal(clusterText({ ...state, gear: -1 }).gear, 'R');
+    assert.equal(clusterText({ ...state, speedKph: 211.6 }).speed, '212');
+    assert.equal(clusterText({ ...state, rpm: 4000 }).lit, 20);
+    // over the limiter the bar is full, not longer
+    assert.equal(clusterText({ ...state, rpm: 9000 }).lit, 40);
+    // the amg one's own screen has a P painted on
+    assert.ok(SCREENS['amg-one']);
+});
+
+test("the jesko's wiper is its own part, back for anyone looking from outside", () => {
+    const material = new THREE.MeshStandardMaterial({ name: 'jeskoVehicle_Exterior_mm_misc1' });
+    const wiper = new THREE.BoxGeometry(0.03, 0.6, 0.03).translate(0.005, 0.57, 1.35);
+    const lamp = new THREE.BoxGeometry(0.2, 0.1, 0.1).translate(0.8, 0.4, 1.9);
+    const mesh = new THREE.Mesh(mergeGeometries([wiper, lamp]), material);
+    const model = new THREE.Group().add(mesh);
+    model.updateMatrixWorld(true);
+    groupOutside(model, 'koenigsegg-jesko');
+    const outside = model.getObjectByName(OUTSIDE);
+    assert.equal(triangles(outside.children[0].geometry), triangles(wiper));
+    assert.equal(triangles(mesh.geometry), triangles(lamp));
+
+    // from the seat, then a clone for the garage's or another player's view
+    outside.visible = false;
+    const cluster = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial());
+    cluster.name = CLUSTER;
+    model.add(cluster);
+    outsideView(model);
+    assert.equal(outside.visible, true);
+    assert.equal(cluster.visible, false);
 });

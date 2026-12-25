@@ -8,10 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import './ts-hooks.mjs';
 
 const { applyCarLook } = await import('../../src/Application/Racing/Garage/carLook.ts');
-const { upholsteryOf } = await import('../../src/Application/Racing/Garage/interior.ts');
+const { matte, upholsteryOf } = await import('../../src/Application/Racing/Garage/interior.ts');
+const { TRIMS, cutUpholstery } = await import('../../src/Application/Racing/Garage/upholsteryCut.ts');
+const { toCheapCarMaterial } = await import('../../src/Application/Racing/Visuals/cheapMaterials.ts');
 const { STOCK_LOOK, sanitizeLook, encodeLook, decodeLook } = await import(
     '../../src/Application/Racing/Garage/garage.ts'
 );
@@ -91,7 +94,7 @@ const NEVER =
 for (const car of carOptions) {
     test(`${car.id}: the cabin takes a color, its screens, glass and body don't`, () => {
         const full = path.join(root, 'static', car.modelPath);
-        const files = ['.glb', '.lite.glb', '.ktx2.glb', '.lite.ktx2.glb']
+        const files = ['.glb', '.lite.glb', '.close.glb', '.ktx2.glb', '.lite.ktx2.glb', '.close.ktx2.glb']
             .map((end) => full.replace(/\.glb$/, end))
             .filter((file) => fs.existsSync(file));
         assert.ok(files.length > 0, `no model at ${full}`);
@@ -104,6 +107,83 @@ for (const car of carOptions) {
         }
     });
 }
+
+test('every car says where its upholstery is', () => {
+    for (const { id } of carOptions) assert.ok(TRIMS[id], id);
+});
+
+const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+const middleOf = (mesh) => {
+    // the halves share their vertices, so only the listed ones count
+    const { index, attributes } = mesh.geometry;
+    const bounds = new THREE.Box3();
+    for (let i = 0; i < index.count; i++)
+        bounds.expandByPoint(new THREE.Vector3().fromBufferAttribute(attributes.position, index.getX(i)));
+    return bounds.getCenter(new THREE.Vector3());
+};
+
+test('one leather for the whole cabin colors the seat, not the dash or the wheel', () => {
+    const leather = new THREE.MeshPhongMaterial({ name: 'Leather Black', color: '#202020' });
+    const seat = box(0.4, 0.1, 0.3, 0.35, 0.3, -0.1);
+    const dash = box(1.2, 0.2, 0.3, 0, 0.75, 0.6);
+    const cabin = new THREE.Mesh(mergeGeometries([seat, dash]), leather);
+    const airbag = new THREE.Mesh(box(0.1, 0.1, 0.05, 0.35, 0.5, 0), leather);
+    const steering = new THREE.Group().add(airbag);
+    steering.name = 'race-steering';
+    const model = new THREE.Group().add(cabin, steering);
+    const drawn = () => {
+        let count = 0;
+        model.traverse((child) => (count += child.geometry?.index.count ?? 0));
+        return count;
+    };
+    const whole = drawn();
+    cutUpholstery(model, CAR);
+    cutUpholstery(model, CAR);
+    assert.equal(drawn(), whole);
+    const trims = model.children.filter((child) => child.name.endsWith('-trim'));
+    assert.equal(trims.length, 1);
+    assert.ok(middleOf(cabin).distanceTo(new THREE.Vector3(0.35, 0.3, -0.1)) < 1e-6);
+    assert.ok(middleOf(trims[0]).distanceTo(new THREE.Vector3(0, 0.75, 0.6)) < 1e-6);
+
+    applyCarLook(model, CAR, { ...STOCK_LOOK, interiorColor: '#a61c28' });
+    assert.equal(cabin.material.color.getHexString(), 'a61c28');
+    assert.equal(trims[0].material.color.getHexString(), '202020');
+    assert.equal(airbag.material.color.getHexString(), '202020');
+});
+
+test('a panel across the line is cut there', () => {
+    const leather = new THREE.MeshPhongMaterial({ name: 'Leather Black' });
+    // a door card and the pillar over it in one flat piece
+    const card = new THREE.Mesh(box(0.02, 0.6, 0.4, 0.75, 0.68, -0.1), leather);
+    const model = new THREE.Group().add(card);
+    cutUpholstery(model, CAR);
+    const height = (mesh, most) => {
+        const { index, attributes } = mesh.geometry;
+        const ys = Array.from(index.array, (i) => attributes.position.getY(i));
+        return most(...ys);
+    };
+    const { sill } = TRIMS[CAR];
+    assert.ok(Math.abs(height(card, Math.max) - sill) < 1e-6);
+    assert.ok(Math.abs(height(model.children[1], Math.min) - sill) < 1e-6);
+});
+
+test('leather is matte on a weak gpu', () => {
+    const leather = toCheapCarMaterial(new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 1 }), null);
+    matte(leather);
+    assert.ok(leather.reflectivity <= 0.04);
+    assert.ok(leather.shininess <= 10);
+    assert.ok(leather.specular.r <= 0.1);
+});
+
+test('a picked color is no shinier than leather', () => {
+    const seat = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ name: 'Leather Black', roughness: 0.2, metalness: 0.9 })
+    );
+    applyCarLook(new THREE.Group().add(seat), CAR, { ...STOCK_LOOK, interiorColor: '#dfd6c7' });
+    assert.ok(seat.material.roughness >= 0.72);
+    assert.ok(seat.material.metalness <= 0.08);
+});
 
 test('an unlisted car only recolours what is named after upholstery', () => {
     for (const id of ['some-new-car', '__proto__', 'constructor']) {

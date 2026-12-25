@@ -628,14 +628,21 @@ export default class RaceTransition {
     // starts and what that is in the room
     async raceStart(manager: RaceManager, car: THREE.Object3D, baseY: number) {
         const vehicle = manager.vehicle;
-        const model = await vehicle.ensurePreparedModel(vehicle.currentCarId);
+        const loaded = await vehicle.ensurePreparedModel(vehicle.currentCarId);
         // rims from another car come from that car's model
         const wheels = vehicle.look.wheels;
         if (wheels !== 'stock' && wheels !== vehicle.currentCarId) {
             await vehicle.ensurePreparedModel(wheels);
             await nextFrame();
         }
-        if (!model || vehicle.carModel !== model) return null;
+        // a weak gpu's driver's seat is in another version of the car, there
+        // from the first frame
+        if (vehicle.cheapMaterials && manager.chaseCamera.getView().cockpit) {
+            vehicle.setCockpitView(true);
+            if (await vehicle.loadCloseModel(vehicle.currentCarId)) await nextFrame();
+        }
+        const model = vehicle.carModel;
+        if (!loaded || !model || (model !== loaded && model !== vehicle.closeCar?.model)) return null;
         vehicle.spawnSlot = manager.getSpawnSlot();
         vehicle.resetToStart();
         const race: Pose = {

@@ -126,8 +126,9 @@ const CABINS: Record<string, Upholstery[]> = {
     ],
     'ferrari-laferrari': [
         { material: /^Details_MAT$/, mesh: /SM_Interior/, tone: 38, greys: [26, 76] },
-        // the red leather, a corner of the badge's background
-        { material: /^Details_INT$/, tone: 79, cells: [[0.585, 0.61, 0.615, 0.64]] },
+        // the red leather: a corner of the badge's background and the strip
+        // above it, which the dash band and the console use
+        { material: /^Details_INT$/, tone: 79, cells: [[0.585, 0.61, 0.615, 0.64], [0.75, 0.388, 0.88, 0.418]] },
     ],
     'ferrari-sf90-stradale': [
         { material: /InteriorTillingA_Material$/, tone: 36 },
@@ -225,10 +226,14 @@ export const upholsteryOf = (
 
 export const INTERIOR_CARS = Object.keys(CABINS);
 
-// leather isn't metal: some exports give the whole atlas a metalness, which
-// would leave a bright color dark and shiny
-const METALNESS = 0.2;
-const PHONG_REFLECTIVITY = 0.06;
+// leather isn't metal and doesn't shine: some exports give the whole atlas a
+// metalness or a gloss, which would leave a bright color dark, or white where
+// the sun hits it
+const METALNESS = 0.08;
+const ROUGHNESS = 0.74;
+const PHONG_REFLECTIVITY = 0.03;
+const PHONG_SPECULAR = 0.05;
+const PHONG_SHININESS = 6;
 const DEFAULT_TONE = 44;
 // under 1 lifts the dark grain and shading: a seam that disappears in black
 // leather would be a black stripe on ivory
@@ -295,6 +300,11 @@ const program = (part: Upholstery, stock: THREE.Color) => {
 #endif`
                 )
                 .replace(
+                    '#include <roughnessmap_fragment>',
+                    `#include <roughnessmap_fragment>
+    roughnessFactor = mix( roughnessFactor, max( roughnessFactor, ${glsl(ROUGHNESS)} ), cabinMask );`
+                )
+                .replace(
                     '#include <metalnessmap_fragment>',
                     `#include <metalnessmap_fragment>
     metalnessFactor = mix( metalnessFactor, min( metalnessFactor, ${glsl(METALNESS)} ), cabinMask );`
@@ -304,6 +314,14 @@ const program = (part: Upholstery, stock: THREE.Color) => {
 };
 
 type CabinMaterial = THREE.MeshStandardMaterial | THREE.MeshPhongMaterial;
+
+// the weak tier's cheap sky reflection and highlights make leather look like
+// wet plastic, and wash a picked color out
+export const matte = (material: THREE.MeshPhongMaterial) => {
+    material.reflectivity = Math.min(material.reflectivity, PHONG_REFLECTIVITY);
+    material.shininess = Math.min(material.shininess, PHONG_SHININESS);
+    material.specular.setScalar(PHONG_SPECULAR);
+};
 
 // null puts the factory program back; the caller restores the color and the
 // rest. material has to be this model's own copy, at its factory values
@@ -318,14 +336,14 @@ export const tintInterior = (material: CabinMaterial, part: Upholstery, hex: str
         // a plain color has no grain to keep, the pick is what shows
         if (hex && 'metalness' in material) {
             material.metalness = Math.min(material.metalness, METALNESS);
+            material.roughness = Math.max(material.roughness, ROUGHNESS);
         }
     }
     if (hex) {
         material.color.set(hex);
-        // the weak tier's cheap sky reflection would wash the color out
-        if ('reflectivity' in material && 'specular' in material) {
-            material.reflectivity = Math.min(material.reflectivity, PHONG_REFLECTIVITY);
-        }
+        // leather has no lacquer over it
+        if ('clearcoat' in material) material.clearcoat = 0;
+        if (material instanceof THREE.MeshPhongMaterial) matte(material);
     }
     material.needsUpdate = true;
 };

@@ -3,6 +3,9 @@ export type CarOption = {
     label: string;
     resourceName: string;
     modelPath: string;
+    // too heavy for a weak gpu even up close, which gets <model>.close.glb
+    // there instead (scripts/optimize-models.mjs --close)
+    closeModel?: boolean;
     lengthMeters: number;
     race: CarRaceConfig;
     windowTint?: CarWindowTint;
@@ -749,6 +752,7 @@ export const carOptions: CarOption[] = [
         resourceName: 'carModelMercedesGt63sEditionOne',
         modelPath:
             'models/Cars/mercedes_benz_gt63s_edition_one/source/gt63s_edition1.glb',
+        closeModel: true,
         lengthMeters: 5.054,
         windowTint: {
             materials: ['window tint 20', 'glass'],
@@ -844,6 +848,7 @@ export const carOptions: CarOption[] = [
         resourceName: 'carModelToyotaCrownPlatinum',
         modelPath:
             'models/Cars/toyota_crown_2025/source/toyota_crown_2025.glb',
+        closeModel: true,
         lengthMeters: 4.98,
         race: {
             visualForwardAxis: 'negativeZ',

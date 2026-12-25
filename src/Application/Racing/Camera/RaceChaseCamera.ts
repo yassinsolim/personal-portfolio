@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import Application from '../../Application';
 import UIEventBus from '../../UI/EventBus';
 import RaceVehicle, { type VehicleTelemetry } from '../Vehicle/RaceVehicle';
+import { COCKPIT_FOV, COCKPIT_MAX_FOV, cockpitFov } from '../Vehicle/cockpit';
 import { probeHood, type HoodSpot } from './hoodProbe';
 import HeadMotion, { roadAhead, wrapAngle, type HeadInput } from './headMotion';
 import { Spring } from './spring';
@@ -108,7 +109,7 @@ const VIEWS: CameraView[] = [
         height: 0,
         lookHeight: 0,
         lookAhead: 10,
-        fov: 60,
+        fov: COCKPIT_FOV,
         // the head turns this share of the way toward where the car is going
         slideFollow: 0.45,
         mounted: true,
@@ -120,9 +121,6 @@ const VIEW_STORAGE_KEY = 'yassinverse:nordschleife:cameraView:v1';
 const COCKPIT_FOV_KICK = 0.45;
 // how much of the driver's look into a corner the hood and bumper cams take
 const MOUNTED_LOOK_SHARE = 0.5;
-// the eyes look a little down the road, as a driver does: more of the dash
-// and the road, less headliner
-const COCKPIT_PITCH = 0.05;
 // looking back from the seat swings the eyes to the middle, between the
 // seats, and up a little, to see out the back window
 const LOOK_BACK_START = 1.6;
@@ -631,7 +629,7 @@ export default class RaceChaseCamera {
             this.impactShake = 0;
             camera.near = RACE_CAMERA_NEAR;
             camera.far = this.farOverride || RACE_CAMERA_FAR;
-            camera.fov = this.getView().fov;
+            camera.fov = this.restFov(this.getView());
             camera.updateProjectionMatrix();
             return;
         }
@@ -965,11 +963,11 @@ export default class RaceChaseCamera {
         if (view.cockpit) {
             const turn = vehicle.carPivot.quaternion;
             position.copy(this.cockpitEye(this.tmpEye)).applyQuaternion(turn).add(anchor);
-            look.set(0, -Math.tan(COCKPIT_PITCH) * view.lookAhead, view.lookAhead)
+            look.set(0, -Math.tan(vehicle.getCockpitPitch()) * view.lookAhead, view.lookAhead)
                 .applyQuaternion(turn)
                 .add(position);
             up.set(0, 1, 0).applyQuaternion(turn);
-            return view.fov;
+            return this.restFov(view);
         }
         if (view.mounted) {
             const mount = this.mount(view);
@@ -1128,7 +1126,7 @@ export default class RaceChaseCamera {
         input.roll = Math.asin(THREE.MathUtils.clamp(axis.y, -1, 1));
         if (!this.initialized) {
             head.reset(input);
-            this.fov.set(view.fov);
+            this.fov.set(this.restFov(view));
         }
         head.update(input, dt, !this.shakeOff);
         this.tmpBody
@@ -1208,11 +1206,22 @@ export default class RaceChaseCamera {
         camera.quaternion
             .copy(this.tmpBody)
             .multiply(this.tmpTurn.setFromAxisAngle(Y_AXIS, Math.PI + yaw))
-            .multiply(this.tmpTurn.setFromAxisAngle(X_AXIS, -this.pitchOffset - COCKPIT_PITCH));
+            .multiply(
+                this.tmpTurn.setFromAxisAngle(
+                    X_AXIS,
+                    -this.pitchOffset - vehicle.getCockpitPitch()
+                )
+            );
         this.applyShake(position, this.tmpLook.copy(position), telemetry, speed, dt, 0.25);
         this.applyFov(view, telemetry, speed, dt, COCKPIT_FOV_KICK);
         this.initialized = true;
         camera.position.copy(position);
+    }
+
+    // the view's lens with the car standing still. the cockpit's depends on
+    // the screen's shape
+    restFov(view: CameraView) {
+        return view.cockpit ? cockpitFov(this.application.camera.instance.aspect) : view.fov;
     }
 
     // speed widens the view, hard acceleration kicks it out a bit more. kick
@@ -1228,10 +1237,11 @@ export default class RaceChaseCamera {
         const speedKick =
             Math.pow(Math.min(1, Math.max(0, (speed - 12) / 80)), 1.3) * 13 * kick;
         const accelKick = Math.max(0, telemetry.longitudinalG) * 3.5 * kick;
+        const rest = this.restFov(view);
         const target =
             this.paused || this.speedFovOff
-                ? view.fov
-                : view.fov + speedKick + accelKick;
+                ? rest
+                : Math.min(COCKPIT_MAX_FOV, rest + speedKick + accelKick);
         const fov = this.fov.step(target, 5, dt);
         if (camera.fov === fov) return;
         camera.fov = fov;

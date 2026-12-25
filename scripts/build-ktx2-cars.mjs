@@ -1,4 +1,4 @@
-// usage: node scripts/build-ktx2-cars.mjs [--gltfpack path] [carId ...]
+// usage: node scripts/build-ktx2-cars.mjs [--gltfpack path] [carId | "carId lite" | "carId close" ...]
 // writes <model>.ktx2.glb next to each web car glb: the same model with its
 // textures as KTX2 (BasisU ETC1S, UASTC for normal maps), which stay
 // compressed on the gpu. the webp glb stays as the fallback for browsers
@@ -30,7 +30,7 @@ const loadCarOptions = async () => {
     return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)).carOptions;
 };
 
-const cars = (await loadCarOptions()).filter((car) => !args.length || args.includes(car.id));
+const cars = await loadCarOptions();
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
     'draco3d.decoder': await draco3d.createDecoderModule(),
     'draco3d.encoder': await draco3d.createEncoderModule(),
@@ -38,11 +38,15 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ktx2-cars-'));
 const mb = (bytes) => `${(bytes / 1e6).toFixed(2)} MB`;
 
-// the full car and its lite one (weak gpus) each get a twin
-const jobs = cars.flatMap((car) => [
-    { id: car.id, input: path.join('static', car.modelPath) },
-    { id: `${car.id} lite`, input: path.join('static', car.modelPath.replace(/\.glb$/, '.lite.glb')) },
-]);
+// the full car and the ones weak gpus load each get a twin
+const jobs = cars
+    .flatMap((car) =>
+        ['', ' lite', ...(car.closeModel ? [' close'] : [])].map((tier) => ({
+            id: car.id + tier,
+            input: path.join('static', car.modelPath.replace(/\.glb$/, `${tier.replace(' ', '.')}.glb`)),
+        }))
+    )
+    .filter((job) => !args.length || args.some((id) => id === job.id || id === job.id.split(' ')[0]));
 
 for (const car of jobs) {
     const input = car.input;

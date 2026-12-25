@@ -4064,8 +4064,8 @@ body.race-mode-touch .race-minimap {
     }
 }
 
-/* narrow portrait: gauges above the pedals, map above the gauges, the
-   rotate hint above the map */
+/* narrow portrait: gauges above the pedals, map above the gauges, small
+   enough to leave a driver's seat its speedometer */
 @media (max-width: 600px) {
     body.race-mode-touch .race-gauges {
         transform: scale(0.68);
@@ -4073,10 +4073,14 @@ body.race-mode-touch .race-minimap {
 
     body.race-mode-touch .race-minimap {
         bottom: calc(var(--race-touch-row) + 130px);
+        width: 92px;
+        height: 92px;
     }
 
+    /* over the sky: lower down it covers the car's own gauges from the
+       driver's seat */
     body.race-mode-touch .race-rotate-hint {
-        bottom: calc(var(--race-touch-row) + 262px);
+        bottom: 62dvh;
     }
 }
 

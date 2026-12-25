@@ -1,8 +1,8 @@
-// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite] [carId|flipper|simrig ...]
+// usage: node scripts/optimize-models.mjs [--src models-src] [--out static] [--lite|--close] [carId|flipper|simrig ...]
 // reads the original sketchfab exports from --src and writes web-ready glbs to
 // --out at the same relative path, so carOptions model paths stay unchanged.
-// --lite reads the web glbs instead and writes <model>.lite.glb next to them:
-// the low detail race car weak gpus load (see carOptions litePath)
+// --lite and --close read the web glbs instead and write <model>.lite.glb or
+// <model>.close.glb next to them: the cars weak gpus load (TIERS below)
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { NodeIO, PropertyType } from '@gltf-transform/core';
@@ -84,26 +84,35 @@ const readFlag = (flag, fallback) => {
     args.splice(index, 2);
     return value;
 };
-const liteIndex = args.indexOf('--lite');
-const lite = liteIndex >= 0;
-if (lite) args.splice(liteIndex, 1);
-const srcRoot = readFlag('--src', lite ? 'static' : 'models-src');
+// smaller cars for weak gpus. lite is only seen from the chase camera: a few
+// mm of error and small textures, about a fifth of the triangles. close is
+// for the garage and the driver's seat, where a mm shows, and only for the
+// cars too heavy to show in full there (carOptions closeModel)
+const TIERS = {
+    lite: { ending: '.lite.glb', errorMeters: 0.01, textureSize: 512 },
+    close: { ending: '.close.glb', errorMeters: 0.0008, textureSize: TEXTURE_MAX_SIZE },
+};
+const readTier = () => {
+    const name = Object.keys(TIERS).find((key) => args.includes(`--${key}`));
+    if (!name) return null;
+    args.splice(args.indexOf(`--${name}`), 1);
+    return TIERS[name];
+};
+const tier = readTier();
+const srcRoot = readFlag('--src', tier ? 'static' : 'models-src');
 const outRoot = readFlag('--out', 'static');
-// the lite cars are only seen from the chase camera on weak gpus: a few mm of
-// error and small textures, about a fifth of the triangles
-const LITE_ERROR_METERS = 0.01;
-const LITE_TEXTURE_SIZE = 512;
-const litePathOf = (modelPath) => modelPath.replace(/\.glb$/, '.lite.glb');
 
 const models = [
-    ...carOptions.map((car) => ({
-        id: car.id,
-        modelPath: car.modelPath,
-        lengthMeters: car.lengthMeters,
-        simplifyMaterials: simplifyMaterialsByModel[car.id] || [],
-        simplifyAll: lite,
-    })),
-    ...(lite ? [] : extraModels),
+    ...carOptions
+        .filter((car) => tier !== TIERS.close || car.closeModel)
+        .map((car) => ({
+            id: car.id,
+            modelPath: car.modelPath,
+            lengthMeters: car.lengthMeters,
+            simplifyMaterials: simplifyMaterialsByModel[car.id] || [],
+            simplifyAll: Boolean(tier),
+        })),
+    ...(tier ? [] : extraModels),
 ];
 const selected = args.length
     ? models.filter((model) => args.includes(model.id))
@@ -224,17 +233,17 @@ for (const model of selected) {
     const input = path.join(srcRoot, model.modelPath);
     const output = path.join(
         outRoot,
-        lite ? litePathOf(model.modelPath) : model.modelPath
+        tier ? model.modelPath.replace(/\.glb$/, tier.ending) : model.modelPath
     );
-    const textureSize = lite ? LITE_TEXTURE_SIZE : TEXTURE_MAX_SIZE;
+    const textureSize = tier ? tier.textureSize : TEXTURE_MAX_SIZE;
     const normalSize = Math.min(textureSize, normalMaxSizeByModel[model.id] || textureSize);
     const inputBytes = (await fs.stat(input)).size;
     const started = Date.now();
 
     const document = await io.read(input);
     const trianglesBefore = countTriangles(document);
-    // the lite pass reads the web glb, already grouped
-    if (!lite) {
+    // the smaller tiers read the web glb, already grouped
+    if (!tier) {
         const masks = dropMaskColors(document);
         if (masks) console.log(`${model.id}: dropped ${masks} vertex colour masks`);
         if (dropTangentsByModel.has(model.id)) {
@@ -259,13 +268,13 @@ for (const model of selected) {
     if (model.simplifyAll || simplifyMaterials.size) {
         simplifyByAbsoluteError(
             document,
-            (lite ? LITE_ERROR_METERS : SIMPLIFY_ERROR_METERS) * unitsPerMeter,
+            (tier ? tier.errorMeters : SIMPLIFY_ERROR_METERS) * unitsPerMeter,
             (prim) =>
                 model.simplifyAll ||
                 simplifyMaterials.has(prim.getMaterial()?.getName()),
             // car panels are open shells, locked borders keep most of them
-            // untouched. the lite cars accept small seams instead
-            !lite
+            // untouched. the smaller cars accept small seams instead
+            !tier
         );
     }
     await document.transform(

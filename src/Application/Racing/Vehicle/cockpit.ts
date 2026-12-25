@@ -6,6 +6,7 @@ import {
     GLASS_AHEAD,
     type BodyProfile,
 } from '../Camera/hoodProbe';
+import { CLUSTER } from './clusterReadout';
 
 // the cockpit cam's driver: where the eyes are and which parts are the
 // steering wheel. everything is in the car's frame (the pivot's): +z forward,
@@ -13,12 +14,29 @@ import {
 
 export const STEERING_SPIN = 'race-steering-spin';
 export const CABIN = 'race-cabin';
+export const OUTSIDE = 'race-outside';
 // the most a pane hides from inside (Utils/CarFinish.ts tints them for the
 // look from outside). models stack two panes, so what the driver looks
 // through is darker than these
 export const COCKPIT_GLASS_OPACITY: Record<GlassZone, number> = {
     windshield: 0.12,
     surround: 0.2,
+};
+// the driver looks a little down the road: more of the dash and the road,
+// less headliner. a car whose dash or roof needs it sets its own
+export const COCKPIT_PITCH = 0.09;
+
+// the cockpit cam's lens, in degrees up and down. an upright phone would see
+// only a strip of dash with it, so a narrow screen gets a taller one that
+// keeps this much across, up to where the edges stretch too far
+export const COCKPIT_FOV = 65;
+export const COCKPIT_MAX_FOV = 92;
+const COCKPIT_MIN_ACROSS = 78;
+
+export const cockpitFov = (aspect: number) => {
+    const across = Math.tan(THREE.MathUtils.degToRad(COCKPIT_MIN_ACROSS) / 2);
+    const tall = THREE.MathUtils.radToDeg(Math.atan(across / aspect)) * 2;
+    return THREE.MathUtils.clamp(tall, COCKPIT_FOV, COCKPIT_MAX_FOV);
 };
 
 type Vec3 = [number, number, number];
@@ -39,24 +57,29 @@ type WheelCut = {
 // per car: the driver's eyes, and the steering wheel by node name (the node
 // or one above it) or material for the models that keep it apart, or cut
 // from the cabin. measured from each model and set by hand, so nothing is
-// worked out from the body when a car loads. the eyes sit where the sight
-// line clears the dash by 6 degrees or more (the road from about 10 m out)
-// with the most room under the windscreen's header, nothing nearer than 15 cm.
+// worked out from the body when a car loads. the eyes sit where the road
+// shows over the dash, the gauges show through the wheel and the windscreen's
+// header stays near the top of the view, nothing nearer than 15 cm. a low car
+// looks further down (pitch), which trades its roof for more of its dash.
 // solid is cabin materials the model blends though they're solid (their alpha
 // only cuts out decals): blended parts don't hide each other by depth, which
-// shows from the seat
+// shows from the seat. hide is parts of the outside in the way of the view,
+// cut out like a wheel and hidden while in the seat
 const COCKPITS: Record<
     string,
     {
         eye: Vec3;
+        pitch?: number;
         node?: RegExp;
         material?: RegExp;
         cut?: WheelCut;
         solid?: RegExp;
+        hide?: WheelCut;
     }
 > = {
     'amg-one': {
-        eye: [0.332, 0.553, 0.265],
+        eye: [0.332, 0.548, 0.32],
+        pitch: 0.1,
         cut: {
             center: [0.332, 0.343, 0.595],
             axis: [0, 0.233, -0.972],
@@ -82,7 +105,8 @@ const COCKPITS: Record<
         node: /SteeringWheel_\d+$/,
     },
     'aston-martin-valkyrie': {
-        eye: [0.225, 0.462, 0.515],
+        eye: [0.225, 0.455, 0.56],
+        pitch: 0.1,
         cut: {
             center: [0.225, 0.278, 0.815],
             axis: [0.078, 0.1, -0.99],
@@ -107,12 +131,13 @@ const COCKPITS: Record<
         },
     },
     'bmw-m8-competition-coupe': {
-        eye: [0.395, 0.803, -0.28],
+        eye: [0.395, 0.8, -0.22],
+        pitch: 0.1,
         cut: {
             center: [0.395, 0.544, 0.11],
             axis: [0, 0.352, -0.936],
             radius: 0.2,
-            along: [-0.075, 0.05],
+            along: [-0.08, 0.05],
             material: /InteriorA|Coloured|Badge/,
         },
     },
@@ -128,17 +153,19 @@ const COCKPITS: Record<
         solid: /InteriorB/,
     },
     'ferrari-laferrari': {
-        eye: [0.324, 0.568, 0.346],
+        eye: [0.324, 0.563, 0.4],
+        pitch: 0.12,
         cut: {
             center: [0.324, 0.357, 0.736],
             axis: [0, 0.291, -0.957],
-            radius: 0.19,
-            along: [-0.035, 0.04],
+            radius: 0.2,
+            along: [-0.055, 0.04],
             material: /Details_|Carbon|INT|Badge/,
         },
     },
     'ferrari-sf90-stradale': {
-        eye: [0.342, 0.62, 0.231],
+        eye: [0.342, 0.612, 0.29],
+        pitch: 0.11,
         cut: {
             center: [0.342, 0.383, 0.621],
             axis: [0, 0.23, -0.973],
@@ -148,16 +175,27 @@ const COCKPITS: Record<
         },
     },
     'koenigsegg-jesko': {
-        eye: [0.315, 0.593, 0.421],
+        eye: [0.315, 0.59, 0.47],
+        pitch: 0.12,
         node: /INT_STEERING_WHEEL/,
+        // its one wiper parks upright, dead ahead of the driver's view
+        hide: {
+            center: [0.005, 0.57, 1.35],
+            axis: [1, 0, 0],
+            radius: 0.47,
+            along: [-0.08, 0.08],
+            material: /^jeskoVehicle_Exterior_mm_misc1$/,
+        },
     },
     'lamborghini-aventador-s': {
-        eye: [0.372, 0.627, 0.35],
+        eye: [0.372, 0.61, 0.42],
+        pitch: 0.12,
         node: /SteeringWheel5/,
         solid: /^LamboM_Interior/,
     },
     'lamborghini-huracan': {
-        eye: [0.359, 0.587, 0.366],
+        eye: [0.359, 0.583, 0.42],
+        pitch: 0.1,
         cut: {
             center: [0.359, 0.352, 0.666],
             axis: [0, 0.31, -0.951],
@@ -168,7 +206,8 @@ const COCKPITS: Record<
     },
     'mclaren-p1': { eye: [0.318, 0.612, 0.396], node: /^STEER_HR$/ },
     'mclaren-senna': {
-        eye: [0.317, 0.587, 0.438],
+        eye: [0.317, 0.6, 0.47],
+        pitch: 0.1,
         cut: {
             center: [0.317, 0.35, 0.828],
             axis: [0, 0.22, -0.975],
@@ -189,26 +228,37 @@ const COCKPITS: Record<
         },
     },
     'pagani-huayra': {
-        eye: [0.319, 0.574, 0.438],
-        material: /^PAG_HUAYRA_SW$/,
+        eye: [0.319, 0.57, 0.5],
+        pitch: 0.12,
+        // the hub, the grips and the rim are in the cabin's own materials
+        cut: {
+            center: [0.319, 0.334, 0.775],
+            axis: [0, 0.383, -0.924],
+            radius: 0.2,
+            along: [-0.085, 0.035],
+            material:
+                /PAG_HUAYRA_(SW|COCKPIT_FRESNEL|LEATHER)|PAGANI_CARBON|signal_R/,
+        },
     },
     'porsche-918-spyder': {
-        eye: [0.334, 0.613, 0.265],
+        eye: [0.334, 0.606, 0.32],
+        pitch: 0.1,
         cut: {
             center: [0.334, 0.352, 0.655],
             axis: [0, 0.258, -0.966],
-            radius: 0.2,
+            radius: 0.21,
             along: [-0.09, 0.04],
             material: /InteriorA|Badge/,
         },
     },
     'toyota-crown-platinum': {
-        eye: [0.401, 0.92, -0.1],
+        eye: [0.401, 0.91, -0.02],
+        pitch: 0.15,
         cut: {
             center: [0.401, 0.721, 0.309],
             axis: [0, 0.35, -0.937],
             radius: 0.2,
-            along: [-0.05, 0.05],
+            along: [-0.055, 0.05],
             material: /^black$/,
         },
     },
@@ -345,7 +395,7 @@ export const wheelFrame = (parts: THREE.Mesh[]): WheelFrame | null => {
 };
 
 // the triangles of a mesh by index (a mesh without one is its own index)
-const corner = (index: THREE.BufferAttribute | null, i: number) =>
+export const corner = (index: THREE.BufferAttribute | null, i: number) =>
     index ? index.getX(i) : i;
 
 // a mesh's geometry down to the given triangles, sharing its attributes (a
@@ -598,7 +648,25 @@ export const prepareCockpit = (
               frame,
           );
     if (eye) model.userData.raceCockpitEye = eye.toArray();
+    model.userData.raceCockpitPitch = spec?.pitch ?? COCKPIT_PITCH;
     return spin;
+};
+
+// the parts that are only in the driver's way from the seat, in a group the
+// cockpit cam hides (COCKPITS.hide)
+export const groupOutside = (model: THREE.Object3D, carId: string) => {
+    const hide = COCKPITS[carId]?.hide;
+    if (!hide) return null;
+    model.updateMatrixWorld(true);
+    const parts = cutWheel(model, hide);
+    if (!parts.length) return null;
+    const outside = new THREE.Group();
+    outside.name = OUTSIDE;
+    outside.userData.raceRidesWithBody = true;
+    model.add(outside);
+    outside.updateMatrixWorld(true);
+    parts.forEach((part) => outside.attach(part));
+    return outside;
 };
 
 // weak gpus: the cabin's parts go in a group, hidden unless the cockpit cam
@@ -632,7 +700,8 @@ export const groupCabin = (model: THREE.Object3D) => {
 // seat, and a weak gpu's cabin hidden
 export const outsideView = (model: THREE.Object3D) =>
     model.traverse((child) => {
-        if (child.name === CABIN) child.visible = false;
+        if (child.name === CABIN || child.name === CLUSTER) child.visible = false;
+        if (child.name === OUTSIDE) child.visible = true;
         const mesh = child as THREE.Mesh;
         const material = mesh.material;
         if (!material || Array.isArray(material)) return;

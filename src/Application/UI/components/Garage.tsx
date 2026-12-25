@@ -641,8 +641,8 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                                 factory="Stock"
                             />
                             <p className="garage-note">
-                                Colors the leather, alcantara and cabin trim. You see it from
-                                the driver's seat too.
+                                Colors the seats, door cards and armrests. The wheel, dash and
+                                screens stay stock.
                             </p>
                         </>
                     )}
