@@ -88,6 +88,7 @@ async function init({ moduleUrl, wasmUrl, sdUrl, name, storageKey }) {
             post({ type: 'crash', text, where, halt });
         },
         onFlipperPower: (what) => post({ type: 'power', what }),
+        onFlipperAction: (kind, action) => post({ type: 'action', kind, action }),
         preRun: [
             (m) => {
                 untar(m.FS, new Uint8Array(sd), '/sd');

@@ -1,12 +1,12 @@
 # Files
 
-Byte for byte the release assets of [flipper-wasm v0.1.1](https://github.com/yassinsolim/flipper-wasm/releases/tag/v0.1.1)
-(GPL-3.0, see `LICENSE` and `NOTICE.md`). Three are renamed so the trademark stays out of public
-URLs; their contents are unchanged, so the release's `SHA256SUMS` still apply.
+Built from [flipper-wasm](https://github.com/yassinsolim/flipper-wasm) (branch `feat/room-interactive-apps`,
+GPL-3.0, see `LICENSE` and `NOTICE.md`). Three are renamed so the trademark stays out of public
+URLs; they run inside a dedicated Web Worker and talk to the portfolio strictly via `postMessage`.
 
-| here | release asset | sha256 |
+| here | build artifact | sha256 |
 | --- | --- | --- |
-| `worker.js` | `flipper-worker.js` | `eea803129d4ae4dbf9819384869f3d67a9436f657c3730974a8328dbc38b5199` |
-| `firmware.mjs` | `flipper.mjs` | `e162cad8eadb624a255e5e2cd8788a20f2ba13b831184737a80b228631ee5886` |
-| `firmware.wasm` | `flipper.wasm` | `04f66d4ee1918ffbfaca00d7ce4a64cb7690728a8f2a72c9d77e4adabaf4af43` |
-| `sd.img` | `sd.img` | `dcaabc9d369d78774e44007839f7c9cbe3bf29c1e467015924eb4010c9519514` |
+| `worker.js` | `flipper-worker.js` | `ca88c0414ea58c9cbc5ebf7fcbb4da0e7ed941267aeb104b45da5bc1a3eccbe4` |
+| `firmware.mjs` | `flipper.mjs` | `39302a1bb9b3f60ebc0e0897d387cb482439e04c2f0e3f29bfe88e863a9b5c39` |
+| `firmware.wasm` | `flipper.wasm` | `1accdfb031e1f74c9c788ad73c1b859ce2199a6098d830a66da2b4eed972b6a6` |
+| `sd.img` | `sd-web.img` | `860c77f41a16d68845a6db525ee9b38448b2ba0efe3ace533d07c9f84fe5c1e9` |
