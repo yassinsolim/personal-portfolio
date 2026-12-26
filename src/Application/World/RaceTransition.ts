@@ -178,6 +178,7 @@ export default class RaceTransition {
     // how long the camera holds on the terminal before pulling back
     private returnHold = 0;
     private returning: Promise<void> | null = null;
+    private dressSerial = 0;
 
     constructor() {
         this.application = new Application();
@@ -225,6 +226,7 @@ export default class RaceTransition {
             this.returning = this.returnHome(hold);
         });
         UIEventBus.on('carChange', () => window.setTimeout(() => void this.dressRoomCar(), 0));
+        UIEventBus.on('car:roomModelReady', () => void this.dressRoomCar());
 
         // capture phase, ahead of the camera's own click handler
         document.addEventListener(
@@ -1465,16 +1467,29 @@ export default class RaceTransition {
     async dressRoomCar() {
         const manager = this.application.world.raceManager;
         const room = this.application.world.car;
-        if (!manager || manager.active || !room?.model) return;
+        if (!manager || manager.active || !room) return;
         const vehicle = manager.vehicle;
         const carId = vehicle.currentCarId;
         if (room.currentCarId !== carId) return;
-        const model = await vehicle.ensurePreparedModel(carId);
+        const serial = ++this.dressSerial;
+        const [model, target] = await Promise.all([
+            vehicle.ensurePreparedModel(carId),
+            room.ensureCarModel(carId),
+        ]);
         const wheels = vehicle.look.wheels;
         if (wheels !== 'stock' && wheels !== carId) await vehicle.ensurePreparedModel(wheels);
-        if (!model || manager.active || room.currentCarId !== carId || !room.model) return;
+        if (
+            serial !== this.dressSerial ||
+            !model ||
+            !target ||
+            manager.active ||
+            room.currentCarId !== carId ||
+            room.model !== target ||
+            (target.userData.roomCarId && target.userData.roomCarId !== carId)
+        ) {
+            return;
+        }
         vehicle.applyLookTo(model, carId, vehicle.look);
-        const target = room.model;
         const copy = () => copyCarLook(model, target, carId, vehicle.look);
         // while the loading screen's stages are up, it takes the new parts in
         const intro = this.application.world.intro;

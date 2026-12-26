@@ -162,10 +162,14 @@ const TOYOTA_SPLIT_REAR_SOURCE_HINTS = ['228_black_0', '276_black_0'];
 const TOYOTA_SPLIT_FRONT_ATTACHMENT_SOURCE_HINTS = [
     '523_refl_black_0',
     '531_refl_black_0',
+    '260_black_0',
+    '252_black_0',
 ];
 const TOYOTA_SPLIT_REAR_ATTACHMENT_SOURCE_HINTS = [
     '539_refl_black_0',
     '547_refl_black_0',
+    '276_black_0',
+    '268_black_0',
 ];
 const TOYOTA_CORNER_FRONT_LEFT_ATTACHMENT_HINTS = ['316_black_0'];
 const TOYOTA_CORNER_FRONT_RIGHT_ATTACHMENT_HINTS = [
@@ -200,6 +204,10 @@ const FIXED_BRAKE_PART_HINT_REGEX = /(brake|caliper|disc|disk|rotor)/i;
 // what the per wheel hub groups take, by material, and which of it is tyre
 const HUB_PART_REGEX = /tire|tyre|tread|rubber|brake|disc|disk|calip|rotor/i;
 const HUB_TYRE_REGEX = /tire|tyre|tread|rubber/i;
+// body, lighting and interior trim meshes near the wheel arches must stay on
+// the body so ride height never detaches headlights, mudflaps or cabin decals
+const NON_HUB_PART_REGEX =
+    /(headlight|taillight|hedlight|mudflap|fender|bumper|grille|window|glass|mirror|emblem|spoiler|diffuser|exhaust|splitter|^int_|_int_|_lights)/i;
 const WHEEL_LINKED_ATTACHMENT_HINT_REGEX = /(rim|spoke)/i;
 const FRONT_HINTS = ['front', '_fl', '_fr', 'head', 'hood', 'grille'];
 const REAR_HINTS = ['rear', '_rl', '_rr', 'tail', 'trunk', 'exhaust'];
@@ -3172,7 +3180,14 @@ export default class RaceVehicle {
             wheel.linkedVisuals.length = 0;
         });
         const roots = new Set<THREE.Object3D>();
-        this.groupHubParts(model, wheelRig).forEach((hub) => roots.add(hub));
+        const hubParts: string[] = [];
+        this.groupHubParts(model, wheelRig).forEach((hub) => {
+            roots.add(hub);
+            hub.traverse((child) => {
+                if ((child as THREE.Mesh).isMesh && child.name) hubParts.push(child.name);
+            });
+        });
+        model.userData.raceHubParts = hubParts;
         wheelRig.forEach((wheel) => {
             roots.add(wheel.object);
             const names: string[] = [];
@@ -3392,6 +3407,12 @@ export default class RaceVehicle {
         };
         candidates.forEach((mesh) => {
             if (Array.isArray(mesh.material)) return;
+            const materialName = mesh.material.name || '';
+            const partLabel = `${mesh.name || ''} ${materialName}`;
+            const explicitBrakeOrWheel =
+                FIXED_BRAKE_PART_HINT_REGEX.test(partLabel) ||
+                /susp_hub|susp_alever|call?ip|wheel|rim|tyre|tire/i.test(partLabel);
+            if (!explicitBrakeOrWheel && NON_HUB_PART_REGEX.test(partLabel)) return;
             if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
             box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
             box.getCenter(center);
@@ -3409,7 +3430,6 @@ export default class RaceVehicle {
                 home(index, mesh).attach(mesh);
                 return;
             }
-            const materialName = mesh.material.name || '';
             const round = own.findIndex((_, i) =>
                 isWheelPart(i, materialName, box)
             );
@@ -3419,7 +3439,7 @@ export default class RaceVehicle {
             }
             // one tyre or brake mesh for the whole car (the crown's): the
             // triangles in each wheel's space go with that wheel
-            if (!HUB_PART_REGEX.test(mesh.material.name || '')) return;
+            if (!HUB_PART_REGEX.test(materialName)) return;
             if (!boxes.some((wheelBox) => wheelBox && wheelBox.intersectsBox(box))) return;
             this.splitByWheel(mesh, boxes).forEach((piece, i) => {
                 if (piece) home(i, piece).attach(piece);
@@ -4040,16 +4060,31 @@ export default class RaceVehicle {
             look.wheels === 'stock' || look.wheels === carId
                 ? null
                 : this.getPreparedModel(look.wheels);
-        const wear = (rims: THREE.Object3D | null) => {
-            applyCarLook(model, carId, rims ? look : { ...look, wheels: 'stock' }, {
-                donor: rims,
-            });
+        const wear = (rims: THREE.Object3D | null, currentLook: CarLook) => {
+            applyCarLook(
+                model,
+                carId,
+                rims ? currentLook : { ...currentLook, wheels: 'stock' },
+                { donor: rims }
+            );
             if (model === this.carModel) this.updateCarShadow();
         };
-        wear(donor);
+        wear(donor, look);
         if (donor || look.wheels === 'stock' || look.wheels === carId) return;
-        void this.ensurePreparedModel(look.wheels).then((loaded) => {
-            if (loaded) wear(loaded);
+        const requestedWheels = look.wheels;
+        void this.ensurePreparedModel(requestedWheels).then((loaded) => {
+            if (!loaded) return;
+            if (model === this.carModel) {
+                if (
+                    this.currentCarId !== carId ||
+                    this.look.wheels !== requestedWheels
+                ) {
+                    return;
+                }
+                wear(loaded, this.look);
+                return;
+            }
+            wear(loaded, look);
         });
     }
 

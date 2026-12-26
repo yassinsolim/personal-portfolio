@@ -121,6 +121,17 @@ export default class Car {
             // the cut that keeps the dash stock is made with that car too
             interiorColor: null,
         });
+        UIEventBus.dispatch('car:roomModelReady', this.currentCarId);
+    }
+
+    ensureCarModel(carId: string): Promise<THREE.Group | null> {
+        const prepared = this.getPreparedCar(carId);
+        if (prepared) return Promise.resolve(prepared);
+        const loading = this.loadingPromises.get(carId);
+        if (loading) {
+            return loading.catch(() => null);
+        }
+        return Promise.resolve(null);
     }
 
     swapCarIfCurrent(carId: string, car: THREE.Group) {
@@ -188,6 +199,7 @@ export default class Car {
     }
 
     prepareCarModel(car: THREE.Group, carOption: CarOption) {
+        car.userData.roomCarId = carOption.id;
         const scale = this.getCarScale(car, carOption) * this.getCarScaleFactor(
             carOption
         );
@@ -200,12 +212,16 @@ export default class Car {
 
         car.updateMatrixWorld(true);
 
-        // Drop the car to the ground plane based on its bounding box
-        const bbox = new THREE.Box3().setFromObject(car);
+        // Drop the car to the ground plane using exact vertex bounds (rotated
+        // child nodes like dihedral doors inflate imprecise AABB corners by
+        // 20+ cm) and tire-column contact (ignoring stray origin vertices)
+        const bbox = new THREE.Box3().setFromObject(car, true);
         // Some models (e.g., Toyota) have their geometry offset from origin.
         const pivotOffset = this.getPivotOffset(bbox, carOption);
         const groundY = this.getGroundYFromScene();
-        const groundOffset = groundY - bbox.min.y;
+        const contactBottom =
+            this.getWheelGroundBottom(car, carOption) ?? bbox.min.y;
+        const groundOffset = groundY - contactBottom;
 
         car.position.set(CAR_POSITION.x, groundOffset, CAR_POSITION.z);
         if (pivotOffset) {
@@ -305,10 +321,130 @@ export default class Car {
     }
 
     getModelLength(model: THREE.Object3D) {
-        const bbox = new THREE.Box3().setFromObject(model);
+        const bbox = new THREE.Box3().setFromObject(model, true);
         const size = new THREE.Vector3();
         bbox.getSize(size);
         return Math.max(size.x, size.y, size.z);
+    }
+
+    // lowest vertex under each mapped wheel corner (matching RaceVehicle's
+    // getGeometricContactBottom so room and race sit on the same contact
+    // patches and stray body vertices below the tires cannot float the car)
+    getWheelGroundBottom(car: THREE.Object3D, carOption: CarOption) {
+        const map = carOption.race.wheelNodeMap;
+        if (!map) return null;
+        const normalize = (value: string) =>
+            value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const findWheel = (hints?: string[]): THREE.Object3D | null => {
+            if (!hints?.length) return null;
+            const lowered = hints.map((h) => h.toLowerCase());
+            const normed = lowered.map(normalize);
+            let exact: THREE.Object3D | null = null;
+            let partial: THREE.Object3D | null = null;
+            car.traverse((child) => {
+                if (exact || !child.name) return;
+                const name = child.name.toLowerCase();
+                const norm = normalize(name);
+                for (let i = 0; i < lowered.length; i++) {
+                    if (name === lowered[i] || (normed[i] && norm === normed[i])) {
+                        exact = child;
+                        return;
+                    }
+                    if (
+                        !partial &&
+                        (name.includes(lowered[i]) ||
+                            (normed[i] && norm.includes(normed[i])))
+                    ) {
+                        partial = child;
+                    }
+                }
+            });
+            return exact || partial;
+        };
+
+        const wheelNodes = [
+            map.frontLeft,
+            map.frontRight,
+            map.rearLeft,
+            map.rearRight,
+        ]
+            .map(findWheel)
+            .filter((node): node is THREE.Object3D => Boolean(node));
+        if (wheelNodes.length < 2) return null;
+
+        const columns: Array<{
+            x: number;
+            z: number;
+            top: number;
+            half: number;
+            min: number;
+        }> = [];
+        const box = new THREE.Box3();
+        const center = new THREE.Vector3();
+        const size = new THREE.Vector3();
+        const expectedRadius =
+            carOption.race.wheelRadiusMeters *
+            UNITS_PER_METRE *
+            this.getCarScaleFactor(carOption);
+
+        wheelNodes.forEach((node) => {
+            box.setFromObject(node, true);
+            if (box.isEmpty()) return;
+            box.getCenter(center);
+            box.getSize(size);
+            const radius = Math.max(
+                Math.max(size.x, size.y, size.z) * 0.5,
+                expectedRadius * 0.85
+            );
+            columns.push({
+                x: center.x,
+                z: center.z,
+                top: center.y,
+                half: radius * 1.25,
+                min: Infinity,
+            });
+        });
+        if (columns.length < 2) return null;
+
+        const point = new THREE.Vector3();
+        car.traverse((child) => {
+            if (!(child instanceof THREE.Mesh) || !child.visible) return;
+            if (/shadow/i.test(child.name)) return;
+            const material = child.material;
+            if (!Array.isArray(material) && material?.transparent) return;
+            const position = child.geometry?.getAttribute('position');
+            if (!position) return;
+            box.setFromObject(child, true);
+            const near = columns.filter(
+                (col) =>
+                    box.min.y < col.top &&
+                    box.max.x >= col.x - col.half &&
+                    box.min.x <= col.x + col.half &&
+                    box.max.z >= col.z - col.half &&
+                    box.min.z <= col.z + col.half
+            );
+            if (!near.length) return;
+            for (let i = 0; i < position.count; i++) {
+                point
+                    .fromBufferAttribute(position, i)
+                    .applyMatrix4(child.matrixWorld);
+                near.forEach((col) => {
+                    if (
+                        point.y < col.min &&
+                        Math.abs(point.x - col.x) <= col.half &&
+                        Math.abs(point.z - col.z) <= col.half
+                    ) {
+                        col.min = point.y;
+                    }
+                });
+            }
+        });
+
+        const bottoms = columns
+            .map((col) => col.min)
+            .filter((y) => Number.isFinite(y));
+        if (bottoms.length < 2) return null;
+        return Math.min(...bottoms);
     }
 
     getCarRotation(carOption: CarOption) {

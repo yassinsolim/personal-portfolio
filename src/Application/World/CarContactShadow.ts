@@ -104,7 +104,7 @@ export const addContactShadow = (
     lift = LIFT
 ) => {
     car.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(car);
+    const box = new THREE.Box3().setFromObject(car, true);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const margin = Math.max(size.x, size.z) * MARGIN;
