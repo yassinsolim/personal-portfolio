@@ -15,6 +15,10 @@ const PC_LED_EMISSIVE = new THREE.Color(0xd0e8ff);
 const PC_LED_BASE = 2.25;
 const PC_LED_HOVER = 3.6;
 const PC_ENV_INTENSITY = 0.95;
+const CHAIR_X = 0.22;
+const CHAIR_Z = 1.28;
+const CHAIR_YAW = THREE.MathUtils.degToRad(-32);
+const CHAIR_ENV_INTENSITY = 0.95;
 const U = UNITS_PER_METRE;
 
 export default class Room {
@@ -62,6 +66,62 @@ export default class Room {
             this.groups = [root];
         }
         this.mountPcTower();
+        this.mountOfficeChair();
+    }
+
+    // replace the baked low-poly room_chair with the detailed PBR ergonomic mesh
+    // chair GLB (scripts/blender/build-office-chair.py) at the exact floor pose
+    mountOfficeChair() {
+        const oldChair = this.scene.getObjectByName('room_chair') || null;
+        const chairGltf = this.application.resources.items.gltfModel.officeChairModel;
+        if (!chairGltf) return;
+        if (oldChair) {
+            oldChair.visible = false;
+            oldChair.parent?.remove(oldChair);
+            this.groups = this.groups.filter((group) => group !== oldChair);
+        }
+        const chairGroup = new THREE.Group();
+        chairGroup.name = 'room_chair';
+        chairGroup.position.set(CHAIR_X * U, FLOOR_Y, CHAIR_Z * U);
+        chairGroup.rotation.y = CHAIR_YAW;
+        chairGroup.scale.setScalar(U);
+
+        const model = chairGltf.scene as THREE.Group;
+        const envMap = this.application.resources.items.cubeTexture?.environmentMapTexture;
+        if (envMap) envMap.colorSpace = THREE.SRGBColorSpace;
+        const maxAnisotropy = Math.min(
+            8,
+            this.application.renderer?.instance?.capabilities?.getMaxAnisotropy?.() || 4
+        );
+        model.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of materials) {
+                const material = mat as THREE.MeshStandardMaterial;
+                material.envMap = envMap || null;
+                material.envMapIntensity = CHAIR_ENV_INTENSITY;
+                if (material.map) {
+                    material.map.anisotropy = maxAnisotropy;
+                    material.map.needsUpdate = true;
+                }
+                if (material.normalMap) {
+                    material.normalMap.anisotropy = maxAnisotropy;
+                    material.normalMap.needsUpdate = true;
+                }
+                if (material.name === 'chair-back-mesh') {
+                    material.transparent = true;
+                    material.side = THREE.DoubleSide;
+                    material.depthWrite = false;
+                    material.alphaTest = 0;
+                    mesh.renderOrder = 1;
+                }
+            }
+        });
+        chairGroup.add(model);
+
+        this.scene.add(chairGroup);
+        this.groups.push(chairGroup);
     }
 
     // replace the baked low-poly room_pc with the detailed PBR Phanteks NV5 GLB

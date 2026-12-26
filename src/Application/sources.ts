@@ -64,6 +64,11 @@ const sources: Resource[] = [
         type: 'gltfModel',
         path: 'models/Props/pc_tower.glb',
     },
+    {
+        name: 'officeChairModel',
+        type: 'gltfModel',
+        path: 'models/Props/office_chair.glb',
+    },
 ];
 
 // race mode only: fetched with the race code, on the car hover or a race
