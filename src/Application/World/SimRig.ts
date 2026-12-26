@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import Application from '../Application';
 import type Resources from '../Utils/Resources';
 import { addContactShadow } from './CarContactShadow';
+import { freezeStatic } from '../Utils/freezeStatic';
 import type { Seat } from './RaceTransition';
 import { FLOOR_Y, UNITS_PER_METRE } from './screens/layout';
 import {
@@ -96,6 +97,8 @@ export default class SimRig {
             if (material.name === 'rig-blue') this.glow = material;
         });
         this.application.scene.add(model);
+        freezeStatic(model);
+        if (this.wheel) this.wheel.matrixAutoUpdate = true;
         addContactShadow(
             this.application.renderer.instance,
             model,
@@ -128,6 +131,7 @@ export default class SimRig {
         this.quest3 = group;
         this.resetQuest3();
         this.model.add(group);
+        freezeStatic(scene);
     }
 
     // restore the Meta Quest 3 cleanly to its resting pose on the wheel gantry

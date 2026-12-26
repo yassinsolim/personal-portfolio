@@ -60,6 +60,8 @@ const JOIN_WAIT_MS = 4000;
 const NAME_KEY = 'yassinverse:nordschleife:multiplayer:name:v1';
 // the longest a returning visitor's car waits out of sight for its look
 const DRESS_WAIT_MS = 4000;
+// the longest the cut to the garage stays black for the studio
+const GARAGE_WAIT_MS = 6000;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 // leaving the race: the startup's pull-back off the terminal screen again
 const RETURN_MS = 1300;
@@ -1530,7 +1532,14 @@ export default class RaceTransition {
         // an invite link already picked the lobby
         if (this.toGarage) {
             this.toGarage = false;
-            if (manager.active) UIEventBus.dispatch('race:garageFromHome', {});
+            // the cut stays black until the studio can be drawn
+            const ready = Promise.race([
+                manager.prepareGarage(),
+                new Promise((resolve) => window.setTimeout(resolve, GARAGE_WAIT_MS)),
+            ]);
+            void ready.catch(() => undefined).then(() => {
+                UIEventBus.dispatch('race:garageFromHome', { failed: !manager.active });
+            });
         } else if (
             opensLobbyChoice({
                 active: manager.active,

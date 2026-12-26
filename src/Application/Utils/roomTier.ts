@@ -1,5 +1,6 @@
-import { classifyGpu, machineHints, readRenderer } from './gpuClass';
+import { classifyGpu, machineHints } from './gpuClass';
 import { isLowPowerDevice, isMobileDevice } from './Device';
+import { probeWebGL } from './webgl';
 
 export type RoomTier = 'high' | 'low';
 
@@ -14,23 +15,13 @@ export const roomTier = (): RoomTier => {
     const forced = new URLSearchParams(window.location.search).get('raceTier');
     if (forced === 'low' || forced === 'high') return (cached = forced);
     if (isLowPowerDevice()) return (cached = 'low');
-    let tier: RoomTier = 'high';
-    try {
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 1;
-        const gl = canvas.getContext('webgl');
-        if (gl) {
-            const { renderer, vendor } = readRenderer(gl);
-            tier = classifyGpu({
-                renderer,
-                vendor,
-                ...machineHints(),
-                mobile: isMobileDevice(),
-            }).tier;
-            gl.getExtension('WEBGL_lose_context')?.loseContext();
-        }
-    } catch {
-        // no webgl here: the site shows its own error, the tier doesn't matter
-    }
-    return (cached = tier);
+    const { available, renderer, vendor } = probeWebGL();
+    // no webgl here: the site shows its own error, the tier doesn't matter
+    if (!available) return (cached = 'high');
+    return (cached = classifyGpu({
+        renderer,
+        vendor,
+        ...machineHints(),
+        mobile: isMobileDevice(),
+    }).tier);
 };

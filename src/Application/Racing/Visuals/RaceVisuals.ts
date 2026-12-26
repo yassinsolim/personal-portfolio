@@ -24,6 +24,7 @@ import RaceTerrain from './RaceTerrain';
 import RaceForest from './RaceForest';
 import RaceTrackside from './RaceTrackside';
 import RaceTracksideExtras from './RaceTracksideExtras';
+import type GarageScene from '../Garage/GarageScene';
 import Sparks from '../Effects/Sparks';
 import SkidMarks from '../Effects/SkidMarks';
 import { useCheapMaterials } from './cheapMaterials';
@@ -31,6 +32,9 @@ import { applyRevealTo, applySkyReveal } from './reveal';
 import RaceReveal from './RaceReveal';
 import VrScanDome from './VrScanDome';
 import { afterFrame, drain, slice, type Steps } from '../slicing';
+import { freezeStatic } from '../../Utils/freezeStatic';
+import { readPrograms } from '../../Utils/readPrograms';
+import { SCENE_CUBE_SIZE, warmPmrem } from '../../Utils/warmPmrem';
 import { readGraphicsOff, withGraphicsOff, type GraphicsOption } from './graphicsOptions';
 
 // everything race mode looks like: sky and light, the land around the road,
@@ -46,6 +50,8 @@ const UPLOAD_LAYER = 6;
 const UPLOAD_BATCH = 24;
 // materials per program compile while prewarming
 const COMPILE_BATCH = 6;
+// of a car on its way to the screen
+const CAR_TEXTURES_A_FRAME = 4;
 
 type RenderMode = 'auto' | 'quality' | 'performance';
 
@@ -66,15 +72,6 @@ const AUTO_UP_GAP_MS = 30000;
 // a barrier hit (m/s taken out at the contact) that bursts sparks and flashes
 const HIT_MIN_IMPACT = 1.5;
 const HIT_GAP_MS = 150;
-
-const freezeStatic = (root: THREE.Object3D) => {
-    root.traverse((object) => {
-        if (object.name === 'nordschleife-collider-ray-debug') return;
-        object.updateMatrix();
-        object.matrixAutoUpdate = false;
-    });
-    root.updateMatrixWorld(true);
-};
 
 // a lap and what's built around it: the land, trees and trackside
 export type TrackWorld = {
@@ -125,7 +122,7 @@ export default class RaceVisuals {
     autoFastMs: number;
     autoChangedAt: number;
     autoCheckedAt: number;
-    singlePassModel: THREE.Object3D | null;
+    private singlePassed = new WeakSet<THREE.Object3D>();
     preset: RacePreset | null;
     settings: PresetSettings;
     saved: {
@@ -147,7 +144,17 @@ export default class RaceVisuals {
         camera: THREE.PerspectiveCamera;
         textures: THREE.Texture[];
         batches: THREE.Mesh[][];
+        // set when these aren't showing (prepareWorld)
+        roots?: THREE.Object3D[];
     } | null = null;
+    // the studio once it's prepared, and what it hides while it's open
+    private garage: GarageScene | null = null;
+    hiddenByGarage: THREE.Object3D[] | null = null;
+    // the places each car's programs are compiled for (carKey)
+    private compiledCars = new WeakMap<THREE.Object3D, Set<string>>();
+    // RaceManager.update takes an upload step a frame, ahead of the frame's
+    // own draw
+    streaming = false;
     private uploadTarget: THREE.WebGLRenderTarget | null = null;
     private texturesSent = new WeakSet<THREE.Texture>();
     private revealBackground: THREE.Color;
@@ -220,7 +227,6 @@ export default class RaceVisuals {
         this.autoFastMs = 0;
         this.autoChangedAt = 0;
         this.autoCheckedAt = 0;
-        this.singlePassModel = null;
         this.software = isSoftwareGl(this.application.renderer.instance.getContext());
         this.preset = null;
         this.settings = settingsFor(this.getPreset(), this.tier);
@@ -449,10 +455,9 @@ export default class RaceVisuals {
     // three draws a transparent double sided material twice a frame (backs,
     // then fronts), rebuilding its program lookup both times. the car's glass
     // is 17 of those; one pass looks the same from outside
-    singlePassGlass() {
-        const model = this.vehicle.carModel;
-        if (!model || model === this.singlePassModel) return;
-        this.singlePassModel = model;
+    singlePassGlass(model: THREE.Object3D | null = this.vehicle.carModel) {
+        if (!model || this.singlePassed.has(model)) return;
+        this.singlePassed.add(model);
         model.traverse((object) => {
             const mesh = object as THREE.Mesh;
             if (!mesh.isMesh) return;
@@ -500,23 +505,11 @@ export default class RaceVisuals {
         const camera = this.application.camera.instance;
         await afterFrame();
         await this.compileRaceWorld(camera, state);
+        if (this.garage && this.hiddenByGarage)
+            await this.compileRaceWorld(camera, state, [this.garage.root], this.garage);
         if (state.post) await this.ensurePost().compileAsync(camera, THREE.AgXToneMapping);
         await slice(this.warmShadows(camera, state));
-        await this.readPrograms();
-    }
-
-    // the first time three draws with a program it reads back its info log
-    // and uniform locations, which stalls, and forty at once made the first
-    // race frame long. a few a frame instead
-    private async readPrograms() {
-        const programs = this.application.renderer.instance.info.programs || [];
-        for (let i = 0; i < programs.length; i += 6) {
-            programs.slice(i, i + 6).forEach((program) => {
-                program.getUniforms();
-                program.getAttributes();
-            });
-            await afterFrame();
-        }
+        await readPrograms(this.application.renderer.instance);
     }
 
     applyQuality(now = false) {
@@ -631,6 +624,20 @@ export default class RaceVisuals {
         };
     }
 
+    // meshes of a lap that isn't showing, wherever they are
+    private uploadHidden(batch: THREE.Mesh[], roots: THREE.Object3D[], camera: THREE.Camera) {
+        const culled = batch.map((mesh) => mesh.frustumCulled);
+        const visible = roots.map((root) => root.visible);
+        batch.forEach((mesh) => (mesh.frustumCulled = false));
+        roots.forEach((root) => (root.visible = true));
+        try {
+            this.drawForUpload(batch, camera);
+        } finally {
+            batch.forEach((mesh, i) => (mesh.frustumCulled = culled[i]));
+            roots.forEach((root, i) => (root.visible = visible[i]));
+        }
+    }
+
     // true while there's more to stream. one thing a frame: a texture (the
     // hover prewarm has usually sent them already, a big canvas one takes
     // webkit ~20 ms) or a batch of meshes
@@ -641,17 +648,53 @@ export default class RaceVisuals {
         if (texture) this.application.renderer.instance.initTexture(texture);
         else {
             const batch = uploads.batches.shift();
-            if (batch) this.drawForUpload(batch, uploads.camera);
+            if (batch && uploads.roots) this.uploadHidden(batch, uploads.roots, uploads.camera);
+            else if (batch) this.drawForUpload(batch, uploads.camera);
         }
-        if (!uploads.textures.length && !uploads.batches.length) this.uploads = null;
+        if (!uploads.textures.length && !uploads.batches.length) {
+            this.uploads = null;
+            this.streaming = false;
+        }
         return Boolean(this.uploads);
+    }
+
+    // a lap built while racing (the drift park): its programs compile and its
+    // buffers and textures go to the gpu a little a frame, while the lap that's
+    // on still shows. all at once, the switch to it froze for most of a second
+    async prepareWorld(world: TrackWorld) {
+        const roots = worldRoots(world);
+        this.prepareReveal();
+        await this.compileRaceWorld(this.application.camera.instance, this.settings, roots);
+        await readPrograms(this.application.renderer.instance);
+        if (!this.active) return;
+        const camera = new THREE.PerspectiveCamera();
+        camera.layers.set(UPLOAD_LAYER);
+        const meshes: THREE.Mesh[] = [];
+        roots.forEach((root) =>
+            root.traverse((node) => {
+                const mesh = node as THREE.Mesh;
+                if (mesh.isMesh && mesh.layers.isEnabled(0)) meshes.push(mesh);
+            })
+        );
+        const batches: THREE.Mesh[][] = [];
+        for (let i = 0; i < meshes.length; i += UPLOAD_BATCH) batches.push(meshes.slice(i, i + UPLOAD_BATCH));
+        this.uploads = {
+            camera,
+            textures: roots.flatMap((root) => this.raceTextures(root)),
+            batches,
+            roots,
+        };
+        this.streaming = true;
+        while (this.streaming && this.active) await afterFrame();
+        this.uploads = null;
+        this.streaming = false;
     }
 
     // every texture the race world draws with, sent to the gpu (a no op for
     // ones already there)
-    raceTextures() {
+    raceTextures(root: THREE.Object3D = this.raceRoot) {
         const textures = new Set<THREE.Texture>();
-        this.raceRoot.traverse((node) => {
+        root.traverse((node) => {
             const mesh = node as THREE.Mesh;
             if (!mesh.isMesh || !mesh.layers.isEnabled(0)) return;
             (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => {
@@ -746,12 +789,20 @@ export default class RaceVisuals {
     // bound. three keys programs on exactly these, so compiling in it has
     // the race frames find them ready. the stand-in scene carries the sky
     // and fog, the race root brings its lights (it has to be visible for that)
-    private inRaceState<T>(fn: (stage: THREE.Scene) => T, state: RenderState = this.wantedSettings()): T {
+    //
+    // or the garage's, which has lights and reflections of its own and no
+    // fog. only the open place's half of the race root shows, whichever of
+    // the two is on screen now
+    private inRaceState<T>(
+        fn: (stage: THREE.Scene) => T,
+        state: RenderState = this.wantedSettings(),
+        garage: GarageScene | null = null
+    ): T {
         const gl = this.application.renderer.instance;
         const stage = new THREE.Scene();
-        stage.environment = this.atmosphere.buildEnvironment(gl);
+        stage.environment = (garage || this.atmosphere).buildEnvironment(gl);
         stage.environmentIntensity = ENVIRONMENT_INTENSITY;
-        stage.fog = this.atmosphere.fog;
+        stage.fog = garage ? null : this.atmosphere.fog;
         const saved = {
             raceVisible: this.raceRoot.visible,
             toneMapping: gl.toneMapping,
@@ -759,6 +810,12 @@ export default class RaceVisuals {
             castShadow: this.atmosphere.sun.castShadow,
             target: gl.getRenderTarget(),
         };
+        const children = this.raceRoot.children.map((child) => ({ child, visible: child.visible }));
+        const hidden = this.hiddenByGarage;
+        children.forEach(({ child }) => {
+            if (garage) child.visible = child === garage.root;
+            else if (hidden) child.visible = hidden.includes(child);
+        });
         this.raceRoot.visible = true;
         gl.toneMapping = THREE.AgXToneMapping;
         gl.toneMappingExposure = EXPOSURE;
@@ -772,6 +829,7 @@ export default class RaceVisuals {
         } finally {
             gl.setRenderTarget(saved.target);
             target?.dispose();
+            children.forEach(({ child, visible }) => (child.visible = visible));
             this.raceRoot.visible = saved.raceVisible;
             gl.toneMapping = saved.toneMapping;
             gl.toneMappingExposure = saved.exposure;
@@ -783,18 +841,29 @@ export default class RaceVisuals {
     // them at once queued so much in the gpu process that the room's next
     // frame waited on it (60 ms and more). the rest have no material for
     // the compile, which is how three skips them
-    private async compileRaceWorld(camera: THREE.Camera, state?: RenderState) {
+    private async compileRaceWorld(
+        camera: THREE.Camera,
+        state?: RenderState,
+        roots: THREE.Object3D[] = this.raceRoot.children.filter((child) => child !== this.garage?.root),
+        garage: GarageScene | null = null
+    ) {
         const gl = this.application.renderer.instance;
         const drawn: { material: THREE.Material | THREE.Material[] | null }[] = [];
+        const loose = roots.filter((root) => !root.parent);
+        [this.raceRoot, ...loose].forEach((root) =>
+            root.traverse((node) => {
+                const object = node as unknown as { material?: THREE.Material | THREE.Material[] | null };
+                if (!object.material) return;
+                drawn.push(object as { material: THREE.Material | THREE.Material[] });
+            })
+        );
         const materials = new Set<THREE.Material>();
-        this.raceRoot.traverse((node) => {
-            const object = node as unknown as { material?: THREE.Material | THREE.Material[] | null };
-            if (!object.material) return;
-            drawn.push(object as { material: THREE.Material | THREE.Material[] });
-            (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) =>
-                materials.add(material)
-            );
-        });
+        roots.forEach((root) =>
+            root.traverse((node) => {
+                const { material } = node as THREE.Mesh;
+                if (material) [material].flat().forEach((one) => materials.add(one));
+            })
+        );
         const list = [...materials];
         for (let i = 0; i < list.length; i += COMPILE_BATCH) {
             const batch = new Set(list.slice(i, i + COMPILE_BATCH));
@@ -807,13 +876,71 @@ export default class RaceVisuals {
             let pending: Promise<unknown>;
             const vrWasVisible = this.vrScanDome.root.visible;
             this.vrScanDome.root.visible = true;
+            // a car that isn't shown yet joins for the compile only
+            const added = loose.filter((root) => !root.parent);
+            added.forEach((root) => this.raceRoot.add(root));
             try {
-                pending = this.inRaceState((stage) => gl.compileAsync(this.raceRoot, camera, stage), state);
+                pending = this.inRaceState(
+                    (stage) => gl.compileAsync(this.raceRoot, camera, stage),
+                    state,
+                    garage
+                );
             } finally {
+                added.forEach((root) => root.removeFromParent());
                 this.vrScanDome.root.visible = vrWasVisible;
                 drawn.forEach((object, k) => (object.material = kept[k]));
             }
             await pending;
+            await afterFrame();
+        }
+    }
+
+    // the garage lights a car differently from the race, and the post chain
+    // changes both
+    private carKey(garage: GarageScene | null, state: RenderState = this.settings) {
+        return `${garage ? 'garage' : 'race'}-${stateKey(state)}`;
+    }
+
+    carCompiled(model: THREE.Object3D, garage: GarageScene | null) {
+        return Boolean(this.compiledCars.get(model)?.has(this.carKey(garage)));
+    }
+
+    private markCompiled(model: THREE.Object3D, key: string) {
+        this.compiledCars.set(model, (this.compiledCars.get(model) || new Set<string>()).add(key));
+    }
+
+    // a car picked while racing or in the garage: its programs link and its
+    // textures upload while the last car still shows. on its first frame they
+    // held the page for a second or two
+    async compileCar(model: THREE.Object3D, garage: GarageScene | null, wanted: () => boolean) {
+        const key = this.carKey(garage);
+        const gl = this.application.renderer.instance;
+        this.singlePassGlass(model);
+        await this.compileRaceWorld(this.application.camera.instance, this.settings, [model], garage);
+        await readPrograms(gl);
+        const textures = this.raceTextures(model);
+        for (let i = 0; i < textures.length; i += CAR_TEXTURES_A_FRAME) {
+            // it may be out of memory again by now
+            if (!wanted()) return;
+            textures.slice(i, i + CAR_TEXTURES_A_FRAME).forEach((texture) => gl.initTexture(texture));
+            await afterFrame();
+        }
+        this.markCompiled(model, key);
+    }
+
+    // the built garage, ready to draw: what it reflects, its programs and its
+    // textures
+    async prepareGarage(garage: GarageScene) {
+        this.garage = garage;
+        const gl = this.application.renderer.instance;
+        await warmPmrem(gl, SCENE_CUBE_SIZE);
+        await afterFrame();
+        garage.buildEnvironment(gl);
+        await afterFrame();
+        await this.compileRaceWorld(this.application.camera.instance, this.settings, [garage.root], garage);
+        await readPrograms(gl);
+        for (const texture of this.raceTextures(garage.root)) {
+            gl.initTexture(texture);
             await afterFrame();
         }
     }
@@ -877,6 +1004,7 @@ export default class RaceVisuals {
         // each step in a task of its own after a frame, not in the frame's
         const frame = afterFrame;
         this.prewarming = this.application.renderer.holdResolution((async () => {
+            await this.atmosphere.compileEnvironment(gl);
             await frame();
             this.atmosphere.buildEnvironment(gl);
             await frame();
@@ -886,7 +1014,8 @@ export default class RaceVisuals {
                 : this.reveal.compileOverlay(gl));
             await slice(this.warmShadows(camera, settings));
             this.compiledStates.add(stateKey(settings));
-            await this.readPrograms();
+            if (car) this.markCompiled(car, this.carKey(null, settings));
+            await readPrograms(gl);
             // and the textures, one a frame while the room is still, not
             // waited for. once the transition streams, it sends the rest
             void (async () => {

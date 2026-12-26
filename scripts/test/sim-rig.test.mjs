@@ -86,8 +86,8 @@ test('the model stays light and keeps its wheel', () => {
         })
     );
     assert.ok(triangles < 120000, `${triangles} triangles`);
-    // the carbon weave and its normal map, nothing else
-    assert.equal(root.listTextures().length, 2);
+    // the carbon weave and its normal map, and the plain materials' palettes
+    assert.equal(root.listTextures().length, 4);
     assert.ok(root.listNodes().some((node) => node.getName() === 'SimWheelRim'));
 });
 
@@ -200,8 +200,10 @@ test('quest3.glb stays under 180 KB with iconic materials, baked AO, and flat re
     let hasAo = false;
     questRoot.listMeshes().forEach((mesh) =>
         mesh.listPrimitives().forEach((prim) => {
-            const name = prim.getMaterial()?.getName();
-            if (name) mats.add(name);
+            const material = prim.getMaterial();
+            if (material) mats.add(material.getName());
+            // the plain ones are one material now (optimize-props.mjs)
+            for (const part of material?.getExtras().parts ?? []) mats.add(part);
             if (prim.getAttribute('COLOR_0')) hasAo = true;
         })
     );

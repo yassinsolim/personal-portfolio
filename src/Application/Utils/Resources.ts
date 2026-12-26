@@ -8,6 +8,7 @@ import UIEventBus from '../UI/EventBus';
 import EventEmitter from './EventEmitter';
 import Loading from './Loading';
 import { disableTransmission } from './Transmission';
+import { freeModel } from './freeModel';
 import { assetSize, versionLoaderUrls } from './assetUrl';
 import { reportStage } from './loadStages';
 import { afterFrame } from '../Racing/slicing';
@@ -41,9 +42,9 @@ const ktx2Enabled = () => {
     }
 };
 
-// cars, full and lite, have a ktx2 twin (scripts/build-ktx2-cars.mjs), and
-// so does the room (scripts/room)
-const hasKtx2Twin = (path: string) => /models\/(Cars|Room)\/.+(?<!\.ktx2)\.glb$/.test(path);
+// cars, full and lite, have a ktx2 twin (scripts/build-ktx2-cars.mjs). the
+// room's atlases are half the download as webp
+const hasKtx2Twin = (path: string) => /models\/Cars\/.+(?<!\.ktx2)\.glb$/.test(path);
 // once a ktx2 car has downloaded and the decoder is known to work, its parse
 // (draco and texture transcode) gets this long before the webp one is
 // loaded instead
@@ -160,6 +161,15 @@ export default class Resources extends EventEmitter {
             },
             fallback
         );
+    }
+
+    // a parsed model nothing shows any more: loadModel gets it again, from
+    // the browser's cache
+    freeGltf(name: string, keep: THREE.Object3D[]) {
+        const gltf = this.items.gltfModel[name];
+        if (!gltf) return;
+        delete this.items.gltfModel[name];
+        freeModel(gltf.scene, keep);
     }
 
     constructor(sources: Resource[]) {

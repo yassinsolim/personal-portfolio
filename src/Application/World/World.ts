@@ -7,6 +7,7 @@ import CoffeeSteam from './CoffeeSteam';
 import Cursor from './Cursor';
 import Hitboxes from './Hitboxes';
 import Car from './Car';
+import { compileContactShadow } from './CarContactShadow';
 import RaceTransition from './RaceTransition';
 import CarTag from './CarTag';
 import Flipper from './Flipper';
@@ -16,6 +17,8 @@ import UIEventBus from '../UI/EventBus';
 import { dressRoomCarAtStart, raceSources } from '../sources';
 import { isLowPowerDevice } from '../Utils/Device';
 import { reportStage } from '../Utils/loadStages';
+import { readPrograms } from '../Utils/readPrograms';
+import { warmPmrem } from '../Utils/warmPmrem';
 import { afterFrame } from '../Racing/slicing';
 import type RaceManager from '../Racing/RaceManager';
 import PipelineIntro from './intro/PipelineIntro';
@@ -29,6 +32,8 @@ const COMPILE_WAIT_MS = 4000;
 // texels uploaded per frame while warming up: a big atlas still gets a frame
 // to itself, a car's small textures share one
 const UPLOAD_TEXELS_PER_FRAME = 2048 * 2048;
+// a face of textures/environmentMap
+const ENVIRONMENT_MAP_SIZE = 512;
 
 const texelsOf = (texture: THREE.Texture) =>
     (Array.isArray(texture.image) ? texture.image : [texture.image]).reduce(
@@ -87,6 +92,9 @@ export default class World {
         this.raceManagerLoading = null;
         this.pendingRaceAction = null;
         this.screens = new Screens();
+        // linked while the models download, not when they first draw
+        compileContactShadow(this.application.renderer.instance);
+        void warmPmrem(this.application.renderer.instance, ENVIRONMENT_MAP_SIZE);
         this.bindRaceManagerLoader();
         // the race code a returning visitor's car look needs comes down with
         // the room's files
@@ -186,6 +194,7 @@ export default class World {
                 compiling,
                 new Promise((resolve) => window.setTimeout(resolve, COMPILE_WAIT_MS)),
             ]);
+            await readPrograms(renderer);
         } catch (error) {
             console.warn('[World] warm up', error);
         }

@@ -10,19 +10,25 @@ import type Sizes from '../Utils/Sizes';
 import { addContactShadow } from './CarContactShadow';
 import { UNITS_PER_METRE } from './screens/layout';
 import { THOR_POSITION, THOR_YAW } from './thorLayout';
-import BottomScreen from './thor/BottomScreen';
-import { forgetSprites } from './thor/draw';
-import { BOTTOM, TOP } from './thor/layout';
-import ThorHud, { ScreenPoint } from './thor/ThorHud';
-import ThorOs, { ScreenName, ThorButton } from './thor/ThorOs';
-import ThorSound from './thor/ThorSound';
-import TopScreen, { DeviceStatus } from './thor/TopScreen';
+import Redraw, { DESK_SCALE, fitMipmaps, fitScale } from './thor/redraw';
+import type { Due } from './thor/redraw';
+import { BOTTOM, TOP } from './thor/size';
+import type * as thorSoftware from './thor/software';
+import type BottomScreen from './thor/BottomScreen';
+import type ThorHud from './thor/ThorHud';
+import type { ScreenPoint } from './thor/ThorHud';
+import type ThorOs from './thor/ThorOs';
+import type { ScreenName, ThorButton } from './thor/ThorOs';
+import type ThorSound from './thor/ThorSound';
+import type TopScreen from './thor/TopScreen';
+import type { DeviceStatus } from './thor/TopScreen';
 
 // the white ayn thor on the desk, open, both screens on. model:
 // scripts/blender/build-ayn-thor.py. a click zooms in (the THOR camera
 // keyframe) and the screens, the buttons, the keyboard and a gamepad work it.
 // thor/ is the software: ThorOs is the state, TopScreen and BottomScreen draw
-// it to the two canvases here
+// it to the two canvases here. it is its own chunk (thor/software.ts) and
+// comes after the room, the screens are dark until then
 
 const ENV_INTENSITY = 0.95;
 const SHADOW_GAP = 2;
@@ -41,10 +47,12 @@ const FOCUS_MS = 1000;
 const GLOW = 1;
 const GLOW_HOVER = 3;
 
-// redraws while nobody uses it, only the clock and the tiles move
-const DESK_FRAME_MS = 100;
-const SLOW_DESK_FRAME_MS = 500;
-const BOTTOM_FRAME_MS = 33;
+// the software comes once the page has a moment, at the latest after this
+const LOAD_WITHIN_MS = 500;
+// the canvases wait this long before they shrink, so a swaying camera does not
+// flip them back and forth
+const SHRINK_AFTER_MS = 150;
+const SCREEN_OFF = '#05060a';
 
 // the keys on the deck: middle and size in metres. the deck leans, deckY()
 const CONTROLS: [ThorButton, number, number, number, number][] = [
@@ -107,6 +115,24 @@ type Glass = {
 
 type Hit = { point?: ScreenPoint; button?: ThorButton };
 
+type Code = typeof thorSoftware;
+type Software = {
+    code: Code;
+    os: ThorOs;
+    top: TopScreen;
+    bottom: BottomScreen;
+    hud: ThorHud;
+    sound: ThorSound;
+};
+
+// what the gamepad needs of the software, and what it gets before it is here
+type Buttons = Pick<ThorOs, 'view' | 'press' | 'release'>;
+const STARTING: Buttons = {
+    view: 'home',
+    press: () => undefined,
+    release: () => undefined,
+};
+
 const gigabytes = (bytes: number) =>
     bytes < 1e9
         ? `${Math.max(1, Math.round(bytes / 1e6))} MB`
@@ -117,15 +143,18 @@ export default class Thor {
     camera: Camera;
     sizes: Sizes;
     model: THREE.Group;
-    os: ThorOs;
-    top: TopScreen;
-    bottom: BottomScreen;
-    hud: ThorHud;
-    sound = new ThorSound();
+    software: Software | null = null;
     focused = false;
     hovered = false;
 
     private lowTier = isLowPowerDevice();
+    // the sharpest the canvases get on this display
+    private most = this.lowTier ? 1 : window.devicePixelRatio >= 1.5 ? 2 : 1.5;
+    private fit = { scale: DESK_SCALE, mipmaps: true };
+    private fittedAt = 0;
+    private loading: Promise<void> | null = null;
+    private asked = false;
+    private canvases: Record<ScreenName, HTMLCanvasElement>;
     private textures: Record<ScreenName, THREE.CanvasTexture>;
     private materials: Record<ScreenName, THREE.MeshBasicMaterial>;
     // what the bottom shows while the top one has both pictures
@@ -138,15 +167,15 @@ export default class Thor {
         charging: false,
         storage: 'Not shared by this browser',
     };
+    private statusVersion = 0;
     private fingers = new Map<number, (event: PointerEvent) => ScreenPoint>();
     private pressing = new Map<number, ThorButton>();
     private keys = new Map<string, ThorButton>();
     private raceActive = false;
     private pointerShown = false;
     private lastUpdate = 0;
-    private lastDraw = -Infinity;
-    private lastBottom = -Infinity;
-    private drawnVersion = -1;
+    private redraw = new Redraw();
+    private focusDistance = 1;
     private bounds = new THREE.Sphere();
     private frustum = new THREE.Frustum();
     private matrix = new THREE.Matrix4();
@@ -160,25 +189,16 @@ export default class Thor {
         this.camera = this.application.camera;
         this.sizes = this.application.sizes;
 
-        const dense = window.devicePixelRatio >= 1.5;
-        const scale = this.lowTier ? 1 : dense ? 2 : 1.5;
-        this.top = new TopScreen(scale);
-        this.bottom = new BottomScreen(scale);
-        this.os = this.createOs();
+        this.canvases = {
+            top: this.screenCanvas(TOP, DESK_SCALE),
+            bottom: this.screenCanvas(BOTTOM, DESK_SCALE),
+        };
         this.setModel();
-        this.hud = new ThorHud(this.top.canvas, this.bottom.canvas, {
-            leave: () => this.leave(),
-            down: (event, at) => {
-                event.preventDefault();
-                this.touchScreen(event, at);
-            },
-            hover: ({ screen, x, y }) => this.os.hover(screen, x, y),
-            changed: () => (this.lastDraw = -Infinity),
-        });
         this.bindInput();
         void this.loadFonts();
         void this.readStatus();
 
+        UIEventBus.on('loadingScreenDone', () => this.loadWhenIdle());
         UIEventBus.on(
             'raceMode:changed',
             (state: { active?: boolean } | undefined) => {
@@ -195,7 +215,63 @@ export default class Thor {
         }
     }
 
-    private createOs() {
+    // --- software ---
+
+    private loadWhenIdle() {
+        if (this.asked) return;
+        this.asked = true;
+        const load = () => void this.load();
+        if (typeof window.requestIdleCallback === 'function')
+            window.requestIdleCallback(load, { timeout: LOAD_WITHIN_MS });
+        else load();
+    }
+
+    private load() {
+        this.loading ||= import('./thor/software')
+            .then((code) => this.start(code))
+            .catch((error) => {
+                // the next hover or click tries again
+                console.warn('[Thor] the software did not load', error);
+                this.loading = null;
+            });
+        return this.loading;
+    }
+
+    private start(code: Code) {
+        const { top, bottom } = this.canvases;
+        const { scale } = this.fit;
+        const sound = new code.ThorSound();
+        const os = this.createOs(code, sound);
+        const hud = new code.ThorHud(top, bottom, {
+            leave: () => this.leave(),
+            down: (event, at) => {
+                event.preventDefault();
+                this.touchScreen(event, at);
+            },
+            hover: ({ screen, x, y }) => os.hover(screen, x, y),
+            changed: () => this.redraw.forget(),
+        });
+        this.software = {
+            code,
+            os,
+            hud,
+            sound,
+            top: new code.TopScreen(top, scale, this.most),
+            bottom: new code.BottomScreen(bottom, scale, this.most),
+        };
+        // somebody was faster than the download
+        if (this.focused) {
+            sound.unlock();
+            hud.show();
+        }
+    }
+
+    // the gamepad's way in
+    get os(): Buttons {
+        return this.software?.os ?? STARTING;
+    }
+
+    private createOs({ ThorOs }: Code, sound: ThorSound) {
         return new ThorOs({
             store: {
                 get: (key) => {
@@ -213,8 +289,8 @@ export default class Thor {
                     }
                 },
             },
-            sound: (name) => this.sound.play(name),
-            tone: (tone) => this.sound.tone(tone),
+            sound: (name) => sound.play(name),
+            tone: (tone) => sound.tone(tone),
             loadCart: async (id) => {
                 const response = await fetch(assetUrl(`thor/${id}.wasm`));
                 if (!response.ok)
@@ -255,8 +331,8 @@ export default class Thor {
         model.rotation.y = THOR_YAW;
 
         this.textures = {
-            top: this.screenTexture(this.top.canvas),
-            bottom: this.screenTexture(this.bottom.canvas),
+            top: this.screenTexture(this.canvases.top),
+            bottom: this.screenTexture(this.canvases.bottom),
         };
         this.materials = {
             top: this.screenMaterial(this.textures.top),
@@ -290,6 +366,17 @@ export default class Thor {
         };
         this.setControls();
         new THREE.Box3().setFromObject(model).getBoundingSphere(this.bounds);
+    }
+
+    // dark like a screen that is off, until something is drawn on it
+    private screenCanvas({ w, h }: { w: number; h: number }, scale: number) {
+        const canvas = document.createElement('canvas');
+        canvas.width = w * scale;
+        canvas.height = h * scale;
+        const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+        ctx.fillStyle = SCREEN_OFF;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas;
     }
 
     private screenTexture(canvas: HTMLCanvasElement) {
@@ -376,9 +463,8 @@ export default class Thor {
             }),
         );
         // the pictures kept from before have the fallback font in them
-        forgetSprites();
-        this.drawnVersion = -1;
-        this.lastDraw = -Infinity;
+        this.software?.code.forgetSprites();
+        this.redraw.forget();
     }
 
     // this computer's battery and room for site data, where a browser says
@@ -386,8 +472,10 @@ export default class Thor {
         try {
             const { quota = 0, usage = 0 } =
                 (await navigator.storage?.estimate?.()) || {};
-            if (quota)
+            if (quota) {
                 this.status.storage = `${gigabytes(quota - usage)} free for this site`;
+                this.statusVersion++;
+            }
         } catch {
             // it stays out of the panel
         }
@@ -401,6 +489,7 @@ export default class Thor {
             const read = () => {
                 this.status.battery = battery.level;
                 this.status.charging = battery.charging;
+                this.statusVersion++;
             };
             read();
             battery.addEventListener('levelchange', read);
@@ -502,7 +591,7 @@ export default class Thor {
         const hit = this.pick(event.clientX, event.clientY);
         if (!this.focused) {
             if (!hit) return false;
-            this.sound.unlock();
+            this.software?.sound.unlock();
             this.focus();
             return true;
         }
@@ -512,9 +601,10 @@ export default class Thor {
 
     private onPointerDown(event: PointerEvent) {
         if (!this.focused) return;
-        this.sound.unlock();
-        if (event.button !== 0 || this.overPage(event) || !this.interactive())
-            return;
+        this.software?.sound.unlock();
+        // still starting: there is nothing to press yet
+        if (!this.software || event.button !== 0) return;
+        if (this.overPage(event) || !this.interactive()) return;
         const hit = this.pick(event.clientX, event.clientY);
         if (hit?.point) {
             const { screen } = hit.point;
@@ -536,10 +626,10 @@ export default class Thor {
         event: PointerEvent,
         at: (event: PointerEvent) => ScreenPoint,
     ) {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !this.software) return;
         const { screen, x, y } = at(event);
         this.fingers.set(event.pointerId, at);
-        this.os.pointerDown(
+        this.software.os.pointerDown(
             screen,
             x,
             y,
@@ -552,7 +642,7 @@ export default class Thor {
         const at = this.fingers.get(event.pointerId);
         if (at) {
             const { screen, x, y } = at(event);
-            this.os.pointerMove(screen, x, y, event.pointerId);
+            this.software?.os.pointerMove(screen, x, y, event.pointerId);
             return;
         }
         if (event.pointerType !== 'mouse' || this.pressing.size) return;
@@ -562,9 +652,12 @@ export default class Thor {
         if (this.focused) {
             const point = hit?.point;
             over = point
-                ? this.os.hover(point.screen, point.x, point.y)
+                ? Boolean(
+                      this.software?.os.hover(point.screen, point.x, point.y),
+                  )
                 : Boolean(hit?.button);
         }
+        if (hit && !this.hovered) void this.load();
         this.hovered = Boolean(hit);
         this.showPointer(over);
     }
@@ -578,7 +671,7 @@ export default class Thor {
 
     private onPointerUp(event: PointerEvent, cancelled: boolean) {
         if (this.fingers.delete(event.pointerId))
-            this.os.pointerUp(event.pointerId, cancelled);
+            this.software?.os.pointerUp(event.pointerId, cancelled);
         const button = this.pressing.get(event.pointerId);
         if (!button) return;
         this.pressing.delete(event.pointerId);
@@ -592,11 +685,12 @@ export default class Thor {
         // the buttons on the line at the bottom keep their own keys
         const element = event.target as HTMLElement | null;
         if (key !== 'escape' && element?.closest?.('button, a[href]')) return;
-        this.sound.unlock();
+        const { software } = this;
+        software?.sound.unlock();
         let used = true;
         if (key === 'escape') {
-            if (!event.repeat && !this.os.back()) this.leave();
-        } else if (!this.os.typeFromKeyboard(event.key)) {
+            if (!event.repeat && !software?.os.back()) this.leave();
+        } else if (!software?.os.typeFromKeyboard(event.key)) {
             const button = KEYS[key];
             if (!button) used = false;
             else if (!event.repeat && !this.keys.has(event.code)) {
@@ -622,7 +716,7 @@ export default class Thor {
         this.fingers.clear();
         this.pressing.clear();
         this.keys.clear();
-        this.os.rest();
+        this.software?.os.rest();
     }
 
     // --- focus ---
@@ -630,6 +724,7 @@ export default class Thor {
     focus() {
         if (this.focused) return;
         this.focused = true;
+        void this.load();
         // a focused iframe (the monitor's yassinOS) would swallow the keys
         const active = document.activeElement as HTMLElement | null;
         if (active && active !== document.body) active.blur();
@@ -646,7 +741,7 @@ export default class Thor {
         this.showPointer(false);
         // fingers play on it, they don't scroll or zoom the page
         document.body.style.touchAction = 'none';
-        this.hud.show();
+        this.software?.hud.show();
         UIEventBus.dispatch('room:focus', { target: 'thor' });
     }
 
@@ -654,8 +749,8 @@ export default class Thor {
         if (!this.focused) return;
         this.focused = false;
         this.letGo();
-        this.hud.hide();
-        this.sound.sleep();
+        this.software?.hud.hide();
+        this.software?.sound.sleep();
         this.hovered = false;
         this.showPointer(false);
         document.body.style.touchAction = '';
@@ -675,6 +770,7 @@ export default class Thor {
                 VIEW_HEIGHT / HEIGHT_SHARE / (2 * tan),
                 VIEW_WIDTH / WIDTH_SHARE / (2 * tan * aspect),
             ) * model.scale.x;
+        this.focusDistance = distance;
         const center = this.temp
             .copy(VIEW_CENTER)
             .multiplyScalar(model.scale.x)
@@ -702,6 +798,68 @@ export default class Thor {
         return this.frustum.intersectsSphere(this.bounds);
     }
 
+    // how many rows of the display the top screen covers from this far
+    private rowsOnScreen(distance: number) {
+        const { fov } = this.camera.instance;
+        const tan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+        return (
+            (this.glasses.top.down.length() / (2 * tan * distance)) *
+            this.sizes.height *
+            this.sizes.pixelRatio
+        );
+    }
+
+    // small canvases for the desk, sharp ones up close. sharper is at once,
+    // the way back waits a moment
+    private fitCanvases(now: number, { top, bottom, hud }: Software) {
+        const { across, corner, down } = this.glasses.top;
+        const middle = this.temp
+            .copy(corner)
+            .addScaledVector(across, 0.5)
+            .addScaledVector(down, 0.5);
+        // the big view on the page is as large as the page
+        const rows = hud.open
+            ? Infinity
+            : this.rowsOnScreen(
+                  middle.distanceTo(this.camera.instance.position),
+              );
+        // in use the size is right for where the camera is going, so it is
+        // drawn once on the way there
+        let scale = fitScale(
+            this.focused && !hud.open
+                ? this.rowsOnScreen(this.focusDistance)
+                : rows,
+            this.most,
+            this.focused ? 1 : DESK_SCALE,
+        );
+        const { fit } = this;
+        if (scale === fit.scale) this.fittedAt = now;
+        else if (
+            !this.focused &&
+            scale < fit.scale &&
+            now - this.fittedAt < SHRINK_AFTER_MS
+        )
+            scale = fit.scale;
+        // the mipmaps are for where it is now, or it glitters on the way
+        const mipmaps = fitMipmaps(scale, rows, fit.mipmaps);
+        if (scale === fit.scale && mipmaps === fit.mipmaps) return;
+        if (scale !== fit.scale) {
+            top.setScale(scale);
+            bottom.setScale(scale);
+        }
+        this.fit = { scale, mipmaps };
+        for (const texture of [this.textures.top, this.textures.bottom]) {
+            texture.generateMipmaps = mipmaps;
+            texture.minFilter = mipmaps
+                ? THREE.LinearMipmapLinearFilter
+                : THREE.LinearFilter;
+            // the gpu's copy has the old size. both are drawn in this frame,
+            // so the empty canvases are never seen
+            texture.dispose();
+        }
+        this.redraw.forget();
+    }
+
     update() {
         const now = performance.now();
         const ms = Math.min(1000, now - this.lastUpdate);
@@ -719,36 +877,51 @@ export default class Thor {
                 (glow - this.led.emissiveIntensity) * 0.15;
         }
         if (document.hidden || this.raceActive) return;
-        this.os.update(ms, this.focused);
-        if (!this.focused) {
-            const wait = this.lowTier ? SLOW_DESK_FRAME_MS : DESK_FRAME_MS;
-            if (now - this.lastDraw < wait || !this.inView()) return;
+        const { software } = this;
+        if (!software) {
+            // with ?debug the loading screen was done before the room was
+            if (this.camera.currentKeyframe !== CameraKey.LOADING)
+                this.loadWhenIdle();
+            return;
         }
-        this.draw(now);
+        const { os, top, bottom } = software;
+        os.update(ms, this.focused);
+        if (!this.focused && !this.inView()) return;
+        this.fitCanvases(now, software);
+        const due = this.redraw.next(now, {
+            version: os.version,
+            minute: Math.floor(Date.now() / 60000),
+            status: this.statusVersion,
+            picture: os.game?.run?.frames ?? 0,
+            score: os.game?.run?.score ?? 0,
+            playing: os.playing,
+            // a cart's screens stand still by themselves
+            alive: this.focused && os.view !== 'game',
+            topMoving: top.moving || os.animating,
+            bottomMoving: bottom.moving || os.animating,
+            single: os.settings.single,
+        });
+        if (due.top || due.bottom) this.draw(now, software, due);
     }
 
-    private draw(now: number) {
-        const { os, top, bottom } = this;
+    private draw(now: number, software: Software, due: Due) {
+        const { code, os, top, bottom, hud, sound } = software;
         const { single, brightness, muted, volume } = os.settings;
-        this.lastDraw = now;
-        this.sound.setLevel(muted ? 0 : volume);
-        this.hud.setSingle(single);
-        // the selection's glow moves by itself, half the rate is enough for it
-        const fresh =
-            os.version !== this.drawnVersion || os.animating || bottom.moving;
-        if (fresh || now - this.lastBottom >= BOTTOM_FRAME_MS) {
-            this.drawnVersion = os.version;
-            this.lastBottom = now;
+        sound.setLevel(muted ? 0 : volume);
+        hud.setSingle(single);
+        if (due.bottom) {
             bottom.draw(os, now);
             if (!single) this.textures.bottom.needsUpdate = true;
         }
-        top.draw(os, now, this.status, bottom.canvas);
-        this.textures.top.needsUpdate = true;
+        if (due.top) {
+            top.draw(os, now, this.status, bottom.canvas);
+            this.textures.top.needsUpdate = true;
+        }
 
         if (single && !this.asleep) {
-            const dark = new BottomScreen(1);
-            dark.drawAsleep();
-            this.asleep = this.screenTexture(dark.canvas);
+            const canvas = this.screenCanvas(BOTTOM, 1);
+            new code.BottomScreen(canvas, 1, 1).drawAsleep();
+            this.asleep = this.screenTexture(canvas);
         }
         this.materials.bottom.map =
             single && this.asleep ? this.asleep : this.textures.bottom;

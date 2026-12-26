@@ -448,7 +448,9 @@ export default class ClusterReadout {
             this.bgCanvas.width = width;
             this.bgCanvas.height = height;
         }
-        const ctx = this.bgCanvas.getContext('2d');
+        // kept off the gpu: a texture reads it straight from memory, and the
+        // screen's canvas is drawn from this one
+        const ctx = this.bgCanvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
         const theme = clusterTheme(carId);
         const strip = width / height >= STRIP_ASPECT;
@@ -891,7 +893,10 @@ export default class ClusterReadout {
     update(state: ClusterState) {
         const carId = state.carId || this.carId;
         const t = clusterTelemetry(state);
-        const key = `${carId}|${t.speed}|${t.gear}|${Math.round(t.rpmNorm * 120)}|${t.shiftLit}|${t.shiftFlash ? 1 : 0}|${t.throttlePct >> 2}|${t.brakePct >> 2}|${t.modeLabel}|${t.absOn ? 1 : 0}${t.tcOn ? 1 : 0}${t.absHot ? 1 : 0}${t.tcHot ? 1 : 0}|${t.rightPrimary}|${t.rightSecondary}|${t.ersPct >> 2}|${t.tempC}`;
+        // a running lap's hundredths change on every frame, and alone they
+        // aren't worth drawing and uploading the screen again
+        const primary = state.track === 'drift' ? t.rightPrimary : t.rightPrimary.slice(0, -1);
+        const key = `${carId}|${t.speed}|${t.gear}|${Math.round(t.rpmNorm * 120)}|${t.shiftLit}|${t.shiftFlash ? 1 : 0}|${t.throttlePct >> 2}|${t.brakePct >> 2}|${t.modeLabel}|${t.absOn ? 1 : 0}${t.tcOn ? 1 : 0}${t.absHot ? 1 : 0}${t.tcHot ? 1 : 0}|${primary}|${t.rightSecondary}|${t.ersPct >> 2}|${t.tempC}`;
         const now = performance.now();
         if (key === this.shown || (this.shown && now - this.drawnAt < REDRAW_MS)) return;
         this.shown = key;
@@ -901,7 +906,7 @@ export default class ClusterReadout {
         if (!width || !height) return;
         this.ensureBackground(carId, state.redlineRpm, state.maxRpm);
 
-        const ctx = this.canvas.getContext('2d');
+        const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
         const theme = clusterTheme(carId);
 

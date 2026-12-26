@@ -119,12 +119,26 @@ export const strokeBox = (
     ctx.stroke();
 };
 
+// a canvas blurs its shadows in its own pixels, whatever it is scaled to. so
+// they keep one size on the glass, each screen says how far it is from full
+let shadowScale = 1;
+export const setShadowScale = (scale: number) => (shadowScale = scale);
+
+export const dropShadow = (
+    ctx: Ctx,
+    look: Look,
+    blur: number,
+    down: number,
+) => {
+    ctx.shadowColor = look.shadow;
+    ctx.shadowBlur = blur * shadowScale;
+    ctx.shadowOffsetY = down * shadowScale;
+};
+
 // the dark (or white) panel everything floats on
 export const glass = (ctx: Ctx, look: Look, area: Rect, radius: number) => {
     ctx.save();
-    ctx.shadowColor = look.shadow;
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 4;
+    dropShadow(ctx, look, 18, 4);
     fillBox(ctx, area, radius, look.glass);
     ctx.restore();
     strokeBox(ctx, area, radius, look.glassEdge, 1);

@@ -9,7 +9,6 @@ import {
 } from './catalog';
 import type { GameId, Tile, View } from './catalog';
 import {
-    BOTTOM,
     Direction,
     FRIENDS_PANEL,
     HERO,
@@ -29,6 +28,7 @@ import {
     scrollLimit,
     scrollsSideways,
 } from './layout';
+import { BOTTOM } from './size';
 import Calculator from './apps/calculator';
 import Notes from './apps/notes';
 import Terminal from './apps/terminal';
@@ -37,7 +37,7 @@ import WasmGame, { PadButton, Tone } from './WasmGame';
 
 // the thor's shell: what is open, what is selected and what a button or a
 // finger does about it. no dom and no drawing in here, TopScreen and
-// BottomScreen read this state and scripts/test/thor.test.mjs drives it
+// BottomScreen read this state, Thor.ts passes the presses on
 
 export const THOR_BUTTONS = [
     'up',
@@ -1017,6 +1017,7 @@ export default class ThorOs {
                     0,
                     limit,
                 );
+                this.change();
             }
             return;
         }

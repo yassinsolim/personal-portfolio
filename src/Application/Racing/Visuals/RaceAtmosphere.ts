@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TREE_SHADOW_LAYER } from './RaceForest';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { useCarShadow } from '../Vehicle/carShadow';
+import { compileForMap, SCENE_CUBE_SIZE, warmPmrem } from '../../Utils/warmPmrem';
 
 // late afternoon in the eifel: low warm sun, blue haze, long shadows. the sky
 // is three's preetham sky, and the same sky baked into a pmrem map lights and
@@ -33,6 +34,7 @@ export default class RaceAtmosphere {
     hemi: THREE.HemisphereLight;
     sunDirection: THREE.Vector3;
     environment: THREE.Texture | null;
+    private skyScene: THREE.Scene | null = null;
     fog: THREE.FogExp2;
     shadowSize: number;
     private snap: THREE.Vector3;
@@ -146,10 +148,9 @@ export default class RaceAtmosphere {
         if (size !== this.shadowSize) this.configureShadow(size);
     }
 
-    // bakes the sky into a prefiltered environment map, once
-    buildEnvironment(renderer: THREE.WebGLRenderer) {
-        if (this.environment) return this.environment;
-        const pmrem = new THREE.PMREMGenerator(renderer);
+    // the sky and a dark ground, what the environment map is a picture of
+    private environmentScene() {
+        if (this.skyScene) return this.skyScene;
         const skyScene = new THREE.Scene();
         const sky = new Sky();
         sky.scale.setScalar(1000);
@@ -174,13 +175,31 @@ export default class RaceAtmosphere {
         ground.rotation.x = -Math.PI / 2;
         ground.position.y = -20;
         skyScene.add(ground);
-        const target = pmrem.fromScene(skyScene, 0.02, 0.1, 2000);
-        this.environment = target.texture;
+        this.skyScene = skyScene;
+        return skyScene;
+    }
+
+    // the programs the map needs, linked in the background
+    async compileEnvironment(renderer: THREE.WebGLRenderer) {
+        if (this.environment) return;
+        await warmPmrem(renderer, SCENE_CUBE_SIZE);
+        await compileForMap(renderer, this.environmentScene());
+    }
+
+    // bakes the sky into a prefiltered environment map, once
+    buildEnvironment(renderer: THREE.WebGLRenderer) {
+        if (this.environment) return this.environment;
+        const skyScene = this.environmentScene();
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        this.environment = pmrem.fromScene(skyScene, 0.02, 0.1, 2000).texture;
         pmrem.dispose();
-        sky.geometry.dispose();
-        sky.material.dispose();
-        ground.geometry.dispose();
-        (ground.material as THREE.Material).dispose();
+        skyScene.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.geometry.dispose();
+            (mesh.material as THREE.Material).dispose();
+        });
+        this.skyScene = null;
         return this.environment;
     }
 

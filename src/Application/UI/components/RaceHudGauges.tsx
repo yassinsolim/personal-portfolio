@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 
 export type SectorHud = {
     index: number;
@@ -94,27 +94,31 @@ const Tach = ({
             : Math.ceil((redlineRpm + 500) / 1000) * 1000;
     const angle = (value: number) =>
         START + (Math.min(max, Math.max(0, value)) / max) * SWEEP;
-    const ticks = [];
-    for (let k = 0; k <= max; k += 1000) {
-        const a = angle(k);
-        const [x0, y0] = polar(80, 80, 66, a);
-        const [x1, y1] = polar(80, 80, 58, a);
-        const [tx, ty] = polar(80, 80, 47, a);
-        ticks.push(
-            <g key={k}>
-                <line
-                    x1={x0}
-                    y1={y0}
-                    x2={x1}
-                    y2={y1}
-                    className={k >= redlineRpm ? 'tick red' : 'tick'}
-                />
-                <text x={tx} y={ty + 3.5} className="tick-label">
-                    {k / 1000}
-                </text>
-            </g>
-        );
-    }
+    // the scale only changes with the car, not with every reading
+    const ticks = useMemo(() => {
+        const marks = [];
+        for (let k = 0; k <= max; k += 1000) {
+            const a = angle(k);
+            const [x0, y0] = polar(80, 80, 66, a);
+            const [x1, y1] = polar(80, 80, 58, a);
+            const [tx, ty] = polar(80, 80, 47, a);
+            marks.push(
+                <g key={k}>
+                    <line
+                        x1={x0}
+                        y1={y0}
+                        x2={x1}
+                        y2={y1}
+                        className={k >= redlineRpm ? 'tick red' : 'tick'}
+                    />
+                    <text x={tx} y={ty + 3.5} className="tick-label">
+                        {k / 1000}
+                    </text>
+                </g>
+            );
+        }
+        return marks;
+    }, [max, redlineRpm]);
     const [nx, ny] = polar(80, 80, 62, angle(rpm));
     const near = rpm > redlineRpm * 0.94;
     return (

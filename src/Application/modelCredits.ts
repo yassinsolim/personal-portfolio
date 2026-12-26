@@ -125,7 +125,7 @@ export const MODEL_CREDITS: ModelCredit[] = [
         sourceUrl: null,
         license: null,
         shared: 'shared with him directly',
-        changes: `brake discs simplified, ${carChanges(true)}`,
+        changes: `geometry simplified, ${carChanges(true)}`,
     },
     sketchfabCar(
         'Toyota Crown Platinum',
@@ -133,7 +133,7 @@ export const MODEL_CREDITS: ModelCredit[] = [
         sketchfabAuthor('sultan', 's122'),
         'toyota-crown-2025-9f48fc0a66e44a69a09fda2f864e5944',
         CC_BY,
-        `geometry welded and Draco compressed (it has no textures); a low detail version with simplified geometry; ${GARAGE}`,
+        `geometry welded, simplified and Draco compressed (it has no textures); a low detail version with simplified geometry; ${GARAGE}`,
     ),
     sketchfabCar(
         'Lamborghini Huracán LP 610-4',

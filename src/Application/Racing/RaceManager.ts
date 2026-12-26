@@ -70,7 +70,7 @@ import MultiplayerService, {
 import RaceVisuals, { type TrackWorld } from './Visuals/RaceVisuals';
 import CarCollisions, { type RemoteCar } from './Multiplayer/CarCollisions';
 import { carOptionsById } from '../carOptions';
-import { drain, slice, type Steps } from './slicing';
+import { afterFrame, drain, slice, type Steps } from './slicing';
 import RewindBuffer, {
     captureVehicle,
     restoreFields,
@@ -92,6 +92,10 @@ type Laps = { lapTimer: LapTimer; sectors: SectorTimer };
 
 // a drift park lap can't be under this
 const DRIFT_MIN_LAP_MS = 30_000;
+// the longest start() waits for the race's programs
+const START_WAIT_MS = 6000;
+// into a race, with the car standing still, the garage gets ready
+const GARAGE_PREPARE_AFTER_MS = 2500;
 // a held horn is sent again this often, the others drop it after 0.8 s
 const HORN_RESEND_MS = 400;
 // photos are saved at up to this times the css size
@@ -199,6 +203,8 @@ export default class RaceManager {
     collisions: CarCollisions;
     remoteCars: RemoteCar[];
     active: boolean;
+    // start() is getting the first frame ready
+    starting = false;
     initialized: boolean;
     track: NordschleifeTrack;
     vehicle: RaceVehicle;
@@ -216,6 +222,9 @@ export default class RaceManager {
     hornOn = false;
     hornSentAt = 0;
     garageScene: GarageScene | null = null;
+    private garagePreparing: Promise<void> | null = null;
+    private garageReady = false;
+    private raceEnteredAt = 0;
     // what the garage hid or swapped, put back when it closes
     garageStash: {
         hidden: THREE.Object3D[];
@@ -282,6 +291,7 @@ export default class RaceManager {
     ghostSyncSerial = 0;
     garageTunesSerial = 0;
     racingLine: RacingLine | null = null;
+    private linePreparing: Promise<void> | null = null;
     lineView: RacingLineView | null = null;
     lineMode: LineMode = readLineMode();
     performance = new Map<string, SetupPerformance>();
@@ -388,6 +398,11 @@ export default class RaceManager {
             (x, z, normal) => this.track.sampleGround(x, z, normal),
             (carId) => this.vehicle.ensurePreparedModel(carId)
         );
+        this.vehicle.carsInUse = () => {
+            const ids = [...this.remoteVehicles.values()].map((visual) => visual.carId);
+            return this.ghostReplay.ghostCarId ? [...ids, this.ghostReplay.ghostCarId] : ids;
+        };
+        this.vehicle.beforeShow = (model, carId) => this.readyCar(model, carId);
         this.remoteSmoke = new DriftSmoke(this.raceRoot);
         this.remoteSmoke.root.name = 'race-remote-drift-smoke-root';
         this.remoteSmoke.setActive(false);
@@ -452,9 +467,41 @@ export default class RaceManager {
         yield 'manager';
     }
 
+    // race mode without the fly in from the room (a lobby's start button, a
+    // direct link): its programs compile and its first frame's buffers and
+    // textures upload over several frames, and the room shows until then
+    async start() {
+        if (this.active || this.starting) return;
+        this.starting = true;
+        const { visuals, vehicle } = this;
+        const camera = this.application.camera.instance;
+        // software gl compiles for seconds either way
+        if (!visuals.software) {
+            await Promise.race([
+                visuals.prewarm(camera),
+                new Promise((resolve) => window.setTimeout(resolve, START_WAIT_MS)),
+            ]).catch(() => undefined);
+            if (this.starting && !this.active) {
+                vehicle.spawnSlot = this.getSpawnSlot();
+                vehicle.resetToStart();
+                const position = new THREE.Vector3();
+                const look = new THREE.Vector3();
+                const up = new THREE.Vector3();
+                const fov = this.chaseCamera.restPose(position, look, up);
+                visuals.streamStart(position, look, up, fov, camera.aspect);
+                visuals.streaming = true;
+                while (this.starting && !this.active && visuals.streaming) await afterFrame();
+                visuals.streaming = false;
+            }
+        }
+        if (!this.starting) return;
+        this.starting = false;
+        this.enterRaceMode();
+    }
+
     setupEvents() {
         UIEventBus.on('raceMode:start', () => {
-            this.enterRaceMode();
+            void this.start();
         });
 
         UIEventBus.on('raceMode:exit', () => {
@@ -647,7 +694,7 @@ export default class RaceManager {
             this.rewind.clear();
             this.chaseCamera.garage = open;
             this.chaseCamera.leaveGarageInterior();
-            if (open) this.showGarageScene();
+            if (open) void this.openGarageScene();
             else this.hideGarageScene();
             this.garageRev.held = false;
             this.garageRev.rpm = this.vehicle.physics.spec.idleRpm;
@@ -657,7 +704,9 @@ export default class RaceManager {
             this.engineAudio.setPaused(open ? false : this.paused);
             if (open) {
                 this.garageSetupAtOpen = JSON.stringify([this.vehicle.look, this.vehicle.tune]);
-                this.dispatchGarage();
+                // after the click has painted: a car's first time here measures
+                // which spoilers fit it
+                void afterFrame().then(() => this.garageOpen && this.dispatchGarage());
                 void this.dispatchGarageTunes();
             } else if (this.garageSetupAtOpen !== JSON.stringify([this.vehicle.look, this.vehicle.tune])) {
                 // a lap can't start stock and end tuned
@@ -834,6 +883,7 @@ export default class RaceManager {
 
         this.initialized = true;
         this.active = true;
+        this.raceEnteredAt = this.application.time.elapsed;
         this.paused = false;
         this.setLobbyObjectsVisible(false);
         this.raceRoot.visible = true;
@@ -917,6 +967,7 @@ export default class RaceManager {
                 ),
             },
         };
+        await this.visuals.prepareWorld(world);
     }
 
     applyTrackMode(mode: TrackMode) {
@@ -1043,6 +1094,8 @@ export default class RaceManager {
     }
 
     exitRaceMode() {
+        // asked to leave before the race was ready to show
+        this.starting = false;
         if (!this.initialized && !this.active) return;
         this.startTrack = null;
         this.stopWatch();
@@ -1107,6 +1160,8 @@ export default class RaceManager {
                 if (child === this.raceRoot) return;
                 if (!child.visible) return;
                 child.visible = false;
+                // nothing in a hidden room needs its place worked out
+                child.matrixWorldAutoUpdate = (child as THREE.Camera).isCamera === true;
                 this.hiddenLobbyObjects.push(child);
             });
             return;
@@ -1114,8 +1169,12 @@ export default class RaceManager {
 
         this.hiddenLobbyObjects.forEach((object) => {
             object.visible = true;
+            object.matrixWorldAutoUpdate = true;
         });
         this.hiddenLobbyObjects = [];
+        // the car may be another one, and the way back measures from it
+        // before the next draw
+        this.scene.updateMatrixWorld();
     }
 
     dispatchState() {
@@ -1246,18 +1305,65 @@ export default class RaceManager {
         };
     }
 
+    // the studio is built, compiled and uploaded a little a frame: while the
+    // car stands still early in a race, or as the garage opens before that
+    prepareGarage() {
+        this.garagePreparing ||= (async () => {
+            const garage = (this.garageScene ||= new GarageScene(this.raceRoot));
+            await slice(garage.build());
+            // software gl compiles for seconds either way
+            if (!this.visuals.software) await this.visuals.prepareGarage(garage);
+            this.garageReady = true;
+            const { carModel, currentCarId } = this.vehicle;
+            if (carModel) await this.readyCar(carModel, currentCarId, garage);
+        })();
+        return this.garagePreparing;
+    }
+
+    // a car's programs and textures for where it's about to show, null when
+    // they're ready. one picked in the garage gets the race's too, for driving
+    // out
+    private readyCar(
+        model: THREE.Group,
+        carId: string,
+        garage = this.garageOpen && this.garageReady ? this.garageScene : null
+    ): Promise<void> | null {
+        const { visuals, vehicle } = this;
+        if (!this.active || visuals.software || visuals.carCompiled(model, garage)) return null;
+        const wanted = () => vehicle.currentCarId === carId;
+        // the look first: its parts have programs of their own
+        vehicle.applyLookTo(model, carId, vehicle.look);
+        return visuals.compileCar(model, garage, wanted).then(() => {
+            if (garage && wanted() && !visuals.carCompiled(model, null))
+                void visuals.compileCar(model, null, wanted);
+        });
+    }
+
+    // the camera goes round the car where it stands until the studio is ready
+    async openGarageScene() {
+        const { carModel, currentCarId } = this.vehicle;
+        const car = this.garageReady && carModel ? this.readyCar(carModel, currentCarId) : null;
+        if (!this.garageReady || car) {
+            await Promise.race([
+                car || this.prepareGarage(),
+                new Promise((resolve) => window.setTimeout(resolve, START_WAIT_MS)),
+            ]).catch(() => undefined);
+        }
+        if (this.garageOpen && this.active) this.showGarageScene();
+    }
+
     // the garage is its own room far under the track: the race world is
     // hidden, the car moves onto the garage's stand with its lights and
     // reflections, and the orbit camera circles the stand
     showGarageScene() {
-        if (this.garageStash) return;
-        const garage = (this.garageScene ||= new GarageScene(this.raceRoot));
-        garage.build();
+        const garage = this.garageScene;
+        if (this.garageStash || !garage) return;
         const scene = this.scene;
         const hidden = this.raceRoot.children.filter(
             (child) => child !== garage.root && child.visible
         );
         hidden.forEach((child) => (child.visible = false));
+        this.visuals.hiddenByGarage = hidden;
         this.garageStash = {
             hidden,
             environment: scene.environment,
@@ -1288,6 +1394,7 @@ export default class RaceManager {
         const stash = this.garageStash;
         if (!stash) return;
         this.garageStash = null;
+        this.visuals.hiddenByGarage = null;
         const garage = this.garageScene!;
         garage.root.visible = false;
         this.vehicle.setModelHolder(null);
@@ -1547,7 +1654,7 @@ export default class RaceManager {
     // the ring's racing line, worked out the first time something needs it
     getRacingLine() {
         if (!this.racingLine && this.ringWorld) {
-            this.racingLine = buildRacingLine(this.ringWorld.track);
+            this.racingLine = drain(buildRacingLine(this.ringWorld.track));
         }
         return this.racingLine;
     }
@@ -1583,14 +1690,25 @@ export default class RaceManager {
         return entry;
     }
 
-    // worked out once the setup settles, so a dragged slider stays smooth
+    // worked out once the setup settles, so a dragged slider stays smooth, and
+    // the line it needs a little a frame
     schedulePerformance() {
         window.clearTimeout(this.performanceTimer);
-        this.performanceTimer = window.setTimeout(() => {
+        this.performanceTimer = window.setTimeout(async () => {
+            await this.prepareRacingLine();
             if (!this.getPerformance()) return;
             if (this.garageOpen) this.dispatchGarage();
             this.applyLine();
         }, 150);
+    }
+
+    prepareRacingLine() {
+        const world = this.ringWorld;
+        if (this.racingLine || !world) return null;
+        this.linePreparing ||= slice(buildRacingLine(world.track)).then((line) => {
+            this.racingLine ||= line;
+        });
+        return this.linePreparing;
     }
 
     // the driving line on the ring, with this setup's speeds
@@ -1600,9 +1718,11 @@ export default class RaceManager {
             if (view) view.mode = 'off';
             return;
         }
-        const line = this.getRacingLine();
+        const line = this.racingLine;
         const ring = this.ringWorld?.track;
-        if (!line || !ring) return;
+        if (!ring) return;
+        // comes back here once it's worked out
+        if (!line) return this.schedulePerformance();
         if (!view) {
             const point = new THREE.Vector3();
             const tangent = new THREE.Vector3();
@@ -2619,6 +2739,7 @@ export default class RaceManager {
 
     update() {
         this.multiplayer.update();
+        if (this.visuals.streaming) this.visuals.streamStep();
         if (!this.active) {
             this.clearRemoteVehicles();
             this.physicsAccumulator = 0;
@@ -2635,6 +2756,15 @@ export default class RaceManager {
             const track = this.startTrack;
             this.startTrack = null;
             void this.setTrackMode(track);
+        }
+        if (
+            !this.garagePreparing &&
+            nowMs - this.raceEnteredAt > GARAGE_PREPARE_AFTER_MS &&
+            this.vehicle.velocity.length() < 1 &&
+            !this.transitionHold &&
+            !this.visuals.streaming
+        ) {
+            void this.prepareGarage().catch(() => undefined);
         }
         const rewinding = this.updateRewind(nowMs, delta);
         // a lobby race: held on the grid until the light goes green

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import './ts-hooks.mjs';
 
 const { buildRacingLine } = await import('../../src/Application/Racing/Track/racingLine.ts');
+const { drain } = await import('../../src/Application/Racing/slicing.ts');
 const perf = await import('../../src/Application/Racing/Vehicle/performance.ts');
 const { buildPhysicsSpec } = await import('../../src/Application/Racing/Vehicle/carPhysics.ts');
 const { carOptionsById } = await import('../../src/Application/carOptions.ts');
@@ -68,7 +69,7 @@ const spec = (id, patch = {}) => {
 
 test('the racing line cuts the corners and stays on the road', () => {
     const frames = circuit();
-    const line = buildRacingLine(frames);
+    const line = drain(buildRacingLine(frames));
     const room = 6 - 1.4;
     let maxOffset = 0;
     let tightest = Infinity;
@@ -84,7 +85,7 @@ test('the racing line cuts the corners and stays on the road', () => {
 });
 
 test('the index orders setups by their ideal lap', () => {
-    const line = buildRacingLine(circuit());
+    const line = drain(buildRacingLine(circuit()));
     const lap = (s) => perf.simulateLap(perf.measureEnvelope(s), line).time;
     const stock = lap(spec('bmw-e92-m3'));
     const slicks = lap(spec('bmw-e92-m3', { tires: 'slick' }));

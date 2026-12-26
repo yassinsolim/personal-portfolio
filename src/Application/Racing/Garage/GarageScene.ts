@@ -3,10 +3,11 @@
 // led grid over the bay (the reflections come from the same shapes), a
 // turntable with a light ring, tool chests, a tyre rack and the shop's neon.
 // all of it is made here (boxes, tubes and canvas textures), merged per
-// material into a few draws, built once on the first visit and parked far
-// under the track
+// material into a few draws, built once (a slice a frame, before the first
+// visit where there's time) and parked far under the track
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Steps } from '../slicing';
 
 // under the terrain, so nothing of the track shows through
 export const GARAGE_ORIGIN = new THREE.Vector3(0, -3000, 0);
@@ -36,13 +37,18 @@ const CABIN_LIGHT_REACH = 2.6;
 const CABIN_LIGHT_UP = 0.6;
 const CABIN_LIGHT_AHEAD = 0.1;
 
-type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => Steps | void;
 
-const canvasTexture = (w: number, h: number, draw: Draw, repeat = false) => {
+// a texture made between the build's yields
+type TextureSteps = Generator<string | void, THREE.CanvasTexture, void>;
+
+function* canvasTexture(w: number, h: number, draw: Draw, repeat = false): TextureSteps {
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
-    draw(canvas.getContext('2d')!, w, h);
+    // the specks are blended into the pixels, so they stay on the cpu
+    const steps = draw(canvas.getContext('2d', { willReadFrequently: true })!, w, h);
+    if (steps) yield* steps;
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 8;
@@ -51,7 +57,7 @@ const canvasTexture = (w: number, h: number, draw: Draw, repeat = false) => {
         texture.wrapT = THREE.RepeatWrapping;
     }
     return texture;
-};
+}
 
 // a little seeded randomness, so the shop looks the same on every visit
 const random = (() => {
@@ -62,23 +68,44 @@ const random = (() => {
     };
 })();
 
-const speckle = (ctx: CanvasRenderingContext2D, w: number, h: number, count: number, alpha: number) => {
+const SPECKS_A_STEP = 8000;
+
+// light and dark specks of 1 to 3.5 px, blended like fillRect would (an edge
+// covers part of a pixel). a hundred thousand fillRects took over 100 ms
+function* speckle(ctx: CanvasRenderingContext2D, w: number, h: number, count: number, alpha: number): Steps {
+    const image = ctx.getImageData(0, 0, w, h);
+    const { data } = image;
     for (let i = 0; i < count; i++) {
-        const light = random() > 0.5;
-        ctx.fillStyle = light ? `rgba(255,255,255,${alpha * random()})` : `rgba(0,0,0,${alpha * random()})`;
-        const s = 1 + random() * 2.5;
-        ctx.fillRect(random() * w, random() * h, s, s);
+        const tone = random() > 0.5 ? 255 : 0;
+        const strength = alpha * random();
+        const size = 1 + random() * 2.5;
+        const left = random() * w;
+        const top = random() * h;
+        const right = Math.min(w, left + size);
+        const bottom = Math.min(h, top + size);
+        for (let y = Math.floor(top); y < bottom; y++) {
+            const row = strength * (Math.min(y + 1, bottom) - Math.max(y, top));
+            for (let x = Math.floor(left); x < right; x++) {
+                const mix = row * (Math.min(x + 1, right) - Math.max(x, left));
+                const at = (y * w + x) * 4;
+                data[at] += (tone - data[at]) * mix;
+                data[at + 1] += (tone - data[at + 1]) * mix;
+                data[at + 2] += (tone - data[at + 2]) * mix;
+            }
+        }
+        if (i % SPECKS_A_STEP === SPECKS_A_STEP - 1) yield 'garage:specks';
     }
-};
+    ctx.putImageData(image, 0, 0);
+}
 
 // floor: dark epoxy with a fine flake and the bay outlined in white
 const floorTexture = () =>
-    canvasTexture(2048, 2048, (ctx, w, h) => {
+    canvasTexture(2048, 2048, function* (ctx, w, h) {
         const px = w / WIDTH;
         const pz = h / DEPTH;
         ctx.fillStyle = '#24272c';
         ctx.fillRect(0, 0, w, h);
-        speckle(ctx, w, h, 90000, 0.07);
+        yield* speckle(ctx, w, h, 90000, 0.07);
         ctx.strokeStyle = 'rgba(232,238,244,0.82)';
         ctx.lineWidth = 0.05 * px;
         ctx.strokeRect(
@@ -95,7 +122,7 @@ const floorTexture = () =>
 
 // walls: charcoal panels, a seam every 1.2 m, a touch darker low down
 const wallTexture = () =>
-    canvasTexture(2048, 683, (ctx, w, h) => {
+    canvasTexture(2048, 683, function* (ctx, w, h) {
         const pm = w / WIDTH;
         const g = ctx.createLinearGradient(0, 0, 0, h);
         g.addColorStop(0, '#454a52');
@@ -105,12 +132,12 @@ const wallTexture = () =>
         ctx.fillStyle = 'rgba(0,0,0,0.45)';
         for (let x = 1.2; x < WIDTH; x += 1.2) ctx.fillRect(x * pm - 1, 0, 2, h);
         ctx.fillRect(0, h - 2.4 * pm - 1, w, 2);
-        speckle(ctx, w, h, 12000, 0.04);
+        yield* speckle(ctx, w, h, 12000, 0.04);
     });
 
 // a roller shutter in anthracite: pressed ribs every 8 cm
 const shutterTexture = () =>
-    canvasTexture(256, 512, (ctx, w, h) => {
+    canvasTexture(256, 512, function* (ctx, w, h) {
         for (let y = 0; y < h; y += 16) {
             const g = ctx.createLinearGradient(0, y, 0, y + 16);
             g.addColorStop(0, '#3e434a');
@@ -120,7 +147,7 @@ const shutterTexture = () =>
             ctx.fillStyle = g;
             ctx.fillRect(0, y, w, 16);
         }
-        speckle(ctx, w, h, 4000, 0.08);
+        yield* speckle(ctx, w, h, 4000, 0.08);
     });
 
 // a honeycomb of light tubes in the xz plane, filling a frame round the bay:
@@ -195,7 +222,7 @@ const hexGrid = () => {
 };
 
 const posterTexture = (title: string, sub: string, a: string, b: string) =>
-    canvasTexture(512, 720, (ctx, w, h) => {
+    canvasTexture(512, 720, function* (ctx, w, h) {
         const g = ctx.createLinearGradient(0, 0, w, h);
         g.addColorStop(0, a);
         g.addColorStop(1, b);
@@ -220,7 +247,7 @@ const posterTexture = (title: string, sub: string, a: string, b: string) =>
         ctx.strokeStyle = 'rgba(255,255,255,0.8)';
         ctx.lineWidth = 8;
         ctx.strokeRect(20, 20, w - 40, h - 40);
-        speckle(ctx, w, h, 6000, 0.15);
+        yield* speckle(ctx, w, h, 6000, 0.15);
     });
 
 // the shop's name in glass tubes
@@ -248,7 +275,7 @@ const neonTexture = () =>
 
 // the fronts of a tool chest's drawers: graphite, aluminium pulls
 const drawerTexture = () =>
-    canvasTexture(256, 512, (ctx, w, h) => {
+    canvasTexture(256, 512, function* (ctx, w, h) {
         ctx.fillStyle = '#25282d';
         ctx.fillRect(0, 0, w, h);
         const rows = [0, 50, 100, 150, 210, 280, 360, 440, 512];
@@ -261,7 +288,7 @@ const drawerTexture = () =>
             ctx.fillStyle = g;
             ctx.fillRect(20, rows[i] + 8, w - 40, 6);
         }
-        speckle(ctx, w, h, 2000, 0.05);
+        yield* speckle(ctx, w, h, 2000, 0.05);
     });
 
 export default class GarageScene {
@@ -332,9 +359,11 @@ export default class GarageScene {
         return this.environment;
     }
 
-    build() {
+    *build(): Steps {
         if (this.built) return;
         this.built = true;
+        // the race's reveal never shows here
+        this.root.userData.revealSkip = true;
         const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
         const put = (geometry: THREE.BufferGeometry, material: THREE.Material, matrix?: THREE.Matrix4) => {
             if (matrix) geometry.applyMatrix4(matrix);
@@ -356,14 +385,15 @@ export default class GarageScene {
             new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 
         // shell
-        const floor = std(0xffffff, 0.36, 0, { map: floorTexture() });
+        const floor = std(0xffffff, 0.36, 0, { map: yield* floorTexture() });
         const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH, DEPTH), floor);
         floorMesh.rotation.x = -Math.PI / 2;
         floorMesh.receiveShadow = true;
         floorMesh.name = 'garage-floor';
         this.root.add(floorMesh);
 
-        const wallMap = wallTexture();
+        yield 'garage:floor';
+        const wallMap = yield* wallTexture();
         const walls = std(0xffffff, 0.75, 0.05, { map: wallMap });
         const sideMap = wallMap.clone();
         sideMap.repeat.set(DEPTH / WIDTH, 1);
@@ -382,7 +412,7 @@ export default class GarageScene {
         put(new THREE.PlaneGeometry(WIDTH, DEPTH), ceiling, at(0, HEIGHT, 0, 0, Math.PI / 2));
 
         // roller door on the front wall, behind where the camera starts
-        const shutter = std(0xffffff, 0.45, 0.55, { map: shutterTexture() });
+        const shutter = std(0xffffff, 0.45, 0.55, { map: yield* shutterTexture() });
         (shutter.map as THREE.Texture).wrapS = THREE.RepeatWrapping;
         (shutter.map as THREE.Texture).wrapT = THREE.RepeatWrapping;
         (shutter.map as THREE.Texture).repeat.set(3, 6);
@@ -394,7 +424,9 @@ export default class GarageScene {
 
         // the hexagon grid over the bay, hung on four rods
         const glow = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xf3f8ff, emissiveIntensity: 3, roughness: 1 });
+        yield 'garage:walls';
         put(hexGrid(), glow, at(0, HEIGHT - HEX_DROP, 0));
+        yield 'garage:grid';
         [-1, 1].forEach((sx) =>
             [-1, 1].forEach((sz) =>
                 box(0.02, HEX_DROP, 0.02, steelDark, sx * HEX_HALF_X, HEIGHT - HEX_DROP, sz * HEX_HALF_Z)
@@ -422,7 +454,7 @@ export default class GarageScene {
         );
 
         // tool chests in graphite with a red line round the top, posters
-        const chestFront = std(0xffffff, 0.35, 0.4, { map: drawerTexture() });
+        const chestFront = std(0xffffff, 0.35, 0.4, { map: yield* drawerTexture() });
         const chestBody = std(0x1b1d21, 0.3, 0.5);
         const chestTop = std(0x0f1012, 0.6, 0.2);
         const trim = std(0xc8102e, 0.35, 0.3);
@@ -453,14 +485,16 @@ export default class GarageScene {
             ['20.8 KM', 'NORDSCHLEIFE', '#0b7d8c', '#16171a', 6.6, 2.4, -DEPTH / 2 + 0.03],
             ['SEND IT', 'NO LIFT', '#c8102e', '#111214', 7.95, 2.4, -DEPTH / 2 + 0.03],
         ];
-        posters.forEach(([title, sub, a, b, x, y, z]) => {
-            const material = std(0xffffff, 0.7, 0, { map: posterTexture(title, sub, a, b) });
+        for (const [title, sub, a, b, x, y, z] of posters) {
+            const material = std(0xffffff, 0.7, 0, { map: yield* posterTexture(title, sub, a, b) });
             put(new THREE.PlaneGeometry(1.0, 1.4), material, at(x, y, z + 0.015));
             box(1.08, 1.48, 0.02, chestTop, x, y - 0.74, z);
-        });
+            yield 'garage:poster';
+        }
 
         // the neon sign over the roller door side of the back wall
-        const neon = new THREE.MeshBasicMaterial({ map: neonTexture(), transparent: true, toneMapped: false, depthWrite: false });
+        const neon = new THREE.MeshBasicMaterial({ map: yield* neonTexture(), transparent: true, toneMapped: false, depthWrite: false });
+        yield 'garage:neon';
         const sign = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), neon);
         sign.position.set(2.6, 4.3, -DEPTH / 2 + 0.06);
         sign.name = 'garage-neon';
@@ -491,6 +525,7 @@ export default class GarageScene {
         const ring = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xe8f4ff, emissiveIntensity: 2.4, roughness: 1 });
         put(new THREE.TorusGeometry(3.32, 0.016, 8, 160), ring, at(0, TURNTABLE_TOP, 0, 0, Math.PI / 2));
 
+        yield 'garage:parts';
         const unlit = new Set<THREE.Material>([ceiling, walls, sideWalls, glow, strip, panel, ring]);
         buckets.forEach((geometries, material) => {
             const merged = mergeGeometries(geometries);

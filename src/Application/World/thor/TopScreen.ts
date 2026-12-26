@@ -6,8 +6,8 @@ import {
     RIGHT_PILL,
     SINGLE_BOTTOM,
     SINGLE_TOP,
-    TOP,
 } from './layout';
+import { TOP } from './size';
 import {
     Ctx,
     LOOKS,
@@ -15,9 +15,11 @@ import {
     clockTime,
     createCanvas,
     duration,
+    dropShadow,
     fillBox,
     glass,
     linear,
+    setShadowScale,
     squircle,
     strokeBox,
     text,
@@ -209,7 +211,6 @@ const CONSOLES: ConsoleTile[] = [
 const POP_MS = 520;
 
 export default class TopScreen {
-    canvas: HTMLCanvasElement;
     private ctx: Ctx;
     private background: HTMLCanvasElement | null = null;
     private backgroundLook: Look | null = null;
@@ -219,12 +220,28 @@ export default class TopScreen {
     private panelOpen = 0;
     private shownPanel: 'quick' | 'friends' = 'quick';
     private lastAt = 0;
+    // an icon or a panel still has a way to go
+    moving = false;
     // the whole page, for the small picture of it with one screen in use
     private small: HTMLCanvasElement | null = null;
 
-    constructor(public scale: number) {
-        this.canvas = createCanvas(TOP.w * scale, TOP.h * scale);
-        this.ctx = this.canvas.getContext('2d') as Ctx;
+    // most is the sharpest this display gets, what the shadows and a cart's
+    // picture are made for
+    constructor(
+        public canvas: HTMLCanvasElement,
+        public scale: number,
+        private most: number,
+    ) {
+        this.ctx = canvas.getContext('2d') as Ctx;
+    }
+
+    // the canvas is empty after this, until the next draw
+    setScale(scale: number) {
+        this.scale = scale;
+        this.canvas.width = TOP.w * scale;
+        this.canvas.height = TOP.h * scale;
+        this.background = null;
+        this.small = null;
     }
 
     draw(
@@ -235,11 +252,14 @@ export default class TopScreen {
     ) {
         const { ctx, scale } = this;
         const look = LOOKS[os.settings.theme];
-        const ms = Math.min(100, now - this.lastAt);
+        // it may have stood still for long, a move starts with one frame
+        const ms = Math.min(this.moving ? 100 : 33, now - this.lastAt);
         this.lastAt = now;
+        this.moving = false;
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        setShadowScale(scale / this.most);
         if (os.view === 'game') {
-            drawGame(ctx, os, look, scale, now);
+            drawGame(ctx, os, look, scale, this.most);
         } else {
             this.drawBackground(look, now, os.showsHero ? 1 : 0.4);
             if (os.settings.single)
@@ -251,6 +271,7 @@ export default class TopScreen {
         const target = os.panel ? 1 : 0;
         this.panelOpen += (target - this.panelOpen) * (1 - Math.exp(-ms / 75));
         if (Math.abs(target - this.panelOpen) < 0.004) this.panelOpen = target;
+        else this.moving = true;
         if (os.panel) this.shownPanel = os.panel;
         if (this.panelOpen > 0) {
             ctx.fillStyle = look.dark ? '#000' : '#3a2f66';
@@ -268,10 +289,6 @@ export default class TopScreen {
             ctx.restore();
         }
         if (os.toast) this.drawToast(os.toast, look);
-    }
-
-    get moving() {
-        return this.panelOpen > 0 && this.panelOpen < 1;
     }
 
     private drawView(
@@ -407,6 +424,7 @@ export default class TopScreen {
             this.heroAt = this.lastHero ? now : -Infinity;
         }
         const t = Math.min(1, (now - this.heroAt) / POP_MS);
+        if (t < 1) this.moving = true;
         // a damped spring, one small overshoot
         const spring = 1 - Math.exp(-6.5 * t) * Math.cos(9 * t);
         const cx = HERO.x + HERO.w / 2;
@@ -425,9 +443,7 @@ export default class TopScreen {
             ctx.globalAlpha = 1;
         };
         ctx.save();
-        ctx.shadowColor = look.shadow;
-        ctx.shadowBlur = 26;
-        ctx.shadowOffsetY = 8;
+        dropShadow(ctx, look, 26, 8);
         if (this.lastHero && t < 0.35)
             icon(this.lastHero, 1 - t * 0.5, 1 - t / 0.35);
         icon(hero, 0.72 + 0.28 * (t < 1 ? spring : 1), Math.min(1, t * 5));

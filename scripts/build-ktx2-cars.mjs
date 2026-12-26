@@ -1,16 +1,18 @@
-// usage: node scripts/build-ktx2-cars.mjs [--gltfpack path] [carId | "carId lite" | "carId close" ...]
+// usage: node scripts/build-ktx2-cars.mjs [--gltfpack path] [--keep-textures] [carId | "carId lite" | "carId close" ...]
 // writes <model>.ktx2.glb next to each web car glb: the same model with its
 // textures as KTX2 (BasisU ETC1S, UASTC for normal maps), which stay
 // compressed on the gpu. the webp glb stays as the fallback for browsers
 // where the basis transcoder can't load. needs gltfpack 0.18 or newer (built
-// in BasisU); webp is expanded to png first since gltfpack can't read it
+// in BasisU); webp is expanded to png first since gltfpack can't read it.
+// --keep-textures takes them from the twin that's there: for a car whose
+// geometry changed and textures didn't, and it needs no gltfpack
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { draco, textureCompress } from '@gltf-transform/functions';
+import { NodeIO, PropertyType, Texture } from '@gltf-transform/core';
+import { ALL_EXTENSIONS, KHRTextureBasisu } from '@gltf-transform/extensions';
+import { dedup, draco, prune, textureCompress } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
 import ts from 'typescript';
@@ -21,6 +23,8 @@ const gltfpack =
     flag >= 0
         ? args.splice(flag, 2)[1]
         : process.env.GLTFPACK || path.join(os.homedir(), 'Assets/webstrafe/tools/bin/gltfpack');
+const keep = args.indexOf('--keep-textures');
+const keepTextures = keep >= 0 && Boolean(args.splice(keep, 1));
 
 const loadCarOptions = async () => {
     const source = await fs.readFile(new URL('../src/Application/carOptions.ts', import.meta.url), 'utf8');
@@ -48,6 +52,42 @@ const jobs = cars
     )
     .filter((job) => !args.length || args.some((id) => id === job.id || id === job.id.split(' ')[0]));
 
+// material and slot -> texture, material extensions included
+const textureSlots = (doc) => {
+    const slots = new Map();
+    const collect = (owner, name) => {
+        for (const edge of doc.getGraph().listChildEdges(owner)) {
+            const child = edge.getChild();
+            const key = `${name}|${edge.getName()}`;
+            if (child instanceof Texture) slots.set(key, child);
+            else if (child.extensionName) collect(child, `${name}|${child.extensionName}`);
+        }
+    };
+    for (const material of doc.getRoot().listMaterials()) collect(material, material.getName());
+    return slots;
+};
+
+// the new geometry with the old twin's textures
+const swapTextures = async (doc, twin) => {
+    const encoded = textureSlots(twin);
+    for (const [slot, texture] of textureSlots(doc)) {
+        const image = encoded.get(slot)?.getImage();
+        if (!image) throw new Error(`no ktx2 texture for ${slot}`);
+        texture.setImage(image).setMimeType('image/ktx2');
+    }
+    doc.createExtension(KHRTextureBasisu).setRequired(true);
+    doc.getRoot()
+        .listExtensionsUsed()
+        .filter((ext) => ext.extensionName === 'EXT_texture_webp')
+        .forEach((ext) => ext.dispose());
+    // gltfpack shares the meshes that are the same, like the wheels
+    await doc.transform(
+        dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.MESH] }),
+        prune({ propertyTypes: [PropertyType.PRIMITIVE, PropertyType.ACCESSOR] })
+    );
+    return doc;
+};
+
 for (const car of jobs) {
     const input = car.input;
     const output = input.replace(/\.glb$/, '.ktx2.glb');
@@ -59,16 +99,20 @@ for (const car of jobs) {
         .listExtensionsUsed()
         .filter((ext) => ext.extensionName === 'KHR_draco_mesh_compression')
         .forEach((ext) => ext.dispose());
-    await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'png' }));
-    await io.write(png, doc);
+    let result;
+    if (keepTextures) {
+        result = await swapTextures(doc, await io.read(output));
+    } else {
+        await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'png' }));
+        await io.write(png, doc);
 
-    // -kn -km -ke keep the node names (wheel rigs), materials and extras,
-    // -noq leaves the geometry as it is for draco below
-    execFileSync(gltfpack, ['-i', png, '-o', packed, '-tc', '-tu', 'normal', '-kn', '-km', '-ke', '-noq', '-tj', '8'], {
-        stdio: 'pipe',
-    });
-
-    const result = await io.read(packed);
+        // -kn -km -ke keep the node names (wheel rigs), materials and extras,
+        // -noq leaves the geometry as it is for draco below
+        execFileSync(gltfpack, ['-i', png, '-o', packed, '-tc', '-tu', 'normal', '-kn', '-km', '-ke', '-noq', '-tj', '8'], {
+            stdio: 'pipe',
+        });
+        result = await io.read(packed);
+    }
     await result.transform(
         draco({
             method: 'edgebreaker',

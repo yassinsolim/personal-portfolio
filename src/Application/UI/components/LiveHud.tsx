@@ -5,6 +5,10 @@ import Minimap from './Minimap';
 import LobbyRaceHud, { RaceStandings } from './LobbyRaceHud';
 import { useHud } from '../hudState';
 
+type Outline = React.ComponentProps<typeof Minimap>['outline'];
+
+const NO_BOUNDS: number[] = [];
+
 const FpsBadge = () => {
     const [stats, setStats] = useState<{ fps: number; ms: number }>({ fps: 60, ms: 16.7 });
     useEffect(() => {
@@ -39,8 +43,72 @@ const FpsBadge = () => {
     );
 };
 
-// everything over the view that follows the car, on its own so the rest of
-// the ui doesn't render with it
+const LiveGauges = () => {
+    const hud = useHud((state) => state);
+    return (
+        <RaceHudGauges
+            speedKph={hud.speedKph}
+            gear={hud.gear < 0 ? 'R' : String(hud.gear)}
+            rpm={hud.rpm}
+            redlineRpm={hud.redlineRpm || 7000}
+            tachMaxRpm={hud.tachMaxRpm}
+            lapTimeMs={hud.lapTimeMs}
+            lapRunning={hud.lapRunning}
+            lapArmed={hud.lapArmed}
+            lastLapMs={hud.lastLapMs || 0}
+            bestLapMs={hud.bestLapMs || 0}
+            delta={hud.lapDelta ?? null}
+            dirty={Boolean(hud.lapDirty)}
+            lastDirty={Boolean(hud.lastLapDirty)}
+            ghost={hud.ghost || null}
+            sectors={hud.sectors || null}
+        />
+    );
+};
+
+const LiveRace = () => {
+    const race = useHud((state) => state.race || null);
+    return race && <LobbyRaceHud race={race} />;
+};
+
+const LiveMinimap = ({ outline }: { outline: Outline }) => {
+    const map = useHud((state) => state.map);
+    const bounds = useHud((state) => state.sectors?.bounds);
+    return map ? (
+        <Minimap
+            outline={outline}
+            bounds={bounds || NO_BOUNDS}
+            x={map.x}
+            z={map.z}
+            heading={map.heading}
+            remotes={map.remotes}
+        />
+    ) : null;
+};
+
+const LiveDrift = ({ best }: { best: number }) => {
+    const drift = useHud((state) => (state.track === 'drift' && state.drift) || null);
+    return drift && <DriftHud drift={drift} best={best} />;
+};
+
+const Rewind = () => {
+    const rewind = useHud((state) => state.rewind);
+    if (typeof rewind !== 'number') return null;
+    return (
+        <div className="race-rewind" data-prevent-click>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M11 6v12l-8.5-6zM21 6v12l-8.5-6z" />
+            </svg>
+            <span>Rewind</span>
+            <i>
+                <b style={{ width: `${Math.round(rewind * 100)}%` }} />
+            </i>
+        </div>
+    );
+};
+
+// everything over the view that follows the car, each part on its own so it
+// only renders when what it shows changes, and the rest of the ui never does
 const LiveHud = ({
     garageOpen,
     showFps,
@@ -49,60 +117,18 @@ const LiveHud = ({
 }: {
     garageOpen: boolean;
     showFps: boolean;
-    outline: React.ComponentProps<typeof Minimap>['outline'];
+    outline: Outline;
     bestDrift: number;
-}) => {
-    const hud = useHud((state) => state);
-    return (
-        <>
-            {showFps && !garageOpen && <FpsBadge />}
-            {!garageOpen && (
-                <RaceHudGauges
-                    speedKph={hud.speedKph}
-                    gear={hud.gear < 0 ? 'R' : String(hud.gear)}
-                    rpm={hud.rpm}
-                    redlineRpm={hud.redlineRpm || 7000}
-                    tachMaxRpm={hud.tachMaxRpm}
-                    lapTimeMs={hud.lapTimeMs}
-                    lapRunning={hud.lapRunning}
-                    lapArmed={hud.lapArmed}
-                    lastLapMs={hud.lastLapMs || 0}
-                    bestLapMs={hud.bestLapMs || 0}
-                    delta={hud.lapDelta ?? null}
-                    dirty={Boolean(hud.lapDirty)}
-                    lastDirty={Boolean(hud.lastLapDirty)}
-                    ghost={hud.ghost || null}
-                    sectors={hud.sectors || null}
-                />
-            )}
-            {hud.race && !garageOpen && <LobbyRaceHud race={hud.race} />}
-            {typeof hud.rewind === 'number' && (
-                <div className="race-rewind" data-prevent-click>
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M11 6v12l-8.5-6zM21 6v12l-8.5-6z" />
-                    </svg>
-                    <span>Rewind</span>
-                    <i>
-                        <b style={{ width: `${Math.round(hud.rewind * 100)}%` }} />
-                    </i>
-                </div>
-            )}
-            {hud.map && !garageOpen && (
-                <Minimap
-                    outline={outline}
-                    bounds={hud.sectors?.bounds || []}
-                    x={hud.map.x}
-                    z={hud.map.z}
-                    heading={hud.map.heading}
-                    remotes={hud.map.remotes}
-                />
-            )}
-            {!garageOpen && hud.track === 'drift' && hud.drift && (
-                <DriftHud drift={hud.drift} best={bestDrift} />
-            )}
-        </>
-    );
-};
+}) => (
+    <>
+        {showFps && !garageOpen && <FpsBadge />}
+        {!garageOpen && <LiveGauges />}
+        {!garageOpen && <LiveRace />}
+        <Rewind />
+        {!garageOpen && <LiveMinimap outline={outline} />}
+        {!garageOpen && <LiveDrift best={bestDrift} />}
+    </>
+);
 
 // the places of a lobby race that isn't over for you
 export const LiveStandings = () => {

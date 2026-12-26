@@ -1,6 +1,6 @@
 // room v2 budget and layout check.
 //   node scripts/room/check-room.mjs [--json] [file.glb ...]
-// defaults to the four exports in static/models/Room. per file: triangles,
+// defaults to the two exports in static/models/Room. per file: triangles,
 // draws (mesh x material), texture and geometry bytes, gpu memory estimate,
 // the node and material names, each top level node's box (against the car's),
 // and the three screens' corners and uvs read back from the glb next to the
@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const files = args.filter((a) => !a.startsWith('--'));
 if (!files.length) {
-    for (const name of ['room_v2.glb', 'room_v2.ktx2.glb', 'room_v2.low.glb', 'room_v2.low.ktx2.glb']) {
+    for (const name of ['room_v2.glb', 'room_v2.low.glb']) {
         files.push(path.join(repo, 'static/models/Room', name));
     }
 }

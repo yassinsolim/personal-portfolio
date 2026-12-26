@@ -74,6 +74,7 @@ import {
 } from '../../carOptions';
 import type { CarOption } from '../../carOptions';
 import { legacyColor } from '../../Utils/LegacyColor';
+import { freeModel } from '../../Utils/freeModel';
 
 const SPAWN_T = 0.003;
 // real gravity for the vertical motion. the old squeezed track needed 32 to
@@ -326,21 +327,9 @@ type CloseCar = {
     sky: THREE.CubeTexture;
 };
 
-// a car that won't show again leaves the gpu. anything it shared with another
-// car is uploaded again when that one draws
-const freeModel = (model: THREE.Object3D) => {
-    model.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.geometry.dispose();
-        [mesh.material].flat().forEach((material) => {
-            Object.values(material).forEach((value) => {
-                if (value instanceof THREE.Texture && !value.isRenderTargetTexture) value.dispose();
-            });
-            material.dispose();
-        });
-    });
-};
+// cars kept ready to show at once: the picked one, the one before it and one
+// more
+const MAX_CACHED_CARS = 3;
 
 export default class RaceVehicle {
     application: Application;
@@ -380,6 +369,10 @@ export default class RaceVehicle {
     cachedModels: Map<string, THREE.Group>;
     loadingPromises: Map<string, Promise<THREE.Group>>;
     closeCar: CloseCar | null = null;
+    // the other cars on track now, which stay ready
+    carsInUse: () => string[] = () => [];
+    // gets a car ready to draw before it's put on screen, null when it is
+    beforeShow: (model: THREE.Group, carId: string) => Promise<void> | null = () => null;
     wheelWarningCarIds: Set<string>;
     active: boolean;
     grounded: boolean;
@@ -698,7 +691,7 @@ export default class RaceVehicle {
         const close = this.closeCar?.carId === carId ? this.closeCar.model : null;
         const ready = closeUp ? close : this.getPreparedModel(carId);
         if (ready) {
-            this.swapModel(ready);
+            this.showWhenReady(carId, ready, closeUp);
             return;
         }
 
@@ -706,12 +699,22 @@ export default class RaceVehicle {
             ? this.loadCloseModel(carId).then((model) => model || this.ensurePreparedModel(carId))
             : this.ensurePreparedModel(carId);
         void loading.then((model) => {
+            if (model) this.showWhenReady(carId, model, closeUp);
+        });
+    }
+
+    // the last car stays on screen while this one gets ready to draw
+    private showWhenReady(carId: string, model: THREE.Group, closeUp: boolean) {
+        const show = () => {
             // a load from before a switch between lite and full, or before the
             // camera moved in or out, isn't shown
-            if (!model || Boolean(model.userData.raceLite) !== this.cheapMaterials) return;
+            if (Boolean(model.userData.raceLite) !== this.cheapMaterials) return;
             if (closeUp !== this.seenCloseUp()) return;
             this.swapModelIfCurrent(carId, model);
-        });
+        };
+        const getting = model === this.carModel ? null : this.beforeShow(model, carId);
+        if (getting) void getting.catch(() => undefined).then(show);
+        else show();
     }
 
     // switch to the weak gpu car materials: models already prepared are
@@ -719,7 +722,7 @@ export default class RaceVehicle {
     useCheapMaterials() {
         if (this.cheapMaterials) return;
         this.cheapMaterials = true;
-        this.cachedModels.clear();
+        [...this.cachedModels.keys()].forEach((id) => this.dropModel(id));
         if (this.currentCarId && this.carModel)
             this.setModel(this.currentCarId);
     }
@@ -728,7 +731,7 @@ export default class RaceVehicle {
     useFullMaterials() {
         if (!this.cheapMaterials) return;
         this.cheapMaterials = false;
-        this.cachedModels.clear();
+        [...this.cachedModels.keys()].forEach((id) => this.dropModel(id));
         this.closeCar = null;
         if (this.currentCarId && this.carModel)
             this.setModel(this.currentCarId);
@@ -769,8 +772,9 @@ export default class RaceVehicle {
         loadPromise
             .then((loadedModel) => {
                 // a full model finishing after the switch to lite isn't kept
-                if (cheap === this.cheapMaterials)
-                    this.cachedModels.set(carId, loadedModel);
+                if (cheap !== this.cheapMaterials) return;
+                this.cachedModels.set(carId, loadedModel);
+                this.trimModels();
             })
             .catch((error) => {
                 console.warn(
@@ -826,9 +830,13 @@ export default class RaceVehicle {
 
     getPreparedModel(carId: string) {
         const cached = this.cachedModels.get(carId);
-        if (cached) return cached;
-        // the preloaded model is the full detail one
-        if (this.cheapMaterials) return null;
+        if (cached) {
+            // the newest at the end (trimModels)
+            this.cachedModels.delete(carId);
+            this.cachedModels.set(carId, cached);
+            return cached;
+        }
+        // the parsed file is the full detail one
 
         const option = carOptionsById[carId];
         if (!option) return null;
@@ -838,7 +846,39 @@ export default class RaceVehicle {
 
         const prepared = this.prepareModel(gltf.scene.clone(true), carId);
         this.cachedModels.set(carId, prepared);
+        this.trimModels();
         return prepared;
+    }
+
+    // the cars used last stay ready, the others leave memory: a car is up to
+    // 100 MB, and trying them all in the garage kept every one
+    trimModels() {
+        const pinned = new Set([this.currentCarId, this.look.wheels, ...this.carsInUse()]);
+        const spare = [...this.cachedModels.keys()].filter((id) => !pinned.has(id));
+        const extra = Math.max(0, this.cachedModels.size - MAX_CACHED_CARS);
+        // the last one in is about to be used
+        spare.slice(0, -1).slice(0, extra).forEach((id) => {
+            this.dropModel(id);
+            const room = this.application.world?.car?.model;
+            if (room?.userData.roomCarId === id) return;
+            const keep = [...this.cachedModels.values()];
+            if (this.carModel) keep.push(this.carModel);
+            this.resources.freeGltf(carOptionsById[id].resourceName, keep);
+        });
+    }
+
+    dropModel(carId: string) {
+        const model = this.cachedModels.get(carId);
+        this.cachedModels.delete(carId);
+        // one still on screen goes when the next car takes its place
+        if (!model || model === this.carModel) return;
+        const keep = [...this.cachedModels.values()];
+        [this.carModel, this.closeCar?.model, this.application.world?.car?.model].forEach(
+            (other) => {
+                if (other) keep.push(other);
+            }
+        );
+        freeModel(model, keep);
     }
 
     prepareModel(model: THREE.Group, carId: string, sky = getCheapSkyCube()) {
@@ -3922,7 +3962,11 @@ export default class RaceVehicle {
         this.carModel = model;
         if (last && last !== model) {
             last.removeFromParent();
-            if (last.userData.raceClose && last !== this.closeCar?.model) freeModel(last);
+            const keep = [...this.cachedModels.values(), model];
+            if (this.closeCar?.model) keep.push(this.closeCar.model);
+            const room = this.application.world?.car?.model;
+            if (room) keep.push(room);
+            if (!keep.includes(last)) freeModel(last, keep);
         }
         holder.add(model);
         this.applyModelMetadata(model);

@@ -53,7 +53,8 @@ test('the office chair preserves woven mesh materials, translucent backrest alph
     assert.ok(materials.has('chair-nylon'), 'missing chair-nylon material');
     assert.ok(materials.has('chair-seat-mesh'), 'missing chair-seat-mesh material');
     assert.ok(materials.has('chair-back-mesh'), 'missing chair-back-mesh material');
-    assert.ok(materials.has('chair-lumbar-pad'), 'missing chair-lumbar-pad material');
+    // merged into the frame's material by optimize-props.mjs
+    assert.ok(materials.get('chair-nylon').getExtras().parts?.includes('chair-lumbar-pad'));
     const backMeshMat = materials.get('chair-back-mesh');
     assert.equal(backMeshMat.getAlphaMode(), 'BLEND', 'backrest mesh must use BLEND alpha');
     assert.ok(backMeshMat.getBaseColorTexture(), 'backrest mesh must carry woven alpha texture');

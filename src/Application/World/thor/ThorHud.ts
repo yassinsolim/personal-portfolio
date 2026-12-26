@@ -1,5 +1,5 @@
 import { isMobileDevice } from '../../Utils/Device';
-import { BOTTOM, TOP } from './layout';
+import { BOTTOM, TOP } from './size';
 import type { ScreenName } from './ThorOs';
 
 // what sits over the page while the thor is in use: the line with the keys,

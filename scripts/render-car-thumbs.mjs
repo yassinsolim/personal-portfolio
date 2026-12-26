@@ -58,7 +58,7 @@ await page.waitForFunction(() => performance.getEntriesByName('loader:os').lengt
 await page.waitForSelector('.garage-launch', { timeout: 30000 });
 await page.waitForTimeout(1500);
 await page.locator('.garage-launch').click();
-await page.waitForFunction(() => window.Application.world.raceManager?.garageOpen, null, { timeout: 120000 });
+await page.waitForFunction(() => window.Application.world.raceManager?.garageStash, null, { timeout: 120000 });
 await page.addStyleTag({ content: '.garage-panel,.garage-title,.look-hint,.garage-launch{display:none!important}' });
 await fs.mkdir('static/images/cars', { recursive: true });
 
@@ -71,7 +71,7 @@ for (const id of cars) {
     await page.waitForFunction(
         (car) => {
             const vehicle = window.Application.world.raceManager.vehicle;
-            return vehicle.currentCarId === car && vehicle.carModel?.userData.raceWheelMeta?.length;
+            return vehicle.carModel && vehicle.carModel === vehicle.cachedModels.get(car);
         },
         id,
         { timeout: 120000 }

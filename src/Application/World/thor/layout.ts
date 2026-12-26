@@ -10,12 +10,10 @@ import {
 import type { View } from './catalog';
 import { CALCULATOR_KEYS } from './apps/calculator';
 import { KEYBOARD, KEY_WIDTH } from './apps/keyboard';
+import { BOTTOM } from './size';
 
 // where everything that can be pressed is, in each screen's own pixels: half
 // the thor's real ones. drawing, touch and the d-pad all read these rects
-
-export const TOP = { w: 960, h: 540 };
-export const BOTTOM = { w: 620, h: 540 };
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Target = Rect & { id: string };

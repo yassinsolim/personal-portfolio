@@ -5,7 +5,8 @@
 - Outer portfolio baseline and room assets: Henry Heffernan
   - Repo: https://github.com/henryjeff/portfolio-website
   - License: MIT, Copyright 2024 Henry Heffernan (notice below)
-  - Files from that repo, byte for byte: the environment map (`static/textures/environmentMap/`).
+  - From that repo, resized to 512 px and saved as WebP: the environment map
+    (`static/textures/environmentMap/`).
     The old room models and their bakes are gone since room v2; its studio backdrop mesh comes
     from upstream's `environment.glb` (re-baked, inside `static/models/Room/room_v2*.glb`)
   - Upstream doesn't say where the environment map came from. Its room sounds and radio tracks

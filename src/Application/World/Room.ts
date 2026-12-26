@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import Application from '../Application';
+import { freezeStatic } from '../Utils/freezeStatic';
 import { DEFAULT_ANCHORS, FLOOR_Y, UNITS_PER_METRE, type AnchorName } from './screens/layout';
 import type { FocusTarget } from './screens/Screens';
 
@@ -122,6 +123,7 @@ export default class Room {
 
         this.scene.add(chairGroup);
         this.groups.push(chairGroup);
+        freezeStatic(chairGroup);
     }
 
     // replace the baked low-poly room_pc with the detailed PBR Phanteks NV5 GLB
@@ -192,6 +194,7 @@ export default class Room {
 
         this.scene.add(pcGroup);
         this.groups.push(pcGroup);
+        freezeStatic(pcGroup);
         this.pc = pcGroup;
     }
 

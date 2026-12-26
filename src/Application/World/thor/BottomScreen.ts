@@ -1,7 +1,6 @@
 import { DOCK, PORTS, fps, tileById } from './catalog';
 import type ThorOs from './ThorOs';
 import {
-    BOTTOM,
     BUTTON_CENTER,
     DOCK_BAR,
     PAD_CENTER,
@@ -12,6 +11,7 @@ import {
     inPage,
     scrollsSideways,
 } from './layout';
+import { BOTTOM } from './size';
 import {
     Ctx,
     LOOKS,
@@ -22,6 +22,7 @@ import {
     glass,
     linear,
     paragraph,
+    setShadowScale,
     strokeBox,
     text,
 } from './draw';
@@ -48,7 +49,6 @@ const GLYPH_KEYS: Record<string, string> = {
 };
 
 export default class BottomScreen {
-    canvas: HTMLCanvasElement;
     private ctx: Ctx;
     private background: HTMLCanvasElement | null = null;
     private backgroundLook: Look | null = null;
@@ -59,9 +59,21 @@ export default class BottomScreen {
     // it still has a way to go
     moving = false;
 
-    constructor(public scale: number) {
-        this.canvas = createCanvas(BOTTOM.w * scale, BOTTOM.h * scale);
-        this.ctx = this.canvas.getContext('2d') as Ctx;
+    // most is the sharpest this display gets, what the shadows are made for
+    constructor(
+        public canvas: HTMLCanvasElement,
+        public scale: number,
+        private most: number,
+    ) {
+        this.ctx = canvas.getContext('2d') as Ctx;
+    }
+
+    // the canvas is empty after this, until the next draw
+    setScale(scale: number) {
+        this.scale = scale;
+        this.canvas.width = BOTTOM.w * scale;
+        this.canvas.height = BOTTOM.h * scale;
+        this.background = null;
     }
 
     private drawBackground(look: Look) {
@@ -107,6 +119,7 @@ export default class BottomScreen {
         const ms = Math.min(100, now - this.lastAt);
         this.lastAt = now;
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        setShadowScale(scale / this.most);
         this.drawBackground(look);
         const targets = os.targets();
         if (os.view === 'game') {

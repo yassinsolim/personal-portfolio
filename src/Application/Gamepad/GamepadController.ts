@@ -275,9 +275,13 @@ export default class GamepadController {
             : 0;
         this.lastFrame = now;
         const down = Array.from(pad.buttons, (button) => button.pressed);
+        const prev = this.prev;
+        this.prev = down;
+        // plugged in but not in use, like a set of pedals. finding out what
+        // the page shows lays it out, which is too much for every frame
+        if (!padShared.active && !started) return;
         const [lx, ly] = stick(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
         const [rx, ry] = lookStick(pad);
-        const prev = this.prev;
         const frame: Frame = {
             pad,
             down,
@@ -289,7 +293,6 @@ export default class GamepadController {
             dt,
             now,
         };
-        this.prev = down;
 
         const context = this.resolveContext();
         const key = this.keyOf(context);
@@ -298,7 +301,6 @@ export default class GamepadController {
         padShared.menuOpen = context === 'menu' || context === 'transition';
 
         if (!padShared.active) {
-            if (!started) return;
             this.kind = padKind(pad.id);
             this.setActive(true);
             this.since = now;

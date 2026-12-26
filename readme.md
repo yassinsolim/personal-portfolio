@@ -18,7 +18,7 @@ After the room loads, one click starts a solo lap: **Play Solo** on the room pan
   https://github.com/henryjeff/portfolio-website  
   (Henry: https://twitter.com/henryheffernan)  
   MIT, Copyright 2024 Henry Heffernan. The root `LICENSE` keeps that notice and adds one for the newer work.  
-  Still from that repo, byte for byte: the environment map in `static/textures/environmentMap/`. The studio backdrop mesh comes from his `environment.glb`, re-baked inside the room v2 models. The desk, monitors, and PC in room v2 are new. Detail is in `CREDITS.md`.
+  Still from that repo, resized and saved as WebP: the environment map in `static/textures/environmentMap/`. The studio backdrop mesh comes from his `environment.glb`, re-baked inside the room v2 models. The desk, monitors, and PC in room v2 are new. Detail is in `CREDITS.md`.
 
 - The inner OS (yassinOS) is based on Dustin Brett's daedalOS  
   https://github.com/DustinBrett/daedalOS  

@@ -5,6 +5,7 @@ import UIEventBus from '../UI/EventBus';
 import { applyBmwM5GlassTint } from '../Utils/BmwM5GlassTint';
 import { applyCarFinish } from '../Utils/CarFinish';
 import { addContactShadow } from './CarContactShadow';
+import { freeModel } from '../Utils/freeModel';
 import { CAR_GROUND_Y, FLOOR_Y, OLD_DESK_CENTER, UNITS_PER_METRE } from './screens/layout';
 import { carOptionsById, getStoredCarId } from '../carOptions';
 import type { CarOption } from '../carOptions';
@@ -65,7 +66,6 @@ export default class Car {
     raycaster: THREE.Raycaster;
     model: THREE.Group | null;
     currentCarId: string;
-    cachedModels: Map<string, THREE.Group>;
     loadingPromises: Map<string, Promise<THREE.Group>>;
 
     constructor() {
@@ -76,7 +76,6 @@ export default class Car {
         this.raycaster = new THREE.Raycaster();
         this.model = null;
         this.currentCarId = getStoredCarId();
-        this.cachedModels = new Map();
         this.loadingPromises = new Map();
 
         this.setModel(this.currentCarId);
@@ -90,7 +89,14 @@ export default class Car {
             if (!carId || carId === this.currentCarId) return;
             if (!carOptionsById[carId]) return;
             this.currentCarId = carId;
-            this.setModel(carId);
+            // out of sight during the race and the garage: the room gets its
+            // car when it's back, not every car that was tried on the way
+            if (!this.application.world?.raceManager?.active) this.setModel(carId);
+        });
+        // ahead of RaceTransition's handler, which dresses the car
+        UIEventBus.on('raceMode:changed', (state: { active?: boolean } | undefined) => {
+            if (state?.active || this.model?.userData.roomCarId === this.currentCarId) return;
+            this.setModel(this.currentCarId);
         });
     }
 
@@ -104,9 +110,23 @@ export default class Car {
         this.loadCarModel(carId);
     }
 
+    // the last car leaves the gpu. its file goes too, unless the race still
+    // has that car ready: it lets go of it itself (RaceVehicle.trimModels)
+    freeCar(last: THREE.Group, next: THREE.Group) {
+        const raced = this.application.world?.raceManager?.vehicle.cachedModels;
+        const keep = [next, ...(raced ? raced.values() : [])];
+        freeModel(last, keep);
+        const lastId = last.userData.roomCarId as string;
+        if (!raced?.has(lastId)) {
+            this.resources.freeGltf(carOptionsById[lastId].resourceName, keep);
+        }
+    }
+
     swapCar(car: THREE.Group) {
-        if (this.model && this.model !== car) {
-            this.scene.remove(this.model);
+        const last = this.model;
+        if (last && last !== car) {
+            this.scene.remove(last);
+            this.freeCar(last, car);
         }
 
         this.model = car;
@@ -124,14 +144,15 @@ export default class Car {
         UIEventBus.dispatch('car:roomModelReady', this.currentCarId);
     }
 
+    // the car on the floor, once it's the picked one
     ensureCarModel(carId: string): Promise<THREE.Group | null> {
-        const prepared = this.getPreparedCar(carId);
-        if (prepared) return Promise.resolve(prepared);
         const loading = this.loadingPromises.get(carId);
         if (loading) {
             return loading.catch(() => null);
         }
-        return Promise.resolve(null);
+        return Promise.resolve(
+            this.model?.userData.roomCarId === carId ? this.model : null
+        );
     }
 
     swapCarIfCurrent(carId: string, car: THREE.Group) {
@@ -169,10 +190,7 @@ export default class Car {
         this.loadingPromises.set(carId, loadPromise);
 
         loadPromise
-            .then((car) => {
-                this.cachedModels.set(carId, car);
-                this.swapCarIfCurrent(carId, car);
-            })
+            .then((car) => this.swapCarIfCurrent(carId, car))
             .catch(() => {})
             .finally(() => {
                 this.loadingPromises.delete(carId);
@@ -180,8 +198,7 @@ export default class Car {
     }
 
     getPreparedCar(carId: string) {
-        const cached = this.cachedModels.get(carId);
-        if (cached) return cached;
+        if (this.model?.userData.roomCarId === carId) return this.model;
 
         const carOption = carOptionsById[carId];
         if (!carOption) return null;
@@ -192,8 +209,6 @@ export default class Car {
         const car = gltf.scene.clone(true);
         this.cloneMaterials(car);
         this.prepareCarModel(car, carOption);
-
-        this.cachedModels.set(carId, car);
 
         return car;
     }

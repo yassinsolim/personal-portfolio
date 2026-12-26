@@ -95,6 +95,20 @@ const copyInto = (
     draw(renderer, copy, target);
 };
 
+// its four programs start compiling (in parallel, where the driver can) while
+// the models download, so the first car's shadow doesn't wait for them
+export const compileContactShadow = (renderer: THREE.WebGLRenderer) => {
+    const target = new THREE.WebGLRenderTarget(1, 1);
+    const previous = renderer.getRenderTarget();
+    // what a program looks like depends on where it draws
+    renderer.setRenderTarget(target);
+    [getDepthMaterial(), horizontalBlur, verticalBlur, copy].forEach((material) => {
+        renderer.compile(new THREE.Mesh(getQuad().geometry, material), quadCamera);
+    });
+    renderer.setRenderTarget(previous);
+    target.dispose();
+};
+
 // groundY is where the tyres touch, lift raises the plane from there. both are
 // in the car's world units: room scene units, race mode meters
 export const addContactShadow = (
@@ -127,9 +141,9 @@ export const addContactShadow = (
     camera.rotation.x = Math.PI / 2;
     camera.updateMatrixWorld();
 
-    const target = new THREE.WebGLRenderTarget(texWidth, texHeight, {
-        samples: 4,
-    });
+    // no msaa: the half size blur buffer averages 2x2 of these and the blur
+    // takes care of what's left of an edge
+    const target = new THREE.WebGLRenderTarget(texWidth, texHeight);
     const scene = new THREE.Scene();
     scene.overrideMaterial = getDepthMaterial();
 
@@ -160,26 +174,23 @@ export const addContactShadow = (
     blur(renderer, small, scratch, BLUR_PASSES);
     copyInto(renderer, small, result);
 
-    // read it back so the shadow is a plain texture: no render targets kept
-    // alive per cached car, and the scene exporter can handle it
+    // the shadow is a plain texture, copied on the gpu: no render targets kept
+    // alive per car, and nothing here waits for the gpu. its pixels follow
+    // later, for the scene exporter and a restored context
     const pixels = new Uint8Array(blurWidth * blurHeight * 4);
-    renderer.readRenderTargetPixels(
-        result,
-        0,
-        0,
-        blurWidth,
-        blurHeight,
-        pixels
-    );
-    renderer.setRenderTarget(previousTarget);
-    renderer.setClearColor(previousColor, previousAlpha);
-    [target, small, scratch, result].forEach((t) => t.dispose());
-
     const texture = new THREE.DataTexture(pixels, blurWidth, blurHeight);
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.magFilter = THREE.LinearFilter;
     texture.generateMipmaps = true;
     texture.needsUpdate = true;
+    renderer.initTexture(texture);
+    renderer.copyTextureToTexture(result.texture, texture);
+    renderer
+        .readRenderTargetPixelsAsync(result, 0, 0, blurWidth, blurHeight, pixels)
+        .catch(() => undefined);
+    renderer.setRenderTarget(previousTarget);
+    renderer.setClearColor(previousColor, previousAlpha);
+    [target, small, scratch, result].forEach((t) => t.dispose());
 
     const geometry = new THREE.PlaneGeometry(width, depth).rotateX(
         -Math.PI / 2

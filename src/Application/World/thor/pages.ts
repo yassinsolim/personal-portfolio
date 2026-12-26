@@ -9,7 +9,7 @@ import {
 import type { View } from './catalog';
 import type ThorOs from './ThorOs';
 import type { DeviceStatus } from './TopScreen';
-import { TOP } from './layout';
+import { TOP } from './size';
 import {
     Ctx,
     Look,
@@ -508,13 +508,40 @@ export const PAGES: Partial<Record<View, Page>> = {
 
 let picture: { canvas: HTMLCanvasElement; ctx: Ctx; image: ImageData } | null =
     null;
+let enlarged: HTMLCanvasElement | null = null;
+
+// every cart pixel as big as the next one. where they don't come out whole on
+// this canvas, the picture is drawn a little too big and then made to fit
+const drawPicture = (
+    ctx: Ctx,
+    from: HTMLCanvasElement,
+    x: number,
+    y: number,
+    size: number,
+    scale: number,
+) => {
+    const times = (size * scale) / GAME_SIZE;
+    const whole = Math.ceil(times - 0.01);
+    if (whole - times < 0.01) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(from, x, y, size, size);
+        ctx.imageSmoothingEnabled = true;
+        return;
+    }
+    const side = whole * GAME_SIZE;
+    if (enlarged?.width !== side) enlarged = createCanvas(side, side);
+    const to = enlarged.getContext('2d') as Ctx;
+    to.imageSmoothingEnabled = false;
+    to.drawImage(from, 0, 0, side, side);
+    ctx.drawImage(enlarged, x, y, size, size);
+};
 
 export const drawGame = (
     ctx: Ctx,
     os: ThorOs,
     look: Look,
     scale: number,
-    now: number,
+    most: number,
 ) => {
     const { game } = os;
     if (!game) return;
@@ -531,10 +558,11 @@ export const drawGame = (
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, TOP.w, TOP.h);
     ctx.globalAlpha = 1;
-    // whole screen pixels for every cart pixel
+    // whole screen pixels for every cart pixel at full sharpness, and the
+    // same size on the glass at any other
     const size =
-        (Math.max(1, Math.floor((TOP.h * scale) / GAME_SIZE)) * GAME_SIZE) /
-        scale;
+        (Math.max(1, Math.floor((TOP.h * most) / GAME_SIZE)) * GAME_SIZE) /
+        most;
     const x = (TOP.w - size) / 2;
     const y = (TOP.h - size) / 2;
     if (game.run) {
@@ -549,9 +577,7 @@ export const drawGame = (
         }
         new Uint32Array(picture.image.data.buffer).set(game.run.render());
         picture.ctx.putImageData(picture.image, 0, 0);
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(picture.canvas, x, y, size, size);
-        ctx.imageSmoothingEnabled = true;
+        drawPicture(ctx, picture.canvas, x, y, size, scale);
     } else {
         ctx.fillStyle = '#0b0c12';
         ctx.fillRect(x, y, size, size);
@@ -567,7 +593,6 @@ export const drawGame = (
                 color: '#a4a8b5',
                 align: 'center',
             });
-        void now;
     }
     if (game.status === 'paused') {
         ctx.fillStyle = 'rgba(4,5,10,0.62)';
