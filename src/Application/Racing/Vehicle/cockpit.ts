@@ -431,7 +431,7 @@ export const corner = (index: THREE.BufferAttribute | null, i: number) =>
 
 // a mesh's geometry down to the given triangles, sharing its attributes (a
 // clone of the model shares its geometries, so they're never changed)
-const keepTriangles = (geometry: THREE.BufferGeometry, triangles: number[]) => {
+export const keepTriangles = (geometry: THREE.BufferGeometry, triangles: number[]) => {
     const part = new THREE.BufferGeometry();
     Object.entries(geometry.attributes).forEach(([name, attribute]) =>
         part.setAttribute(name, attribute),

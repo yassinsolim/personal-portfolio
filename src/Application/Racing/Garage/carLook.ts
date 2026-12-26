@@ -5,8 +5,10 @@
 // materials are copied before they're changed, clones share them otherwise
 import * as THREE from 'three';
 import type { CarLook, PaintFinish, Spoiler } from './garage';
-import { rideOffsetMeters, STOCK_LOOK } from './garage';
-import { buildKitParts, type KitSurface } from './bodyKit';
+import { rideOffsetMeters, STOCK_LOOK, wingAngleTunable } from './garage';
+import { buildKit } from './bodyKit';
+import { setFactoryWing } from './factoryWing';
+import { measureDeck, type RearDeck, type Surface } from './rearDeck';
 import { tintInterior, upholsteryOf } from './interior';
 import { cutUpholstery } from './upholsteryCut';
 
@@ -406,22 +408,24 @@ const pivotBox = (model: THREE.Object3D, roots: Set<THREE.Object3D>) => {
 };
 
 // the body's top surface over the back of the car, looked at from above:
-// the highest point in each 1 cm cell, in the parent frame. one pass over
-// the triangles, where a ray per sample took seconds on the big merged
-// meshes. glass, shadows, wheels and the kit itself don't count
-const topField = (
+// the highest point in each 1 cm cell, in the parent frame, and the same for
+// the glass and lamp covers. one pass over the triangles, where a ray per
+// sample took seconds on the big merged meshes. shadows, wheels, hidden parts
+// and the kit itself don't count
+const topFields = (
     model: THREE.Object3D,
     roots: Set<THREE.Object3D>,
     width: number,
-    length: number,
-    center: THREE.Vector3
-) => {
+    middle: number,
+    tail: number
+): { body: Surface; glass: Surface } => {
     const cell = 0.01;
-    const x0 = center.x - width / 2;
-    const z0 = center.z - length / 2 - 0.5;
+    const x0 = middle - width / 2;
+    const z0 = tail - 0.5;
     const nx = Math.ceil(width / cell) + 1;
     const nz = Math.ceil(2.1 / cell) + 1;
-    const top = new Float32Array(nx * nz).fill(-Infinity);
+    const body = new Float32Array(nx * nz).fill(-Infinity);
+    const glass = new Float32Array(nx * nz).fill(-Infinity);
     model.updateMatrixWorld(true);
     const toParent = new THREE.Matrix4();
     const inverseParent = model.parent
@@ -434,8 +438,8 @@ const topField = (
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh || !mesh.visible || Array.isArray(mesh.material)) return;
         if (child.userData.garageKit || /shadow/i.test(mesh.name)) return;
-        if ((mesh.material as THREE.Material).transparent) return;
         if (underAny(mesh, roots, model)) return;
+        const top = (mesh.material as THREE.Material).transparent ? glass : body;
         const position = mesh.geometry.getAttribute('position');
         if (!position) return;
         toParent.multiplyMatrices(inverseParent, mesh.matrixWorld);
@@ -467,68 +471,43 @@ const topField = (
             }
         }
     });
-    return (x: number, z: number) => {
-        const ix = Math.round((x - x0) / cell);
-        const iz = Math.round((z - z0) / cell);
-        if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return null;
-        const y = top[iz * nx + ix];
-        return Number.isFinite(y) ? y : null;
-    };
+    const reader =
+        (top: Float32Array): Surface =>
+        (x, z) => {
+            const ix = Math.round((x - x0) / cell);
+            const iz = Math.round((z - z0) / cell);
+            if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return null;
+            const y = top[iz * nx + ix];
+            return Number.isFinite(y) ? y : null;
+        };
+    return { body: reader(body), glass: reader(glass) };
 };
 
-// a ducktail or a gt wing shaped on the boot (bodyKit.ts). the boot is found
-// with rays straight down on the body, in the parent frame, and the kit is
-// moved into the model's frame
-const buildKit = (
-    model: THREE.Object3D,
-    roots: Set<THREE.Object3D>,
-    kind: CarLook['spoiler'],
-    wingAngle = 0
-) => {
-    // mesh boxes blow up under the models' rotations, so width and length
-    // come from the measured body size
-    const body = model.userData.raceBodySize as number[] | undefined;
-    const bounds = pivotBox(model, roots);
-    const fallback = bounds.getSize(new THREE.Vector3());
-    const width = body ? body[0] : fallback.x;
-    const length = body ? body[2] : fallback.z;
-    // not every model sits centered on its pivot (the crown's starts at its
-    // nose), so the boot is looked for around the body's own middle
-    const center = bounds.getCenter(new THREE.Vector3());
-    const field = topField(model, roots, width, length, center);
-    const surface: KitSurface = (x, z) => field(x + center.x, z + center.z);
-    const group = buildKitParts(kind, surface, width, length, wingAngle);
-    group.traverse((child) => {
-        child.userData.garageKit = true;
-    });
-    group.position.set(center.x, 0, center.z);
-    group.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert());
-    group.name = 'garage-kit';
-    return group;
-};
+// one measurement per model, gone with it
+const decks = new WeakMap<THREE.Object3D, RearDeck | null>();
 
-// the kits that can be shaped on this car's boot (a hypercar's tail has no
-// lid for a ducktail), worked out once per model
-export const kitsThatFit = (model: THREE.Object3D) => {
-    const known = model.userData.garageKitsFit as Spoiler[] | undefined;
-    if (known) return known;
+// the lid a wing stands on (rearDeck.ts), without the car's own wing on it
+export const deckOf = (model: THREE.Object3D) => {
+    const known = decks.get(model);
+    if (known !== undefined) return known;
     const roots = new Set([
         ...wheelRoots(model),
         ...model.children.filter((child) => child.userData.raceHub),
     ]);
-    const fits = (['ducktail', 'wing'] as Spoiler[]).filter((kind) => {
-        const kit = buildKit(model, roots, kind);
-        let meshes = 0;
-        kit.traverse((child) => {
-            const mesh = child as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            meshes++;
-            mesh.geometry.dispose();
-        });
-        return meshes > 0;
-    });
-    model.userData.garageKitsFit = fits;
-    return fits;
+    // mesh boxes blow up under the models' rotations, so the length comes from
+    // the measured body size. not every model sits centered on its pivot (the
+    // crown's starts at its nose), so the tail is found from the body's middle
+    const body = model.userData.raceBodySize as number[] | undefined;
+    const bounds = pivotBox(model, roots);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    // the p1 is measured with its doors up
+    const width = Math.min(2.1, body ? body[0] : size.x);
+    const tail = center.z - (body ? body[2] : size.z) / 2;
+    const fields = topFields(model, roots, width, center.x, tail);
+    const deck = measureDeck(fields.body, fields.glass, center.x, width / 2, tail);
+    decks.set(model, deck);
+    return deck;
 };
 
 const disposeClonedMaterials = (node: THREE.Object3D) => {
@@ -547,14 +526,16 @@ const materialNameOf = (material: THREE.Material | THREE.Material[]) =>
         ? material.map((m) => m?.name || '').join(' ')
         : material?.name || '';
 
+// a wing shaped on the car's own lid (bodyKit.ts), in place of the one it
+// came with. it's built in the parent frame and moved into the model's
 const setKit = (
     model: THREE.Object3D,
-    roots: Set<THREE.Object3D>,
-    kind: CarLook['spoiler'],
+    carId: string,
+    kind: Spoiler,
     wingAngle: number
 ) => {
-    // the wing is built again when its angle moves
-    const key = kind === 'wing' ? `wing:${wingAngle}` : kind;
+    // a race wing is built again when its angle moves
+    const key = wingAngleTunable(kind) ? `${kind}:${wingAngle}` : kind;
     const old = model.getObjectByName('garage-kit');
     if (old && old.userData.kind === key) return;
     if (old) {
@@ -564,8 +545,19 @@ const setKit = (
             old.traverse((child) => (child as THREE.Mesh).geometry?.dispose());
         }
     }
+    const toCar = new THREE.Matrix4();
+    if (model.parent) toCar.copy(model.parent.matrixWorld).invert();
+    setFactoryWing(model, carId, kind === 'none', toCar);
     if (kind === 'none') return;
-    const kit = buildKit(model, roots, kind, wingAngle);
+    const deck = deckOf(model);
+    if (!deck) return;
+    const kit = buildKit(kind, deck, wingAngle);
+    if (!kit) return;
+    kit.traverse((child) => {
+        child.userData.garageKit = true;
+    });
+    kit.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert());
+    kit.name = 'garage-kit';
     kit.userData.kind = key;
     model.add(kit);
 };
@@ -1312,7 +1304,7 @@ export const applyCarLook = (
     });
     // the kit is sized on the car at stock height, then moves with the body
     applyRide(model, roots, 0);
-    setKit(model, roots, look.spoiler, look.wingAngle);
+    setKit(model, carId, look.spoiler, look.wingAngle);
     applyRide(model, roots, rideOffsetMeters(look), options.unit);
 };
 
@@ -1525,17 +1517,14 @@ export const copyCarLook = (
         }
     }
 
-    // the cabin is measured in the race's frame, where the same part of the
-    // source model sits
+    // the cabin and the car's own wing are measured in the race's frame, where
+    // the same part of the source model sits
     target.updateMatrixWorld(true);
-    cutUpholstery(
-        target,
-        carId,
-        new THREE.Matrix4()
-            .copy(target.matrixWorld)
-            .invert()
-            .premultiply(source.matrix)
-    );
+    const toCar = new THREE.Matrix4()
+        .copy(target.matrixWorld)
+        .invert()
+        .premultiply(source.matrix);
+    cutUpholstery(target, carId, toCar);
     const hasWheels = complete || crownCopied;
     applyCarLook(
         target,
@@ -1575,6 +1564,7 @@ export const copyCarLook = (
     }
     const kit = source.getObjectByName('garage-kit');
     if (kit) {
+        setFactoryWing(target, carId, false, toCar);
         const copy = kit.clone(true);
         copy.userData.garageCopiedKit = true;
         adoptRoomMaterials(copy, roomEnv);

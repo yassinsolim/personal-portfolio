@@ -18,10 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import draco3d from 'draco3dgltf';
-import './ts-hooks.mjs';
+import { docToThree, io } from './race-cars.mjs';
 
 const { applyCarLook, copyCarLook, carHasCalipers } = await import(
     '../../src/Application/Racing/Garage/carLook.ts'
@@ -34,89 +31,6 @@ const { CAR_GROUND_Y, UNITS_PER_METRE } = await import(
 const { default: Car } = await import('../../src/Application/World/Car.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-
-const io = new NodeIO()
-    .registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({
-        'draco3d.decoder': await draco3d.createDecoderModule(),
-    });
-
-// Minimal Three.js scene builder from a gltf-transform Document (positions +
-// indices + material names/metallic/transparency) for fast offline GLB checks
-const docToThree = (doc) => {
-    const gltfScene =
-        doc.getRoot().getDefaultScene() || doc.getRoot().listScenes()[0];
-    const matCache = new Map();
-    const getMat = (m) => {
-        if (!m) return new THREE.MeshStandardMaterial({ name: '' });
-        if (matCache.has(m)) return matCache.get(m);
-        const bc = m.getBaseColorFactor();
-        const mat = new THREE.MeshStandardMaterial({
-            name: m.getName() || '',
-            color: new THREE.Color(bc[0], bc[1], bc[2]),
-            metalness: m.getMetallicFactor(),
-            roughness: m.getRoughnessFactor(),
-            transparent: m.getAlphaMode() === 'BLEND',
-            opacity: bc[3],
-        });
-        if (m.getBaseColorTexture()) mat.map = new THREE.Texture();
-        matCache.set(m, mat);
-        return mat;
-    };
-    const buildNode = (node) => {
-        const meshDef = node.getMesh();
-        const prims = meshDef ? meshDef.listPrimitives() : [];
-        let obj;
-        if (prims.length === 1) {
-            const g = new THREE.BufferGeometry();
-            const pos = prims[0].getAttribute('POSITION');
-            g.setAttribute(
-                'position',
-                new THREE.BufferAttribute(new Float32Array(pos.getArray()), 3)
-            );
-            const idx = prims[0].getIndices();
-            if (idx) {
-                g.setIndex(
-                    new THREE.BufferAttribute(new Uint32Array(idx.getArray()), 1)
-                );
-            }
-            g.computeBoundingBox();
-            g.computeBoundingSphere();
-            obj = new THREE.Mesh(g, getMat(prims[0].getMaterial()));
-        } else {
-            obj = new THREE.Group();
-            prims.forEach((p, pi) => {
-                const g = new THREE.BufferGeometry();
-                const pos = p.getAttribute('POSITION');
-                g.setAttribute(
-                    'position',
-                    new THREE.BufferAttribute(new Float32Array(pos.getArray()), 3)
-                );
-                const idx = p.getIndices();
-                if (idx) {
-                    g.setIndex(
-                        new THREE.BufferAttribute(new Uint32Array(idx.getArray()), 1)
-                    );
-                }
-                g.computeBoundingBox();
-                g.computeBoundingSphere();
-                const m = new THREE.Mesh(g, getMat(p.getMaterial()));
-                m.name = `${node.getName()}_${pi}`;
-                obj.add(m);
-            });
-        }
-        obj.name = THREE.PropertyBinding.sanitizeNodeName(node.getName() || '');
-        obj.position.fromArray(node.getTranslation());
-        obj.quaternion.fromArray(node.getRotation());
-        obj.scale.fromArray(node.getScale());
-        for (const ch of node.listChildren()) obj.add(buildNode(ch));
-        return obj;
-    };
-    const scene = new THREE.Group();
-    scene.name = gltfScene.getName() || 'Scene';
-    for (const ch of gltfScene.listChildren()) scene.add(buildNode(ch));
-    return scene;
-};
 
 // Build a synthetic wheel (tire torus + rim cylinder + optional brake disc)
 // lying in the car's YZ plane (axle along X) before model rotation

@@ -148,7 +148,7 @@ const SAFE_STATE_MIN_SNAPSHOT_DISTANCE = 0.6;
 const UPSIDE_DOWN_RECOVERY_UP_THRESHOLD = -0.2;
 const UPSIDE_DOWN_RECOVERY_DELAY_S = 0.6;
 const BMW_E92_M3_ID = 'bmw-e92-m3';
-const AMG_C63S_COUPE_ID = 'amg-c63s-coupe';
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const BMW_F90_M5_COMPETITION_ID = 'bmw-f90-m5-competition';
 const BMW_M8_COMPETITION_COUPE_ID = 'bmw-m8-competition-coupe';
 const MERCEDES_GT63S_EDITION_ONE_ID = 'mercedes-gt63s-edition-one';
@@ -276,9 +276,8 @@ type WheelRig = {
     steerAxis: THREE.Vector3;
     spinSign: number;
     radius: number;
-    // brakes inside a front wheel turn with it, about its steering axis in
-    // the model's frame
-    hub?: { object: THREE.Object3D; center: THREE.Vector3; axis: THREE.Vector3 };
+    // brakes inside a front wheel turn with it, about the car's up
+    hub?: { object: THREE.Object3D; center: THREE.Vector3 };
 };
 
 export type LinkedWheelVisualMeta = {
@@ -461,7 +460,6 @@ export default class RaceVehicle {
     tmpQuatB: THREE.Quaternion;
     tmpQuatC: THREE.Quaternion;
     tmpQuatD: THREE.Quaternion;
-    tmpQuatE: THREE.Quaternion;
     tmpQuatG: THREE.Quaternion;
 
 
@@ -593,7 +591,6 @@ export default class RaceVehicle {
         this.tmpQuatB = new THREE.Quaternion();
         this.tmpQuatC = new THREE.Quaternion();
         this.tmpQuatD = new THREE.Quaternion();
-        this.tmpQuatE = new THREE.Quaternion();
         this.tmpQuatG = new THREE.Quaternion();
 
         this.setCarTuning(this.currentCarId);
@@ -988,7 +985,7 @@ export default class RaceVehicle {
             });
         }
         this.mergeStaticMeshes(model, wheelRig, [steering, cabin, outside]);
-        this.cluster.addTo(model, carId);
+        this.cluster.addTo(model, carId, steering);
 
         // soft darkening right under the car, the sun shadow alone reads as
         // floating at the contact patches
@@ -2843,222 +2840,83 @@ export default class RaceVehicle {
             .slice(0, 2);
     }
 
+    // each wheel's own axes: it steers about the car's up, and rolls about its
+    // axle so that its top moves toward the front of the car. positive angles
+    // are a left turn and rolling forward on every car, whichever way its
+    // model's wheels are named, turned or mirrored
     configureWheelSpinAxes(wheels: WheelRig[], model?: THREE.Object3D) {
         if (!wheels.length) return;
-        const spinDirectionMultiplier =
-            this.currentTuning.wheelSpinDirectionMultiplier === -1 ? -1 : 1;
 
-        const modelObject = model || this.carModel;
         const modelQuaternion = this.tmpQuatA.identity();
-        if (modelObject) {
-            modelObject.getWorldQuaternion(modelQuaternion);
-        }
+        (model || this.carModel)?.getWorldQuaternion(modelQuaternion);
 
-        const xValues = wheels.map((wheel) => wheel.localCenter.x);
-        const zValues = wheels.map((wheel) => wheel.localCenter.z);
-        const xRange = Math.max(...xValues) - Math.min(...xValues);
-        const zRange = Math.max(...zValues) - Math.min(...zValues);
-        const longitudinalUsesZ = zRange >= xRange;
-        let leftWheels = wheels.filter((wheel) => wheel.left);
-        let rightWheels = wheels.filter((wheel) => !wheel.left);
-        let frontWheels = wheels.filter((wheel) => wheel.front);
-        let rearWheels = wheels.filter((wheel) => wheel.rear);
-
-        // Fallback when wheel corner flags are missing or invalid.
-        if (
-            leftWheels.length === 0 ||
-            rightWheels.length === 0 ||
-            frontWheels.length === 0 ||
-            rearWheels.length === 0
-        ) {
-            const lateralValues = wheels.map((wheel) =>
-                longitudinalUsesZ ? wheel.localCenter.x : wheel.localCenter.z
+        const average = (front: boolean, axis: 'x' | 'z') => {
+            const axle = wheels.filter((wheel) => wheel.front === front);
+            return (
+                axle.reduce((sum, wheel) => sum + wheel.localCenter[axis], 0) /
+                Math.max(1, axle.length)
             );
-            const longitudinalValues = wheels.map((wheel) =>
-                longitudinalUsesZ ? wheel.localCenter.z : wheel.localCenter.x
-            );
-            const lateralMedian = this.getMedian(lateralValues);
-            const longitudinalMedian = this.getMedian(longitudinalValues);
-
-            wheels.forEach((wheel) => {
-                const lateral = longitudinalUsesZ
-                    ? wheel.localCenter.x
-                    : wheel.localCenter.z;
-                const longitudinal = longitudinalUsesZ
-                    ? wheel.localCenter.z
-                    : wheel.localCenter.x;
-                wheel.left = lateral <= lateralMedian;
-                wheel.front = longitudinal >= longitudinalMedian;
-                wheel.rear = !wheel.front;
-            });
-            leftWheels = wheels.filter((wheel) => wheel.left);
-            rightWheels = wheels.filter((wheel) => !wheel.left);
-            frontWheels = wheels.filter((wheel) => wheel.front);
-            rearWheels = wheels.filter((wheel) => wheel.rear);
-        }
-
-        const modelRightWorld = this.tmpVectorC
-            .set(1, 0, 0)
-            .applyQuaternion(modelQuaternion)
-            .normalize();
-        const modelForwardWorld = this.tmpVectorD
-            .set(0, 0, 1)
-            .applyQuaternion(modelQuaternion)
-            .normalize();
-
-        const averageLocalAxis = (subset: WheelRig[], axis: 'x' | 'z') => {
-            if (!subset.length) return 0;
-            const sum = subset.reduce((acc, wheel) => {
-                return acc + (axis === 'x' ? wheel.localCenter.x : wheel.localCenter.z);
-            }, 0);
-            return sum / subset.length;
         };
-
-        if (leftWheels.length && rightWheels.length) {
-            const lateralDeltaX =
-                averageLocalAxis(rightWheels, 'x') -
-                averageLocalAxis(leftWheels, 'x');
-            const lateralDeltaZ =
-                averageLocalAxis(rightWheels, 'z') -
-                averageLocalAxis(leftWheels, 'z');
-            const lateralUsesX =
-                Math.abs(lateralDeltaX) >= Math.abs(lateralDeltaZ);
-            const lateralDelta = lateralUsesX ? lateralDeltaX : lateralDeltaZ;
-            if (Math.abs(lateralDelta) > 1e-6) {
-                const sign = lateralDelta >= 0 ? 1 : -1;
-                this.tmpVectorA.set(
-                    lateralUsesX ? sign : 0,
-                    0,
-                    lateralUsesX ? 0 : sign
-                );
-                modelRightWorld
-                    .copy(this.tmpVectorA)
-                    .applyQuaternion(modelQuaternion)
-                    .normalize();
-            }
+        const alongX = average(true, 'x') - average(false, 'x');
+        const alongZ = average(true, 'z') - average(false, 'z');
+        const forward = this.tmpVectorA;
+        if (Math.abs(alongX) > Math.abs(alongZ)) {
+            forward.set(Math.sign(alongX), 0, 0);
+        } else {
+            forward.set(0, 0, alongZ < 0 ? -1 : 1);
         }
-
-        if (frontWheels.length && rearWheels.length) {
-            const longitudinalDeltaX =
-                averageLocalAxis(frontWheels, 'x') -
-                averageLocalAxis(rearWheels, 'x');
-            const longitudinalDeltaZ =
-                averageLocalAxis(frontWheels, 'z') -
-                averageLocalAxis(rearWheels, 'z');
-            const longitudinalUsesX =
-                Math.abs(longitudinalDeltaX) >= Math.abs(longitudinalDeltaZ);
-            const longitudinalDelta = longitudinalUsesX
-                ? longitudinalDeltaX
-                : longitudinalDeltaZ;
-            if (Math.abs(longitudinalDelta) > 1e-6) {
-                const sign = longitudinalDelta >= 0 ? 1 : -1;
-                this.tmpVectorB.set(
-                    longitudinalUsesX ? sign : 0,
-                    0,
-                    longitudinalUsesX ? 0 : sign
-                );
-                modelForwardWorld
-                    .copy(this.tmpVectorB)
-                    .applyQuaternion(modelQuaternion)
-                    .normalize();
-            }
-        }
-
-        if (Math.abs(modelRightWorld.dot(modelForwardWorld)) > 0.96) {
-            modelRightWorld.set(1, 0, 0).applyQuaternion(modelQuaternion).normalize();
-            modelForwardWorld
-                .set(0, 0, 1)
-                .applyQuaternion(modelQuaternion)
-                .normalize();
-        }
-
-        const modelDownWorld = this.tmpVectorA
-            .crossVectors(modelRightWorld, modelForwardWorld)
-            .normalize();
-        if (modelDownWorld.lengthSq() <= 1e-8) {
-            modelDownWorld.set(0, -1, 0).applyQuaternion(modelQuaternion).normalize();
-        }
-        const modelUpWorld = this.tmpVectorB.copy(modelDownWorld).multiplyScalar(-1);
-
-        const axisCandidates = [
-            new THREE.Vector3(1, 0, 0),
-            new THREE.Vector3(0, 1, 0),
-            new THREE.Vector3(0, 0, 1),
-        ];
-        const worldAxis = new THREE.Vector3();
-        const bestWorldAxis = new THREE.Vector3();
-        const contactVelocity = new THREE.Vector3();
+        // the car's left side
+        const left = this.tmpVectorC
+            .crossVectors(UP_AXIS, forward)
+            .applyQuaternion(modelQuaternion);
+        const up = this.tmpVectorB.copy(UP_AXIS).applyQuaternion(modelQuaternion);
 
         wheels.forEach((wheel) => {
-            if (!wheel.spinAxis) {
-                wheel.spinAxis = new THREE.Vector3(1, 0, 0);
+            wheel.object.updateWorldMatrix(true, false);
+            if (wheel.object.parent) {
+                this.turnAxisToLocal(wheel.object.parent, up, wheel.steerAxis);
             }
-            if (!wheel.steerAxis) {
-                wheel.steerAxis = new THREE.Vector3(0, 1, 0);
-            }
-            let bestAxis = axisCandidates[0];
-            let bestScore = -Infinity;
-
-            wheel.object.getWorldQuaternion(this.tmpQuatB);
-            axisCandidates.forEach((axis) => {
-                worldAxis.copy(axis).applyQuaternion(this.tmpQuatB).normalize();
-                const lateralAlignment = Math.abs(worldAxis.dot(modelRightWorld));
-                contactVelocity
-                    .crossVectors(worldAxis, modelDownWorld)
-                    .normalize();
-                const forwardAlignment =
-                    contactVelocity.lengthSq() > 1e-8
-                        ? Math.abs(contactVelocity.dot(modelForwardWorld))
-                        : 0;
-                const score = forwardAlignment * 0.82 + lateralAlignment * 0.18;
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestAxis = axis;
-                    bestWorldAxis.copy(worldAxis);
-                }
-            });
-
-            wheel.spinAxis.copy(bestAxis).normalize();
-            this.setObjectParentLocalDirection(
-                wheel.object,
-                modelUpWorld,
-                wheel.steerAxis
-            );
-            let spinSign = wheel.left ? 1 : -1;
-
-            if (bestScore > 0.2) {
-                contactVelocity
-                    .crossVectors(bestWorldAxis, modelDownWorld)
-                    .normalize();
-                if (contactVelocity.lengthSq() > 1e-8) {
-                    spinSign =
-                        contactVelocity.dot(modelForwardWorld) <= 0 ? 1 : -1;
-                }
-            }
-
-            wheel.spinSign = spinSign * spinDirectionMultiplier;
+            // the wheel's axle is whichever of its axes points across the car
+            const axle = this.turnAxisToLocal(wheel.object, left, this.tmpVectorD);
+            const x = Math.abs(axle.x);
+            const y = Math.abs(axle.y);
+            const z = Math.abs(axle.z);
+            const along = x >= y && x >= z ? 'x' : y >= z ? 'y' : 'z';
+            wheel.spinAxis.set(0, 0, 0)[along] = 1;
+            wheel.spinSign = axle[along] < 0 ? -1 : 1;
         });
     }
 
-    setObjectParentLocalDirection(
-        object: THREE.Object3D,
-        worldDirection: THREE.Vector3,
+    // the axis, in a node's own frame, of a turn about a world axis. a
+    // mirrored node (one side of a car is often the other side flipped) turns
+    // the opposite way round, so its axis is reversed
+    turnAxisToLocal(
+        node: THREE.Object3D,
+        worldAxis: THREE.Vector3,
         target: THREE.Vector3
     ) {
-        target.copy(worldDirection).normalize();
-        const parent = object.parent;
-        if (!parent || target.lengthSq() <= 1e-8) {
-            target.set(0, 1, 0);
-            return target;
-        }
+        const matrix = node.matrixWorld;
+        const column = this.tmpVectorG;
+        const x = column.setFromMatrixColumn(matrix, 0).normalize().dot(worldAxis);
+        const y = column.setFromMatrixColumn(matrix, 1).normalize().dot(worldAxis);
+        const z = column.setFromMatrixColumn(matrix, 2).normalize().dot(worldAxis);
+        return target
+            .set(x, y, z)
+            .multiplyScalar(matrix.determinant() < 0 ? -1 : 1)
+            .normalize();
+    }
 
-        parent.getWorldQuaternion(this.tmpQuatB);
-        target.applyQuaternion(this.tmpQuatB.invert()).normalize();
-        if (target.lengthSq() <= 1e-8) {
-            target.set(0, 1, 0);
-        }
-        return target;
+    // and the other way
+    turnAxisToWorld(
+        node: THREE.Object3D,
+        localAxis: THREE.Vector3,
+        target: THREE.Vector3
+    ) {
+        const matrix = node.matrixWorld;
+        return target
+            .copy(localAxis)
+            .transformDirection(matrix)
+            .multiplyScalar(matrix.determinant() < 0 ? -1 : 1);
     }
 
     getDetectedWheelRadius(wheels: WheelRig[]) {
@@ -3396,9 +3254,6 @@ export default class RaceVehicle {
                 wheel.hub = {
                     object: hub,
                     center: wheel.spinCenter.clone().applyMatrix4(toModel),
-                    axis: (wheel.steerAxis || new THREE.Vector3(0, 1, 0))
-                        .clone()
-                        .transformDirection(toModel),
                 };
                 steerHubs.push(hub);
             }
@@ -5501,14 +5356,13 @@ export default class RaceVehicle {
     updateWheelVisuals(deltaSeconds: number, throttle = 0) {
         if (!this.wheelRig.length) return;
 
-        if (this.currentCarId === BMW_F90_M5_COMPETITION_ID) {
-            this.updateLegacyWheelVisuals(deltaSeconds);
-            return;
-        }
-
         this.advanceWheelSpin(deltaSeconds);
-        const visualSteerAngle =
-            this.getWheelVisualSteerDirectionMultiplier() * this.steerVisualAngle;
+        const steerAngle = this.steerVisualAngle;
+        const up = this.tmpVectorH.set(0, 1, 0);
+        if (this.wheelRig.some((wheel) => wheel.linkedVisuals.length)) {
+            this.carModel?.updateWorldMatrix(true, false);
+            if (this.carModel) up.transformDirection(this.carModel.matrixWorld);
+        }
 
         this.wheelRig.forEach((wheel) => {
             const spinAngle =
@@ -5517,10 +5371,6 @@ export default class RaceVehicle {
             const spinQuaternion = this.tmpQuatB.setFromAxisAngle(
                 wheel.spinAxis,
                 spinAngle
-            );
-            const steerQuaternion = this.tmpQuatA.setFromAxisAngle(
-                wheel.steerAxis || this.tmpVectorD.set(0, 1, 0),
-                visualSteerAngle
             );
 
             wheel.object.position.copy(wheel.basePosition);
@@ -5529,7 +5379,7 @@ export default class RaceVehicle {
                 this.rotateObjectParentAroundCenter(
                     wheel.object,
                     wheel.spinCenter,
-                    steerQuaternion
+                    this.tmpQuatA.setFromAxisAngle(wheel.steerAxis, steerAngle)
                 );
                 if (wheel.hub) {
                     const hub = wheel.hub.object;
@@ -5538,142 +5388,34 @@ export default class RaceVehicle {
                     this.rotateObjectParentAroundCenter(
                         hub,
                         wheel.hub.center,
-                        this.tmpQuatG.setFromAxisAngle(wheel.hub.axis, visualSteerAngle)
+                        this.tmpQuatG.setFromAxisAngle(UP_AXIS, steerAngle)
                     );
                 }
             }
-            const wheelWorldQuaternionBeforeSpin = wheel.object.getWorldQuaternion(
-                this.tmpQuatE
-            );
-            const wheelSpinAxisWorld = this.tmpVectorE
-                .copy(wheel.spinAxis)
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
-            const wheelSteerAxisWorld = this.tmpVectorH
-                .copy(wheel.steerAxis || this.tmpVectorD.set(0, 1, 0))
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
+            const spinAxisWorld = this.tmpVectorE;
+            if (wheel.linkedVisuals.length) {
+                wheel.object.updateWorldMatrix(true, false);
+                this.turnAxisToWorld(wheel.object, wheel.spinAxis, spinAxisWorld);
+            }
             this.rotateWheelLocalAroundCenter(wheel, spinQuaternion);
 
             wheel.linkedVisuals.forEach((linked) => {
                 linked.object.position.copy(linked.basePosition);
                 linked.object.quaternion.copy(linked.baseQuaternion);
-                if (wheel.front) {
-                    this.setObjectParentLocalDirection(
-                        linked.object,
-                        wheelSteerAxisWorld,
-                        this.tmpVectorI
-                    );
-                    const linkedSteerQuaternion = this.tmpQuatG.setFromAxisAngle(
-                        this.tmpVectorI,
-                        visualSteerAngle
-                    );
+                if (wheel.front && linked.object.parent) {
+                    this.turnAxisToLocal(linked.object.parent, up, this.tmpVectorI);
                     this.rotateObjectParentAroundCenter(
                         linked.object,
                         linked.spinCenter,
-                        linkedSteerQuaternion
+                        this.tmpQuatG.setFromAxisAngle(this.tmpVectorI, steerAngle)
                     );
                 }
-                const linkedWorldOrigin =
-                    linked.object.getWorldPosition(this.tmpVectorA);
-                const linkedWorldAxisTip = this.tmpVectorB
-                    .copy(linkedWorldOrigin)
-                    .add(wheelSpinAxisWorld);
-                const linkedLocalOrigin = linked.object.worldToLocal(
-                    this.tmpVectorC.copy(linkedWorldOrigin)
-                );
-                const linkedLocalAxisTip = linked.object.worldToLocal(
-                    this.tmpVectorD.copy(linkedWorldAxisTip)
-                );
-                const linkedSpinAxisLocal = this.tmpVectorF
-                    .copy(linkedLocalAxisTip)
-                    .sub(linkedLocalOrigin);
-                if (linkedSpinAxisLocal.lengthSq() <= 1e-10) {
-                    linkedSpinAxisLocal.copy(wheel.spinAxis);
-                } else {
-                    linkedSpinAxisLocal.normalize();
-                }
-                const linkedSpinQuaternion = this.tmpQuatG.setFromAxisAngle(
-                    linkedSpinAxisLocal,
-                    spinAngle
-                );
+                linked.object.updateWorldMatrix(true, false);
+                this.turnAxisToLocal(linked.object, spinAxisWorld, this.tmpVectorF);
                 this.rotateObjectLocalAroundCenter(
                     linked.object,
                     linked.spinCenter,
-                    linkedSpinQuaternion
-                );
-            });
-        });
-    }
-
-    updateLegacyWheelVisuals(deltaSeconds: number) {
-        this.advanceWheelSpin(deltaSeconds);
-
-        const steerQuaternion = this.tmpQuatA.setFromAxisAngle(
-            new THREE.Vector3(0, 1, 0),
-            this.steerVisualAngle
-        );
-
-        this.wheelRig.forEach((wheel) => {
-            const spinAngle =
-                (wheel.front ? this.frontSpinAngle : this.rearSpinAngle) *
-                wheel.spinSign;
-            const spinQuaternion = this.tmpQuatB.setFromAxisAngle(
-                wheel.spinAxis,
-                spinAngle
-            );
-
-            wheel.object.position.copy(wheel.basePosition);
-            wheel.object.quaternion.copy(wheel.baseQuaternion);
-            if (wheel.front) {
-                this.rotateWheelLocalAroundCenter(wheel, steerQuaternion);
-            }
-            const wheelWorldQuaternionBeforeSpin = wheel.object.getWorldQuaternion(
-                this.tmpQuatE
-            );
-            const wheelSpinAxisWorld = this.tmpVectorE
-                .copy(wheel.spinAxis)
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
-            this.rotateWheelLocalAroundCenter(wheel, spinQuaternion);
-
-            wheel.linkedVisuals.forEach((linked) => {
-                linked.object.position.copy(linked.basePosition);
-                linked.object.quaternion.copy(linked.baseQuaternion);
-                if (wheel.front) {
-                    this.rotateObjectLocalAroundCenter(
-                        linked.object,
-                        linked.spinCenter,
-                        steerQuaternion
-                    );
-                }
-                const linkedWorldOrigin =
-                    linked.object.getWorldPosition(this.tmpVectorA);
-                const linkedWorldAxisTip = this.tmpVectorB
-                    .copy(linkedWorldOrigin)
-                    .add(wheelSpinAxisWorld);
-                const linkedLocalOrigin = linked.object.worldToLocal(
-                    this.tmpVectorC.copy(linkedWorldOrigin)
-                );
-                const linkedLocalAxisTip = linked.object.worldToLocal(
-                    this.tmpVectorD.copy(linkedWorldAxisTip)
-                );
-                const linkedSpinAxisLocal = this.tmpVectorF
-                    .copy(linkedLocalAxisTip)
-                    .sub(linkedLocalOrigin);
-                if (linkedSpinAxisLocal.lengthSq() <= 1e-10) {
-                    linkedSpinAxisLocal.copy(wheel.spinAxis);
-                } else {
-                    linkedSpinAxisLocal.normalize();
-                }
-                const linkedSpinQuaternion = this.tmpQuatG.setFromAxisAngle(
-                    linkedSpinAxisLocal,
-                    spinAngle
-                );
-                this.rotateObjectLocalAroundCenter(
-                    linked.object,
-                    linked.spinCenter,
-                    linkedSpinQuaternion
+                    this.tmpQuatG.setFromAxisAngle(this.tmpVectorF, spinAngle)
                 );
             });
         });
@@ -5712,7 +5454,7 @@ export default class RaceVehicle {
         this.steeringSpin.rotation.z = this.steerVisualAngle * STEERING_RATIO;
     }
 
-    // the live screen on the dash, for the cars that have one
+    // the live screen on the dash or the wheel
     updateCluster(override?: Partial<ClusterState>) {
         if (!this.cockpitView || !SCREENS[this.currentCarId]) return;
         const { redlineRpm, tachMaxRpm } = this.currentTuning;
@@ -5737,18 +5479,6 @@ export default class RaceVehicle {
             ...this.clusterContext,
             ...override,
         });
-    }
-
-    getWheelVisualSteerDirectionMultiplier() {
-        if (
-            this.currentCarId === AMG_C63S_COUPE_ID ||
-            this.currentCarId === BMW_F90_M5_COMPETITION_ID ||
-            this.currentCarId === BMW_M8_COMPETITION_COUPE_ID ||
-            this.currentCarId === MERCEDES_GT63S_EDITION_ONE_ID
-        ) {
-            return -1;
-        }
-        return 1;
     }
 
     rotateWheelLocalAroundCenter(wheel: WheelRig, localRotation: THREE.Quaternion) {

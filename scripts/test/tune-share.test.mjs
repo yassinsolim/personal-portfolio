@@ -44,12 +44,12 @@ test('a board code reads back into the setup it came from', () => {
             weight: pick(garage.WEIGHTS),
             drivetrain: random() < 0.5 ? 'stock' : pick(garage.DRIVETRAINS),
         });
-        const spoiler = pick(['none', 'ducktail', 'wing']);
+        const spoiler = pick(garage.SPOILER_IDS);
         const look = {
             ...garage.STOCK_LOOK,
             ride: pick(steps(-1, 1, 0.1)),
             spoiler,
-            wingAngle: spoiler === 'wing' && random() < 0.6 ? pick(steps(-1, 1, 0.5)) : 0,
+            wingAngle: garage.wingAngleTunable(spoiler) && random() < 0.6 ? pick(steps(-1, 1, 0.5)) : 0,
         };
         const code = garage.tuneCode(tune, look);
         assert.ok(code.length <= 16, code);

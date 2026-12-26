@@ -3,7 +3,7 @@ import eventBus from '../EventBus';
 import { carOptions } from '../../carOptions';
 import { carThumb } from './CarPicker';
 import { formatTime } from './RaceHudGauges';
-import { decodeTune, STOCK_BRAKE_BIAS } from '../../Racing/Garage/garage';
+import { decodeTune, STOCK_BRAKE_BIAS, wingAngleTunable } from '../../Racing/Garage/garage';
 import { ENGINES } from '../../Racing/Garage/engines';
 import type { ReplaySummary } from '../../Racing/Ghost/replayStats';
 import type { PlayerBadge } from '../../Racing/Profile/profile';
@@ -94,10 +94,9 @@ export const setupLines = (code: string | undefined): Array<[string, string]> =>
     sliders.forEach(([name, value]) => {
         if (value) lines.push([name, signed(value)]);
     });
-    if (shared.spoiler === 'wing') {
-        lines.push(['Rear spoiler', `${nameOf(SPOILERS, 'wing')}, ${Math.round(8 + 6 * shared.wingAngle)}°`]);
-    } else if (shared.spoiler !== 'none') {
-        lines.push(['Rear spoiler', nameOf(SPOILERS, shared.spoiler)]);
+    if (shared.spoiler !== 'none') {
+        const angle = wingAngleTunable(shared.spoiler) ? `, ${Math.round(8 + 6 * shared.wingAngle)}°` : '';
+        lines.push(['Rear spoiler', `${nameOf(SPOILERS, shared.spoiler)}${angle}`]);
     }
     if (shared.ride) lines.push(['Ride height', `${shared.ride > 0 ? '+' : ''}${(shared.ride * 3).toFixed(1)} cm`]);
     if (!tune.speedLimiter) lines.push(['Speed limiter', 'Removed']);

@@ -40,7 +40,7 @@ import {
     STOCK_TUNE,
     tuneCode,
 } from './Garage/garage';
-import { carHasCalipers, kitsThatFit } from './Garage/carLook';
+import { carHasCalipers } from './Garage/carLook';
 import GarageScene, { GARAGE_ORIGIN, TURNTABLE_TOP } from './Garage/GarageScene';
 import LocalLeaderboard from './Leaderboard/LocalLeaderboard';
 import LeaderboardService from './Leaderboard/LeaderboardService';
@@ -704,8 +704,7 @@ export default class RaceManager {
             this.engineAudio.setPaused(open ? false : this.paused);
             if (open) {
                 this.garageSetupAtOpen = JSON.stringify([this.vehicle.look, this.vehicle.tune]);
-                // after the click has painted: a car's first time here measures
-                // which spoilers fit it
+                // after the click has painted
                 void afterFrame().then(() => this.garageOpen && this.dispatchGarage());
                 void this.dispatchGarageTunes();
             } else if (this.garageSetupAtOpen !== JSON.stringify([this.vehicle.look, this.vehicle.tune])) {
@@ -1419,9 +1418,6 @@ export default class RaceManager {
             look,
             tune,
             calipers: carHasCalipers(this.vehicle.currentCarId),
-            spoilers: this.vehicle.carModel
-                ? kitsThatFit(this.vehicle.carModel)
-                : ['ducktail', 'wing'],
             speedLimiter: this.vehicle.currentTuning.speedLimitKph,
             drive: this.vehicle.currentTuning.drivetrain,
             tuned: !isStockSetup(tune, look),
@@ -3014,7 +3010,13 @@ export default class RaceManager {
                 // the throttle revs it on the grid, like on the stand
                 this.vehicle.input.update(delta);
                 this.garageRev.held = this.vehicle.input.intent.throttle > 0.1;
-                this.engineAudio.update(this.updateGarageRev(telemetry, delta), delta);
+                const rev = this.updateGarageRev(telemetry, delta);
+                this.engineAudio.update(rev, delta);
+                this.vehicle.updateCluster({
+                    rpm: rev.rpm,
+                    throttle: rev.throttle,
+                    limiter: rev.limiter,
+                });
             } else {
                 this.engineAudio.update(
                     { ...telemetry, throttle: 0, driftIntensity: 0 },

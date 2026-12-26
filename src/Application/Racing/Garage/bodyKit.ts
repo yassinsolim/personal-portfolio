@@ -1,13 +1,11 @@
-// the garage's rear body kit, shaped from the car it goes on: a ducktail
-// that follows the boot lid's trailing edge across its width, or a gt wing
-// with an airfoil blade, end plates and swan neck mounts standing on the
-// lid. built in the car's parent frame (forward +z, up +y, meters)
+// the garage's rear wings, shaped from the lid of the car they go on
+// (rearDeck.ts): a ducktail lip along its trailing edge, a one piece sport
+// wing, a gt3 wing on swan necks and a time attack one on tall plates. built
+// in the car's frame (forward +z, up +y, meters)
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Spoiler } from './garage';
-
-// top of the body straight down at (x, z) in the parent frame, null off it
-export type KitSurface = (x: number, z: number) => number | null;
+import { footing, type Bed, type RearDeck } from './rearDeck';
 
 let carbon: THREE.MeshPhysicalMaterial | null = null;
 let anodized: THREE.MeshStandardMaterial | null = null;
@@ -86,23 +84,6 @@ const anodizedMaterial = () => {
     return anodized;
 };
 
-// the lid's trailing edge at x: stepping forward from behind the car, the
-// first point within 2.5 cm of the highest point of the lid's last 35 cm
-export const lidEdge = (surface: KitSurface, x: number, halfLength: number) => {
-    const samples: Array<[number, number]> = [];
-    for (let z = -halfLength - 0.4; z < -halfLength + 1.2; z += 0.015) {
-        const y = surface(x, z);
-        if (y !== null) samples.push([z, y]);
-    }
-    if (!samples.length) return null;
-    const rear = samples[0][0];
-    const lid = samples.filter(([z]) => z < rear + 0.35);
-    const top = Math.max(...lid.map(([, y]) => y));
-    const edge = lid.find(([, y]) => y > top - 0.025)!;
-    const ahead = surface(x, edge[0] + 0.12) ?? edge[1];
-    return { z: edge[0], y: edge[1], ahead };
-};
-
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 // a strip of profile rings across the car, closed at both ends
@@ -168,70 +149,65 @@ const sweep = (rings: THREE.Vector3[][]) => {
     return geometry;
 };
 
+// the lid at (x, z) without the measuring grid's steps, shut lines or grille
+// slots: the mean of what's around, and its lowest for an underside
+const skin = (deck: RearDeck, x: number, z: number) => {
+    const near: number[] = [];
+    for (let dx = -0.02; dx < 0.025; dx += 0.01) {
+        for (let dz = -0.02; dz < 0.025; dz += 0.01) {
+            const y = deck.top(x + dx, z + dz);
+            if (y !== null) near.push(y);
+        }
+    }
+    if (!near.length) {
+        const edge = deck.edge(x);
+        const y = edge.y + (z - edge.z) * deck.slope;
+        return { mean: y, low: y };
+    }
+    const high = Math.max(...near);
+    const flat = near.filter((y) => y > high - 0.015);
+    // up a flank what's straight below is lower than what's around
+    const own = deck.top(x, z) ?? high;
+    return {
+        mean: flat.reduce((sum, y) => sum + y, 0) / flat.length,
+        low: Math.min(...flat, own > high - 0.03 ? own : high),
+    };
+};
+
 // a lip kicked up off the lid's trailing edge, following the edge across
 // the lid and fading into the body at the corners
-const ducktail = (surface: KitSurface, span: number, halfLength: number) => {
-    const count = 41;
-    const middle = lidEdge(surface, 0, halfLength);
-    if (!middle) return null;
-    // the lid only: corners that drop away onto the quarter panels are out
-    const raw = Array.from({ length: count }, (_, i) => {
-        const x = (i / (count - 1) - 0.5) * span;
-        const edge = lidEdge(surface, x, halfLength);
-        return edge && Math.abs(edge.y - middle.y) < 0.09 ? { x, ...edge } : null;
-    });
-    let first = Math.floor(count / 2);
-    let last = first;
-    while (first > 0 && raw[first - 1]) first--;
-    while (last < count - 1 && raw[last + 1]) last++;
-    const edges = raw.slice(first, last + 1) as Array<{ x: number; z: number; y: number; ahead: number }>;
-    if (edges.length < 5) return null;
-    // the sampled edge steps with the ray spacing, a running mean smooths it
-    const mean = (i: number, key: 'z' | 'y' | 'ahead') => {
-        let sum = 0;
-        let n = 0;
-        for (let k = Math.max(0, i - 3); k <= Math.min(edges.length - 1, i + 3); k++) {
-            sum += edges[k][key];
-            n++;
-        }
-        return sum / n;
-    };
-    const lidHalf = Math.min(Math.abs(edges[0].x), Math.abs(edges[edges.length - 1].x));
-    const rings: THREE.Vector3[][] = [];
-    edges.forEach((edge, i) => {
-        const x = edge.x;
-        if (Math.abs(x) > lidHalf + 1e-6) return;
-        const z = mean(i, 'z');
-        const y = mean(i, 'y');
-        const ahead = mean(i, 'ahead');
-        const h = 0.15 + 0.85 * smooth(Math.min(1, (lidHalf - Math.abs(x)) / 0.18));
-        const lift = 0.05 * h;
+const ducktail = (deck: RearDeck) => {
+    const count = 61;
+    const half = Math.min(0.86, deck.half - 0.05);
+    const run = Math.min(0.13, deck.room(0.1) - 0.03, deck.room(half * 0.7) - 0.03);
+    const steps = 7;
+    const rings = Array.from({ length: count }, (_, i) => {
+        const x = (i / (count - 1) - 0.5) * 2 * half;
+        const { y, z } = deck.edge(x);
+        const h = 0.12 + 0.88 * smooth(Math.min(1, (half - Math.abs(x)) / 0.2));
         const top: THREE.Vector3[] = [];
-        // up the lid and over the edge into the kick
-        const p0 = new THREE.Vector2(z + 0.13, ahead + 0.003);
-        const p1 = new THREE.Vector2(z + 0.01, y + 0.01 * h);
-        const p2 = new THREE.Vector2(z - 0.03 * h - 0.006, y + lift);
-        for (let k = 0; k <= 6; k++) {
-            const t = k / 6;
-            const a = (1 - t) * (1 - t);
-            const b = 2 * (1 - t) * t;
-            const c = t * t;
-            top.push(
-                new THREE.Vector3(
-                    x,
-                    a * p0.y + b * p1.y + c * p2.y,
-                    a * p0.x + b * p1.x + c * p2.x
-                )
-            );
+        const under: THREE.Vector3[] = [];
+        for (let k = 0; k <= steps; k++) {
+            // up the lid from its front, over the edge and into the kick
+            const t = k / steps;
+            const at = z + run * (1 - t) - 0.028 * h * t;
+            const lid = at > z ? skin(deck, x, at) : { mean: y, low: y };
+            top.push(new THREE.Vector3(x, lid.mean + 0.003 + 0.052 * h * t * t * t, at));
+            // every ring needs the same points: the underside stops at the edge
+            if (k < steps) {
+                const below = z + 0.004 + (run - 0.004) * (1 - t);
+                under.push(new THREE.Vector3(x, skin(deck, x, below).low - 0.004, below));
+            }
         }
-        const under = [
-            new THREE.Vector3(x, y + lift - 0.007, z - 0.03 * h - 0.009),
-            new THREE.Vector3(x, y - 0.006, z - 0.002),
-            new THREE.Vector3(x, ahead - 0.004, z + 0.13),
+        const tip = top[steps];
+        return [
+            ...top,
+            new THREE.Vector3(x, tip.y - 0.006, tip.z - 0.003),
+            new THREE.Vector3(x, y - 0.008, z + 0.004),
+            ...under.reverse(),
         ];
-        rings.push([...top, ...under]);
     });
-    return rings.length > 3 ? sweep(rings) : null;
+    return sweep(rings);
 };
 
 // a cambered airfoil (naca 4412 turned over, so it pulls down), chord 1
@@ -265,128 +241,271 @@ const across = (shape: THREE.Shape, depth: number) => {
     return geometry;
 };
 
-// the blade's angle of attack at the garage's wing angle 0, and how far the
-// angle moves it either way
+// a wing blade's section: chord long, its tail turned up by the angle of
+// attack, as (back from the leading edge, up)
+const section = (chord: number, degrees: number) =>
+    airfoil().map((v) =>
+        v
+            .clone()
+            .multiplyScalar(chord)
+            .rotateAround(new THREE.Vector2(), THREE.MathUtils.degToRad(degrees))
+    );
+
+const highest = (points: THREE.Vector2[]) => Math.max(...points.map((v) => v.y));
+
+// the lid's highest point under a blade, which has to clear all of it
+const crest = (deck: RearDeck, half: number, from: number, to: number) => {
+    let y = deck.y;
+    for (let x = -half; x <= half; x += 0.04) {
+        for (let z = from; z <= to; z += 0.03) y = Math.max(y, deck.top(x, z) ?? y);
+    }
+    return y;
+};
+
+// how far a flat underside goes into the lid at its shallowest
+const SUNK = 0.003;
+
+// a plate bolted down on the lid, following its slope
+const foot = (bed: Bed, width: number) => {
+    const geometry = new THREE.BoxGeometry(width, 1, bed.length, 2, 1, 6);
+    geometry.translate(bed.x, 0, bed.z);
+    const position = geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+        const lid = bed.at(position.getX(i), position.getZ(i));
+        position.setY(i, position.getY(i) > 0 ? lid + bed.stray + 0.006 : lid - bed.stray - SUNK);
+    }
+    return geometry;
+};
+
+// a sport wing in one piece: a blade held a hand's height over the lid, its
+// ends curving down into the corners
+const sportWing = (deck: RearDeck) => {
+    // in from the corners, where the lid turns down into the flanks
+    const widest = Math.min(0.77, deck.half * 0.92);
+    const beds = footing(
+        deck,
+        { x: widest, ahead: 0.09 },
+        { width: 0.04, lengths: [0.14, 0.12, 0.1, 0.08] },
+        { x: [0.44, widest], ahead: [0.01, 0.2] }
+    );
+    if (!beds) return null;
+    const bed = beds[1];
+    const half = bed.x + 0.006;
+    const chord = 0.18;
+    const bend = 0.075;
+    const profile = section(1, 5);
+    // the blade follows the tail's sweep and draws in to its feet
+    const inward = (x: number) => smooth(Math.max(0, (x / half - 0.5) / 0.5));
+    const long = (x: number) => THREE.MathUtils.lerp(chord, bed.length, inward(x));
+    const shift = bed.z + bed.length / 2 - (deck.edge(half).z + chord);
+    const lead = (x: number) =>
+        deck.edge(x).z + chord + THREE.MathUtils.lerp(0.012, shift, inward(x));
+    const level = Math.max(
+        crest(deck, half * 0.9, deck.z, lead(0)) + 0.075,
+        bed.at(bed.x, bed.z) + bend + 0.025
+    );
+    // the blade's path from one side to the other: position and how far it
+    // has turned down
+    const path: Array<{ x: number; y: number; turn: number }> = [];
+    const flat = half - bend;
+    for (let i = 0; i <= 24; i++) path.push({ x: (i / 24) * flat, y: level, turn: 0 });
+    for (let i = 1; i <= 10; i++) {
+        const turn = (i / 10) * (Math.PI / 2);
+        path.push({
+            x: flat + bend * Math.sin(turn),
+            y: level - bend * (1 - Math.cos(turn)),
+            turn,
+        });
+    }
+    const ring = ({ x, y, turn }: { x: number; y: number; turn: number }, side: number) =>
+        profile.map(
+            (v) =>
+                new THREE.Vector3(
+                    side * (x + v.y * long(x) * Math.sin(turn)),
+                    y + v.y * long(x) * Math.cos(turn),
+                    lead(x) - v.x * long(x)
+                )
+        );
+    // the last ring runs down into the lid
+    const root = (side: number) => {
+        const { at, stray } = beds[side > 0 ? 1 : 0];
+        return ring(path[path.length - 1], side).map((point) =>
+            point.setY(at(point.x, point.z) - stray - SUNK)
+        );
+    };
+    const right = path.map((at) => ring(at, 1));
+    const left = path.slice(1).map((at) => ring(at, -1));
+    return sweep([root(-1), ...left.reverse(), ...right, root(1)]);
+};
+
+// the race wings' angle of attack at the garage's wing angle 0, and how far
+// the angle moves it either way
 const WING_AOA = 8;
 const WING_AOA_RANGE = 6;
 
-const gtWing = (surface: KitSurface, span: number, halfLength: number, angle: number) => {
-    const edge = lidEdge(surface, 0, halfLength);
-    if (!edge) return null;
-    const chord = 0.27;
-    const aoa = THREE.MathUtils.degToRad(WING_AOA + WING_AOA_RANGE * angle);
-    const lead = edge.z + 0.24;
-    const height = edge.y + 0.24;
-    const carbonParts: THREE.BufferGeometry[] = [];
-    const metalParts: THREE.BufferGeometry[] = [];
-
-    // blade: leading edge low, trailing edge up
-    const profile = airfoil().map((v) =>
-        v.clone().multiplyScalar(chord).rotateAround(new THREE.Vector2(), aoa)
-    );
-    const blade = across(new THREE.Shape(profile), span);
-    blade.translate(-span / 2, height, lead);
-    carbonParts.push(blade);
-    const trailing = profile.reduce((best, v) => (v.x > best.x ? v : best), profile[0]);
-    // gurney strip along the trailing edge
-    const gurney = new THREE.BoxGeometry(span, 0.014, 0.004);
-    gurney.translate(0, height + trailing.y + 0.006, lead - trailing.x + 0.001);
-    carbonParts.push(gurney.toNonIndexed());
-
-    // end plates: a little longer than the blade, raked at the front and
-    // only deep enough to box in its tips
+// boxes in the blade's tips: raked at the front, only as deep as it has to be
+const endPlate = (front: number, back: number, low: number, high: number) => {
     const plate = new THREE.Shape();
-    const back0 = -0.02;
-    const back1 = chord + 0.05;
-    const low = Math.min(...profile.map((v) => v.y)) - 0.05;
-    const high = Math.max(...profile.map((v) => v.y)) + 0.035;
     const r = 0.02;
-    plate.moveTo(back0 + 0.05, low);
-    plate.lineTo(back1 - r, low);
-    plate.quadraticCurveTo(back1, low, back1, low + r);
-    plate.lineTo(back1, high - r);
-    plate.quadraticCurveTo(back1, high, back1 - r, high);
-    plate.lineTo(back0 + 0.07, high);
-    plate.quadraticCurveTo(back0, high, back0, high - 0.03);
-    plate.lineTo(back0, low + 0.04);
-    plate.quadraticCurveTo(back0, low, back0 + 0.05, low);
-    [-1, 1].forEach((side) => {
-        const g = across(plate, 0.008);
-        g.translate(side > 0 ? span / 2 : -span / 2 - 0.008, height, lead);
-        carbonParts.push(g);
-    });
-
-    // swan necks: up from the lid behind the blade and over onto its top
-    const mountX = span * 0.3;
-    [-1, 1].forEach((side) => {
-        const x = side * mountX;
-        const baseBack = -(edge.z + 0.14) + 0.0;
-        const baseY = surface(x, edge.z + 0.14) ?? edge.y;
-        const topBack = -(lead - chord * 0.35);
-        const topY = height + 0.045;
-        const curve = new THREE.CubicBezierCurve(
-            new THREE.Vector2(baseBack, baseY - 0.004),
-            new THREE.Vector2(baseBack + 0.1, baseY + 0.16),
-            new THREE.Vector2(topBack + 0.12, topY + 0.1),
-            new THREE.Vector2(topBack, topY)
-        );
-        const pts = curve.getPoints(18);
-        const left: THREE.Vector2[] = [];
-        const right: THREE.Vector2[] = [];
-        pts.forEach((p, i) => {
-            const t = i / (pts.length - 1);
-            const tangent = curve.getTangent(t);
-            const normal = new THREE.Vector2(-tangent.y, tangent.x);
-            const w = THREE.MathUtils.lerp(0.06, 0.032, t) / 2;
-            left.push(p.clone().addScaledVector(normal, w));
-            right.push(p.clone().addScaledVector(normal, -w));
-        });
-        // shape x is 'back', so the neck's points go in as (back, up) with
-        // back measured from z = 0
-        const shape = new THREE.Shape([...left, ...right.reverse()]);
-        const g = across(shape, 0.014);
-        g.translate(x - 0.007, 0, 0);
-        metalParts.push(g);
-        const foot = new THREE.BoxGeometry(0.034, 0.008, 0.1);
-        foot.translate(x, baseY + 0.001, edge.z + 0.14);
-        metalParts.push(foot.toNonIndexed());
-    });
-    return {
-        carbon: mergeGeometries(carbonParts.map((g) => (g.index ? g.toNonIndexed() : g)))!,
-        metal: mergeGeometries(metalParts.map((g) => (g.index ? g.toNonIndexed() : g)))!,
-    };
+    plate.moveTo(front + 0.05, low);
+    plate.lineTo(back - r, low);
+    plate.quadraticCurveTo(back, low, back, low + r);
+    plate.lineTo(back, high - r);
+    plate.quadraticCurveTo(back, high, back - r, high);
+    plate.lineTo(front + 0.07, high);
+    plate.quadraticCurveTo(front, high, front, high - 0.03);
+    plate.lineTo(front, low + 0.04);
+    plate.quadraticCurveTo(front, low, front + 0.05, low);
+    return across(plate, 0.008);
 };
 
-// the kit in the parent frame, all of it in carbon fibre
-export const buildKitParts = (
-    kind: Spoiler,
-    surface: KitSurface,
-    width: number,
-    length: number,
-    wingAngle = 0
-) => {
-    const group = new THREE.Group();
-    const halfLength = length / 2;
-    if (kind === 'ducktail') {
-        const geometry = ducktail(surface, width * 0.8, halfLength);
-        if (geometry) {
-            const mesh = new THREE.Mesh(geometry, carbonMaterial());
-            mesh.name = 'garage-ducktail';
-            group.add(mesh);
+// a gt3 car's wing: swan necks rise off the lid ahead of the blade and hold it
+// from above, which leaves its underside clean
+const swanWing = (deck: RearDeck, angle: number) => {
+    const beds = footing(
+        deck,
+        { x: 0.38, ahead: 0.26 },
+        { width: 0.044, lengths: [0.12, 0.1] },
+        { x: [0.24, 0.56], ahead: [0.03, 0.38] }
+    );
+    if (!beds) return null;
+    const half = Math.min(0.8, deck.half + 0.02);
+    const chord = 0.24;
+    const base = beds[1].z;
+    // over the feet, but never more than a few centimeters past the tail
+    const lead = THREE.MathUtils.clamp(base + 0.02, deck.z + chord - 0.05, deck.z + chord - 0.02);
+    const height = crest(deck, half, deck.z, lead) + 0.22;
+    const profile = section(chord, WING_AOA + WING_AOA_RANGE * angle);
+    const blade = across(new THREE.Shape(profile), half * 2);
+    blade.translate(-half, height, lead);
+    const carbonParts: THREE.BufferGeometry[] = [blade];
+    const metalParts: THREE.BufferGeometry[] = [];
+    const trailing = profile.reduce((best, v) => (v.x > best.x ? v : best));
+    const gurney = new THREE.BoxGeometry(half * 2, 0.014, 0.004);
+    gurney.translate(0, height + trailing.y + 0.006, lead - trailing.x + 0.001);
+    carbonParts.push(gurney);
+    const low = Math.min(...profile.map((v) => v.y)) - 0.05;
+    beds.forEach((bed) => {
+        const plate = endPlate(-0.02, chord + 0.03, low, highest(profile) + 0.03);
+        plate.translate(bed.x > 0 ? half : -half - 0.008, height, lead);
+        carbonParts.push(plate);
+
+        const lid = bed.at(bed.x, base) - bed.stray - SUNK;
+        // down onto the blade's top a third of the way back
+        const grip = 0.34 * chord;
+        const skin = highest(profile.filter((v) => Math.abs(v.x - grip) < 0.02));
+        const curve = new THREE.CubicBezierCurve(
+            new THREE.Vector2(-base, lid),
+            new THREE.Vector2(-base - 0.055, lid + (height - lid) * 0.75),
+            new THREE.Vector2(-Math.max(lead, base) - 0.075, height + 0.13),
+            new THREE.Vector2(-lead + grip, height + skin - 0.004)
+        );
+        const front: THREE.Vector2[] = [];
+        const back: THREE.Vector2[] = [];
+        for (let i = 0; i <= 20; i++) {
+            const tangent = curve.getTangent(i / 20);
+            const normal = new THREE.Vector2(-tangent.y, tangent.x);
+            const reach = THREE.MathUtils.lerp(0.06, 0.034, i / 20) / 2;
+            front.push(curve.getPoint(i / 20).addScaledVector(normal, reach));
+            back.push(curve.getPoint(i / 20).addScaledVector(normal, -reach));
         }
-    } else if (kind === 'wing') {
-        const wing = gtWing(surface, Math.min(1.6, width * 0.82), halfLength, wingAngle);
-        if (wing) {
-            const blade = new THREE.Mesh(wing.carbon, carbonMaterial());
-            blade.name = 'garage-wing';
-            const mounts = new THREE.Mesh(wing.metal, anodizedMaterial());
-            mounts.name = 'garage-wing-mounts';
-            group.add(blade, mounts);
-        }
-    }
-    group.traverse((child) => {
-        (child as THREE.Mesh).castShadow = true;
-        (child as THREE.Mesh).receiveShadow = true;
+        // cut to the lid's slope where it goes into its foot
+        [front[0], back[0]].forEach((v) => (v.y = bed.at(bed.x, -v.x) - bed.stray - SUNK));
+        const neck = across(new THREE.Shape([...front, ...back.reverse()]), 0.014);
+        neck.translate(bed.x - 0.007, 0, 0);
+        metalParts.push(neck, foot(bed, 0.044));
     });
+    return { carbon: carbonParts, metal: metalParts };
+};
+
+// a time attack car's: two elements up in clean air on plates that stand
+// where the chassis is, near the tail
+const attackWing = (deck: RearDeck, angle: number) => {
+    const beds = footing(
+        deck,
+        { x: 0.42, ahead: 0.16 },
+        { width: 0.05, lengths: [0.24, 0.2, 0.16, 0.12] },
+        { x: [0.24, 0.56], ahead: [0.01, 0.34] }
+    );
+    if (!beds) return null;
+    const half = Math.min(0.85, deck.half + 0.03);
+    const chord = 0.25;
+    const lead = deck.z + chord + 0.05;
+    const height = crest(deck, half, deck.z, lead) + 0.33;
+    const degrees = WING_AOA + WING_AOA_RANGE * angle;
+    const profile = section(chord, degrees);
+    const flap = section(0.1, degrees + 24).map((v) =>
+        v.add(new THREE.Vector2(chord * 0.97, Math.sin(THREE.MathUtils.degToRad(degrees)) * chord + 0.022))
+    );
+    const carbonParts = [profile, flap].map((points) => {
+        const blade = across(new THREE.Shape(points), half * 2);
+        blade.translate(-half, height, lead);
+        return blade as THREE.BufferGeometry;
+    });
+    const metalParts: THREE.BufferGeometry[] = [];
+    const back = Math.max(...flap.map((v) => v.x)) + 0.02;
+    // where the uprights take hold of the blade's underside
+    const top = [0.62, 0.2].map((share) => {
+        const at = share * chord;
+        const skin = profile.filter((v) => Math.abs(v.x - at) < 0.025);
+        const middle = skin.reduce((sum, v) => sum + v.y, 0) / skin.length;
+        return new THREE.Vector2(-lead + at, height + middle);
+    });
+    const head = top[0].clone().add(top[1]).multiplyScalar(0.5);
+    beds.forEach((bed) => {
+        const plate = endPlate(-0.03, back, -0.13, highest(flap) + 0.03);
+        plate.translate(bed.x > 0 ? half : -half - 0.008, height, lead);
+        carbonParts.push(plate);
+
+        // the upright, as long as its foot at the bottom
+        const bottom = [bed.length / 2, -bed.length / 2].map(
+            (off) => new THREE.Vector2(-bed.z - off, bed.at(bed.x, bed.z + off) - bed.stray - SUNK)
+        );
+        const shape = new THREE.Shape([...bottom, ...top]);
+        // lightening holes up its middle
+        const middle = bottom[0].clone().add(bottom[1]).multiplyScalar(0.5);
+        [0.24, 0.48, 0.7].forEach((share, i) => {
+            const at = middle.clone().lerp(head, share);
+            const wide = THREE.MathUtils.lerp(bed.length, 0.42 * chord, share);
+            const hole = new THREE.Path();
+            hole.absarc(at.x, at.y, wide * [0.21, 0.19, 0.17][i], 0, Math.PI * 2, true);
+            shape.holes.push(hole);
+        });
+        const upright = across(shape, 0.01);
+        upright.translate(bed.x - 0.005, 0, 0);
+        metalParts.push(upright, foot(bed, 0.05));
+    });
+    return { carbon: carbonParts, metal: metalParts };
+};
+
+// flat faces stay flat and curved ones smooth
+const merged = (parts: THREE.BufferGeometry[]) =>
+    toCreasedNormals(
+        mergeGeometries(parts.map((part) => (part.index ? part.toNonIndexed() : part))),
+        0.6
+    );
+
+// the kit in the car's frame, all of it in carbon fibre and black metal
+export const buildKit = (kind: Exclude<Spoiler, 'none'>, deck: RearDeck, wingAngle = 0) => {
+    const group = new THREE.Group();
+    const add = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = name;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+    };
+    if (kind === 'ducktail') add('garage-ducktail', ducktail(deck), carbonMaterial());
+    else if (kind === 'oem') {
+        const wing = sportWing(deck);
+        if (!wing) return null;
+        add('garage-sport-wing', wing, carbonMaterial());
+    } else {
+        const wing = (kind === 'wing' ? swanWing : attackWing)(deck, wingAngle);
+        if (!wing) return null;
+        add('garage-wing', merged(wing.carbon), carbonMaterial());
+        add('garage-wing-mounts', merged(wing.metal), anodizedMaterial());
+    }
+    group.position.x = deck.x;
     return group;
 };

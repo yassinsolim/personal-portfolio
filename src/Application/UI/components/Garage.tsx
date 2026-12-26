@@ -3,7 +3,6 @@ import eventBus from '../EventBus';
 import { carOptions, type CarOption } from '../../carOptions';
 import { carThumb } from './CarPicker';
 import {
-    DRIFT_BUILD,
     LIMITS,
     STOCK_BRAKE_BIAS,
     STOCK_LOOK,
@@ -11,6 +10,7 @@ import {
     brakePressureTunable,
     decodeTune,
     isStockSetup,
+    wingAngleTunable,
 } from '../../Racing/Garage/garage';
 import type {
     BrakeKit,
@@ -35,6 +35,7 @@ import {
     type GarageNavState,
 } from '../../Racing/Garage/garageUi';
 import { ENGINE_IDS, ENGINES, STOCK_ENGINE } from '../../Racing/Garage/engines';
+import { presetOf, presetsFor } from '../../Racing/Garage/presets';
 import { formatTime } from './RaceHudGauges';
 
 // the fastest tuned laps with the car on the stand, one per tune
@@ -48,8 +49,6 @@ export type GarageState = {
     look: CarLook;
     tune: CarTune;
     calipers: boolean;
-    // the rear spoilers this car's boot takes
-    spoilers: Spoiler[];
     // the factory speed limiter in km/h, null when the car has none
     speedLimiter: number | null;
     // the drivetrain it comes with
@@ -177,22 +176,24 @@ export const FINISHES: Array<[PaintFinish, string]> = [
     ['chrome', 'Chrome'],
 ];
 export const SPOILERS: Array<[Spoiler, string, string]> = [
-    ['none', 'None', 'Factory body'],
-    ['ducktail', 'Ducktail', 'A lip on the boot, subtle rear downforce'],
-    ['wing', 'GT Wing', 'High rear downforce, trades top speed'],
+    ['none', 'Factory', 'The bodywork the car left the factory with'],
+    ['ducktail', 'Carbon Ducktail', 'A low lip along the tail. A little more rear grip, almost no drag'],
+    ['oem', 'Sport Wing', 'A one-piece carbon wing close to the body. Steadier in fast corners'],
+    ['wing', 'GT3 Swan-Neck Wing', 'Held from above like a GT3 race car. High rear grip, lower top speed'],
+    ['attack', 'Time Attack Wing', 'A tall double wing on chassis plates. The most rear grip and the most drag'],
 ];
-export const TIRES: Array<[TireCompound, string]> = [
-    ['street', 'Street'],
-    ['sport', 'Sport (stock)'],
-    ['semi', 'Semi slick'],
-    ['slick', 'Race slick'],
-    ['drift', 'Drift'],
+export const TIRES: Array<[TireCompound, string, string]> = [
+    ['street', 'Street', 'Everyday tires: less grip, so the car slides sooner'],
+    ['sport', 'Sport (stock)', 'What the car comes with: good grip everywhere'],
+    ['semi', 'Semi slick', 'Road tires made for track days: more grip in every corner'],
+    ['slick', 'Race slick', 'Pure race tires: the most grip for turning and stopping'],
+    ['drift', 'Drift', 'Makes the rear tires break loose easier for long sideways slides'],
 ];
 export const BRAKES: Array<[BrakeKit, string, string]> = [
-    ['stock', 'Stock', 'Factory calipers, rotors and pads'],
-    ['street', 'Street', 'Performance pads and braided lines (+15% bite)'],
-    ['sport', 'Sport', 'Bigger rotors, 4-piston calipers (+30% bite, tunable)'],
-    ['race', 'Race', 'Carbon ceramics, 6-piston calipers (+50% bite, tunable)'],
+    ['stock', 'Stock', 'The brakes the car comes with'],
+    ['street', 'Street', 'Better pads: 15% more stopping force'],
+    ['sport', 'Sport', 'Bigger discs: 30% more force, and you can set the pressure'],
+    ['race', 'Race', 'Race car brakes: 50% more force, best with sticky tires'],
 ];
 // rims that come from the other cars
 const WHEELS = [
@@ -221,20 +222,20 @@ const carName = (id: string) =>
 
 export const INDUCTIONS: Array<[Induction, string, string]> = [
     ['stock', 'Factory', 'As the engine left the factory'],
-    ['na', 'Naturally aspirated', 'Turbos off: sharp, linear response'],
-    ['twin', 'Twin turbo', 'Big midrange surge once spooled'],
-    ['quad', 'Quad turbo', 'Massive top-end power'],
-    ['super', 'Supercharger', 'Instant low-end boost & whine'],
+    ['na', 'Naturally aspirated', 'No turbos: less power, but it answers your foot right away'],
+    ['twin', 'Twin turbo', 'Two turbos: a strong shove once they spin up'],
+    ['quad', 'Quad turbo', 'Four turbos: the most power, strongest at high revs'],
+    ['super', 'Supercharger', 'A belt-driven blower: extra pull from low speed, with a whine'],
 ];
-export const EXHAUSTS: Array<[Exhaust, string]> = [
-    ['stock', 'Factory'],
-    ['sport', 'Sport'],
-    ['straight', 'Straight pipe'],
+export const EXHAUSTS: Array<[Exhaust, string, string]> = [
+    ['stock', 'Factory', 'The quietest'],
+    ['sport', 'Sport', 'Louder and deeper, with a little more power'],
+    ['straight', 'Straight pipe', 'No mufflers: the loudest, and the most power'],
 ];
 export const WEIGHTS: Array<[WeightReduction, string, string]> = [
-    ['stock', 'Stock', 'Factory curb weight'],
-    ['sport', 'Sport (-5%)', 'Lightweight panels, glass and seats'],
-    ['race', 'Race (-10%)', 'Stripped cabin and roll cage'],
+    ['stock', 'Stock', 'Everything the factory put in'],
+    ['sport', 'Sport (-5%)', 'Lighter panels, glass and seats'],
+    ['race', 'Race (-10%)', 'Cabin stripped bare, with a roll cage'],
 ];
 const LAYOUT: Record<GarageState['drive'], string> = {
     RWD: 'rear wheel drive',
@@ -242,8 +243,8 @@ const LAYOUT: Record<GarageState['drive'], string> = {
     FWD: 'front wheel drive',
 };
 export const SWAPS: Array<[Exclude<Drivetrain, 'stock'>, string, string]> = [
-    ['awd', 'AWD swap', 'Sends torque forward for harder launches (+3.5% mass)'],
-    ['rwd', 'RWD swap', 'All power to the rear for slides (-2.5% mass)'],
+    ['awd', 'AWD swap', 'All four wheels pull: hard launches and steady exits, a little heavier'],
+    ['rwd', 'RWD swap', 'Only the rear wheels push: lighter and much easier to slide'],
 ];
 
 const Swatches = ({
@@ -307,6 +308,7 @@ const Slider = ({
     format,
     onChange,
     stock,
+    hint,
 }: {
     label: string;
     value: number;
@@ -318,6 +320,7 @@ const Slider = ({
     format: (value: number) => string;
     onChange: (value: number) => void;
     stock: number;
+    hint?: string;
 }) => (
     <div className="garage-slider">
         <div className="garage-slider-head">
@@ -340,6 +343,7 @@ const Slider = ({
                 <span>{right}</span>
             </div>
         )}
+        {hint && <p className="garage-hint">{hint}</p>}
     </div>
 );
 
@@ -349,10 +353,11 @@ export const signed = (value: number) =>
 // the car picker opens over the garage, and its keys are its own
 const picking = () => Boolean(document.querySelector('.car-picker'));
 
-const isTyping = () => {
-    const el = document.activeElement as HTMLElement | null;
-    return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA'));
-};
+// sliders take no letters, so the keys keep working after one was dragged
+const isTyping = () =>
+    Boolean(
+        document.activeElement?.matches('input:not([type="range"]), select, textarea')
+    );
 
 const Garage = ({
     state,
@@ -479,6 +484,8 @@ const Garage = ({
         const keys = ['KeyW', 'ArrowUp'];
         const down = (event: KeyboardEvent) => {
             if (!keys.includes(event.code) || event.repeat || isTyping() || picking()) return;
+            // on a slider the arrows move it
+            if (event.code === 'ArrowUp' && document.activeElement?.tagName === 'INPUT') return;
             rev(true);
         };
         const up = (event: KeyboardEvent) => {
@@ -500,6 +507,9 @@ const Garage = ({
     const engineId = tune.engine === 'stock' ? stockEngine : tune.engine;
     const turbocharged = Boolean(ENGINES[engineId]?.turbo);
     const tuned = !isStockSetup(tune, look);
+    const presets = presetsFor(carId);
+    const presetId = presetOf(carId, tune, look);
+    const preset = presets.find((entry) => entry.id === presetId);
     const stats = state?.stats;
     const filteredCars = CARS_BY_PACE.filter(
         (car) => carFilter === 'all' || classOf(car).id === carFilter
@@ -712,32 +722,22 @@ const Garage = ({
                                 </div>
                                 <h4>Rear Aero</h4>
                                 <div className="garage-options column">
-                                    {SPOILERS.map(([spoiler, label, hint]) => {
-                                        const fits =
-                                            spoiler === 'none' ||
-                                            !state ||
-                                            state.spoilers.includes(spoiler);
-                                        return (
-                                            <button
-                                                type="button"
-                                                key={spoiler}
-                                                className={look.spoiler === spoiler ? 'on' : ''}
-                                                disabled={!fits}
-                                                onClick={() => setL({ spoiler })}
-                                            >
-                                                <strong>{label}</strong>
-                                                <small>
-                                                    {fits
-                                                        ? hint
-                                                        : "This car's tail has no lid to fit one"}
-                                                </small>
-                                            </button>
-                                        );
-                                    })}
+                                    {SPOILERS.map(([spoiler, label, hint]) => (
+                                        <button
+                                            type="button"
+                                            key={spoiler}
+                                            className={look.spoiler === spoiler ? 'on' : ''}
+                                            onClick={() => setL({ spoiler })}
+                                        >
+                                            <strong>{label}</strong>
+                                            <small>{hint}</small>
+                                        </button>
+                                    ))}
                                 </div>
-                                {look.spoiler === 'wing' && (
+                                {wingAngleTunable(look.spoiler) && (
                                     <Slider
                                         label="Wing angle"
+                                        hint="Steeper pushes the back into the road at high speed, trading a bit of top speed for cornering grip."
                                         value={look.wingAngle}
                                         min={LIMITS.wingAngle[0]}
                                         max={LIMITS.wingAngle[1]}
@@ -808,28 +808,33 @@ const Garage = ({
                         {tab === 'wheels' && (
                             <>
                                 <h4>Rim Style</h4>
-                                <div className="garage-options wrap">
-                                    <button
-                                        type="button"
-                                        className={
-                                            look.wheels === 'stock' || look.wheels === carId
-                                                ? 'on'
-                                                : ''
-                                        }
-                                        onClick={() => setL({ wheels: 'stock' })}
-                                    >
-                                        Factory
-                                    </button>
-                                    {WHEELS.filter((id) => id !== carId).map((id) => (
-                                        <button
-                                            type="button"
-                                            key={id}
-                                            className={look.wheels === id ? 'on' : ''}
-                                            onClick={() => setL({ wheels: id })}
-                                        >
-                                            {carName(id)}
-                                        </button>
-                                    ))}
+                                <div className="garage-wheels">
+                                    {[carId, ...WHEELS.filter((id) => id !== carId)].map((id) => {
+                                        const factory = id === carId;
+                                        const on =
+                                            look.wheels === id ||
+                                            (factory && look.wheels === 'stock');
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={id}
+                                                className={on ? 'on' : ''}
+                                                aria-pressed={on}
+                                                onClick={() =>
+                                                    setL({ wheels: factory ? 'stock' : id })
+                                                }
+                                            >
+                                                <img
+                                                    src={`images/wheels/${id}.webp`}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    width={192}
+                                                    height={192}
+                                                />
+                                                <span>{factory ? 'Factory' : carName(id)}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                                 <h4>Rim Finish</h4>
                                 <Swatches
@@ -852,6 +857,7 @@ const Garage = ({
                                 <h4>Stance & Steering</h4>
                                 <Slider
                                     label="Ride height"
+                                    hint="Lower keeps the car flatter and steadier in corners. Only the body moves; the wheels stay on the road."
                                     value={look.ride}
                                     min={LIMITS.ride[0]}
                                     max={LIMITS.ride[1]}
@@ -862,20 +868,25 @@ const Garage = ({
                                     format={(v) => `${v > 0 ? '+' : ''}${(v * 3).toFixed(1)} cm`}
                                     onChange={(ride) => setL({ ride })}
                                 />
-                                <div className="garage-options">
+                                <div className="garage-options column">
                                     <button
                                         type="button"
                                         className={tune.angleKit ? '' : 'on'}
                                         onClick={() => setT({ angleKit: false })}
                                     >
-                                        Stock lock
+                                        <strong>Factory steering</strong>
+                                        <small>The front wheels turn as far as the car allows</small>
                                     </button>
                                     <button
                                         type="button"
                                         className={tune.angleKit ? 'on' : ''}
                                         onClick={() => setT({ angleKit: true })}
                                     >
-                                        Drift Angle Kit
+                                        <strong>Drift Angle Kit</strong>
+                                        <small>
+                                            The front wheels turn much further, so you can hold a
+                                            big slide without spinning
+                                        </small>
                                     </button>
                                 </div>
                             </>
@@ -883,6 +894,34 @@ const Garage = ({
 
                         {tab === 'tune' && (
                             <>
+                                <h4>
+                                    Premade Configs
+                                    <span
+                                        className={`garage-preset-badge ${preset ? '' : 'custom'}`}
+                                    >
+                                        {preset ? preset.name : 'Custom'}
+                                    </span>
+                                </h4>
+                                <p className="garage-note">
+                                    One click sets everything on this tab, plus ride height and rear
+                                    wing. Change anything afterwards and it becomes Custom.
+                                </p>
+                                <div className="garage-options column garage-presets">
+                                    {presets.map((entry) => (
+                                        <button
+                                            type="button"
+                                            key={entry.id}
+                                            className={entry === preset ? 'on' : ''}
+                                            aria-pressed={entry === preset}
+                                            onClick={() =>
+                                                apply({ ...look, ...entry.look }, entry.tune)
+                                            }
+                                        >
+                                            <strong>{entry.name}</strong>
+                                            <small>{entry.summary}</small>
+                                        </button>
+                                    ))}
+                                </div>
                                 <div className="garage-subtabs" role="group" aria-label="Tune section">
                                     <button
                                         type="button"
@@ -902,24 +941,6 @@ const Garage = ({
 
                                 {tuneSub === 'power' && (
                                     <>
-                                        <div className="garage-options column">
-                                            <button
-                                                type="button"
-                                                className={
-                                                    tune.tires === 'drift' && tune.angleKit
-                                                        ? 'on'
-                                                        : ''
-                                                }
-                                                onClick={() => setT(DRIFT_BUILD)}
-                                            >
-                                                <strong>1-Click Drift Build</strong>
-                                                <small>
-                                                    Drift tires, angle kit, locked diff, stiff rear
-                                                    & short gearing
-                                                </small>
-                                            </button>
-                                        </div>
-
                                         {tunes.length > 0 && (
                                             <>
                                                 <h4>Leaderboard Tunes</h4>
@@ -933,7 +954,7 @@ const Garage = ({
                                                             shared.ride === look.ride &&
                                                             shared.spoiler === look.spoiler &&
                                                             shared.wingAngle ===
-                                                                (look.spoiler === 'wing'
+                                                                (wingAngleTunable(look.spoiler)
                                                                     ? look.wingAngle
                                                                     : 0);
                                                         return (
@@ -971,6 +992,10 @@ const Garage = ({
                                         )}
 
                                         <h4>Engine Swap</h4>
+                                        <p className="garage-note">
+                                            Fits another car's engine: its power, its weight and
+                                            its sound.
+                                        </p>
                                         <div className="garage-options column">
                                             {[
                                                 stockEngine,
@@ -1005,6 +1030,10 @@ const Garage = ({
                                         </div>
 
                                         <h4>Induction</h4>
+                                        <p className="garage-note">
+                                            Forces extra air into the engine so it can burn more
+                                            fuel and make more power.
+                                        </p>
                                         <div className="garage-options column">
                                             {INDUCTIONS.map(([induction, label, hint]) => {
                                                 const same =
@@ -1032,15 +1061,16 @@ const Garage = ({
                                         </div>
 
                                         <h4>Exhaust</h4>
-                                        <div className="garage-options">
-                                            {EXHAUSTS.map(([exhaust, label]) => (
+                                        <div className="garage-options column">
+                                            {EXHAUSTS.map(([exhaust, label, hint]) => (
                                                 <button
                                                     type="button"
                                                     key={exhaust}
                                                     className={tune.exhaust === exhaust ? 'on' : ''}
                                                     onClick={() => setT({ exhaust })}
                                                 >
-                                                    {label}
+                                                    <strong>{label}</strong>
+                                                    <small>{hint}</small>
                                                 </button>
                                             ))}
                                         </div>
@@ -1048,6 +1078,9 @@ const Garage = ({
                                         {state && (
                                             <>
                                                 <h4>Drivetrain</h4>
+                                                <p className="garage-note">
+                                                    Which wheels the engine turns.
+                                                </p>
                                                 <div className="garage-options column">
                                                     <button
                                                         type="button"
@@ -1061,7 +1094,9 @@ const Garage = ({
                                                         <strong>
                                                             Factory: {LAYOUT[state.drive]}
                                                         </strong>
-                                                        <small>Stock layout</small>
+                                                        <small>
+                                                            The way the factory built it
+                                                        </small>
                                                     </button>
                                                     {SWAPS.filter(
                                                         ([swap]) =>
@@ -1093,6 +1128,9 @@ const Garage = ({
                                                 </span>
                                             ) : null}
                                         </h4>
+                                        <p className="garage-note">
+                                            A lighter car speeds up, stops and turns more easily.
+                                        </p>
                                         <div className="garage-options column">
                                             {WEIGHTS.map(([weight, label, hint]) => (
                                                 <button
@@ -1113,6 +1151,7 @@ const Garage = ({
                                     <>
                                         <Slider
                                             label="Engine map"
+                                            hint="How much power the engine computer lets out. More is faster on the straights; less is easier to control."
                                             value={tune.power}
                                             min={LIMITS.power[0]}
                                             max={LIMITS.power[1]}
@@ -1122,21 +1161,23 @@ const Garage = ({
                                             onChange={(power) => setT({ power })}
                                         />
                                         <h4>Tire Compound</h4>
-                                        <div className="garage-options wrap">
-                                            {TIRES.map(([tires, label]) => (
+                                        <div className="garage-options column">
+                                            {TIRES.map(([tires, label, hint]) => (
                                                 <button
                                                     type="button"
                                                     key={tires}
                                                     className={tune.tires === tires ? 'on' : ''}
                                                     onClick={() => setT({ tires })}
                                                 >
-                                                    {label}
+                                                    <strong>{label}</strong>
+                                                    <small>{hint}</small>
                                                 </button>
                                             ))}
                                         </div>
                                         <h4>Suspension & Diff</h4>
                                         <Slider
                                             label="Front springs"
+                                            hint="Stiffer makes the car answer the wheel sooner; too stiff makes the front push wide instead of turning."
                                             value={tune.springsFront}
                                             min={-1}
                                             max={1}
@@ -1149,6 +1190,7 @@ const Garage = ({
                                         />
                                         <Slider
                                             label="Rear springs"
+                                            hint="Stiffer lets the back of the car swing around more easily; softer keeps it planted and safe."
                                             value={tune.springsRear}
                                             min={-1}
                                             max={1}
@@ -1161,6 +1203,7 @@ const Garage = ({
                                         />
                                         <Slider
                                             label="Dampers"
+                                            hint="Controls how fast the body leans and settles. Firm reacts quicker to the wheel; soft feels calmer."
                                             value={tune.damping}
                                             min={-1}
                                             max={1}
@@ -1173,6 +1216,7 @@ const Garage = ({
                                         />
                                         <Slider
                                             label="Differential"
+                                            hint="Ties the two driven wheels together. Locked makes both spin at once for long sideways slides; open turns more freely."
                                             value={tune.diff}
                                             min={-1}
                                             max={1}
@@ -1185,6 +1229,7 @@ const Garage = ({
                                         />
                                         <Slider
                                             label="Final drive"
+                                            hint="Shorter gears pull harder out of corners but run out of speed sooner. Longer gears reach a higher top speed."
                                             value={tune.gearing}
                                             min={-1}
                                             max={1}
@@ -1221,6 +1266,7 @@ const Garage = ({
                                         {brakePressureTunable(tune.brakes) && (
                                             <Slider
                                                 label="Brake pressure"
+                                                hint="How hard the brakes grab for the same push of the pedal. Higher stops harder but locks the wheels sooner."
                                                 value={tune.brakePressure}
                                                 min={LIMITS.brakePressure[0]}
                                                 max={LIMITS.brakePressure[1]}
@@ -1236,6 +1282,7 @@ const Garage = ({
                                         )}
                                         <Slider
                                             label="Brake bias"
+                                            hint="Which end does more of the braking. More front stops straight and safe; more rear helps the car turn while braking, but too much spins it."
                                             value={tune.brakeBias}
                                             min={LIMITS.brakeBias[0]}
                                             max={LIMITS.brakeBias[1]}
@@ -1249,7 +1296,7 @@ const Garage = ({
                                         {state?.speedLimiter ? (
                                             <>
                                                 <h4>Speed Limiter</h4>
-                                                <div className="garage-options">
+                                                <div className="garage-options column">
                                                     <button
                                                         type="button"
                                                         className={tune.speedLimiter ? 'on' : ''}
@@ -1257,7 +1304,12 @@ const Garage = ({
                                                             setT({ speedLimiter: true })
                                                         }
                                                     >
-                                                        {state.speedLimiter} km/h
+                                                        <strong>
+                                                            {state.speedLimiter} km/h limit
+                                                        </strong>
+                                                        <small>
+                                                            The factory's electronic top speed cap
+                                                        </small>
                                                     </button>
                                                     <button
                                                         type="button"
@@ -1266,7 +1318,11 @@ const Garage = ({
                                                             setT({ speedLimiter: false })
                                                         }
                                                     >
-                                                        Removed
+                                                        <strong>Removed</strong>
+                                                        <small>
+                                                            The car runs as fast as its engine can
+                                                            push it
+                                                        </small>
                                                     </button>
                                                 </div>
                                             </>

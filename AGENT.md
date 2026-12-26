@@ -1186,9 +1186,15 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   `yassinverse:garageTune:<car>`).
 - Look (`Garage/carLook.ts`): paint and finish on the body material names in `PAINT`, rim and
   caliper colors (calipers only on cars with their own caliper material), rims from another car
-  (its wheel meshes scaled into this car's wheels), a ducktail or GT wing sized from
-  `raceBodySize` and rays on the boot, ride height (moves the body, not the wheels). It works by
-  names, so remote clones get it too, and it copies materials before changing them.
+  (its wheel meshes scaled into this car's wheels), rear aero (below), ride height (moves the
+  body, not the wheels). It works by names, so remote clones get it too, and it copies materials
+  before changing them.
+- Rear aero (`Garage/bodyKit.ts`): `measureDeck` (`rearDeck.ts`) measures the boot lid or engine
+  deck off the body's own triangles (trailing edge across the car, level width, slope, the room
+  up to the rear window), and lips, ducktails, stays and end plates are laid on that. There are
+  no per car numbers and every option fits every car. A factory wing in the way is cut free by
+  the boxes in `factoryWing.ts` and hidden while a kit is on. `aero-fitment.test.mjs` checks all
+  cars and options for gaps, glass, lights and width; look at a new car's kits as well.
 - Tune (`Garage/garage.ts` `applyTune`): engine map, tire compound, spring balance and damping
   (roll share and load transfer time), diff lock, final drive, brake bias, plus the aero of the
   body kit and the ride height's effect on cg height. Only an engine swap changes mass. A stock
@@ -1202,9 +1208,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   so the paint and floor reflect the hexagons; the lamps are soft fills on top of that. A swapped
   rim is sized to the wheel the car sits on (its drawn size); a donor node well short of its race
   wheel radius (the E92's, rim only) is sized by that radius and keeps this car's tire. The kit
-  is shaped around the body's own box center (the Crown's model starts at its nose), and
-  `kitsThatFit` tells the garage which spoilers a car can take (the AMG One has no lid for a
-  ducktail).
+  is shaped around the body's own box center (the Crown's model starts at its nose).
 - Engine bay (`Garage/engines.ts`): swap to any car's engine or five extras (Huracan V10,
   Aventador V12, LaFerrari V12, P1 V8, 918 V8), pick induction (n/a, twin, quad, supercharger)
   and exhaust. `applyEngine` runs first in `applyTune` (curve, idle/redline, mass, yaw inertia);
@@ -1213,6 +1217,14 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   blower and exhaust overrides (`engineProfile`). `tuneCode` appends `x<engine><ind><exh>`.
 - Garage revving: hold the button or W. `RaceManager.updateGarageRev` runs a free-rev sim with a
   limiter cut; audio is unpaused while the garage is open.
+- Presets (`Garage/presets.ts`): Stock, Track, Drift and Street at the top of Tune & Upgrades,
+  built per car from its drivetrain, power and weight. The active one is worked out from the
+  setup (`presetOf`), nothing extra is saved, and anything changed since reads Custom. Drift is
+  measured on the drift park, Track on the ring's racing line (`presets.test.mjs`).
+- Every tuning control says what it does for someone who doesn't know cars: a new one needs a
+  `hint` or a note.
+- Rim pictures are `static/images/wheels/<id>.webp`, each car's own wheel, rendered from the
+  garage by `node scripts/render-wheel-thumbs.mjs --url <served build>` (rerun it for a new car).
 - Kits are always carbon now (no paint match). Painted rims on Phong (low tier) set low
   reflectivity or they read as silver.
 - Wheels: `groupHubParts` puts tires, rim parts sharing the wheel material, and caps on the
@@ -1233,7 +1245,8 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   `engines.ts` now reads its curve, idle and redline from its car.
 - Adding a car: carOptions entry, `race-drivetrain-reference.mjs` and `docs/cars-drivetrain.md`
   (the drivetrain test runs every reference car), `race-car-geometry.json`, `PAINT` in
-  `carLook.ts`, `WHEELS` in `Garage.tsx`, `STOCK_ENGINE`/`ENGINES`, a sound bank, credits in
+  `carLook.ts`, `WHEELS` in `Garage.tsx`, its rim picture, `SCREENS` in
+  `Vehicle/clusterReadout.ts`, `STOCK_ENGINE`/`ENGINES`, a sound bank, credits in
   `modelCredits.ts` and `CREDITS.md`, the eyes and steering wheel in `Vehicle/cockpit.ts`, the
   upholstery in `CABINS` (`Garage/interior.ts`) and `TRIMS` (`Garage/upholsteryCut.ts`), and the
   two car id regexes in `supabase/racing.sql` (then run it on the live project).
@@ -1397,9 +1410,13 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   tab or an IDE browser panel that's off screen, so don't wait on them there.
 - December 2026: the seat's vertical fov is `cockpitFov(aspect)` (65, taller on narrow screens to
   keep 78 degrees across, 92 at most), and a car can set its own `pitch` in `COCKPITS`. `hide` cuts
-  out a part that only the driver shouldn't see (the Jesko's wiper, `race-outside`). Cars whose
-  model has a blank or painted-on screen get a live one from `SCREENS` (`Vehicle/clusterReadout.ts`),
-  shown from the seat only.
+  out a part that only the driver shouldn't see (the Jesko's wiper, `race-outside`). Every car has
+  a live screen in its brand's style from `SCREENS` (`Vehicle/clusterReadout.ts`), an opaque panel
+  just in front of the model's own dials, shown from the seat only. It has to stay clear of the
+  steering wheel and move in the garage and the race: `cluster-live.test.mjs` checks all of them.
+- Wheel axes: `configureWheelSpinAxes` works out each wheel's steer and roll direction from where
+  its axle points in the car, so there are no per car signs to add. `wheel-steering.test.mjs`
+  turns every car's wheels and measures them.
 - The Valkyrie's red and white screen is its real center display's menu, not a broken uv.
 
 ## Performance Notes (2026-12-26)

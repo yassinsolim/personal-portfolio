@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-// some models leave the driver's screen black (or, on the amg one, painted
-// with a fixed P). from the seat those cars get a live OEM TFT cluster over
-// it: sweeping RPM arc, progressive shift lights, gear badge, speed and live
+// the models' own dials are painted on, or their screens black (the amg one's
+// shows a fixed P). from the seat every car gets a live OEM TFT cluster over
+// them: sweeping RPM arc, progressive shift lights, gear badge, speed and live
 // telemetry pods
 
 export const CLUSTER = 'race-cluster';
@@ -13,10 +13,13 @@ type Screen = {
     center: [number, number, number];
     size: [number, number];
     lean: number;
+    // on the steering wheel, and turns with it
+    onWheel?: boolean;
 };
 
-// measured from each model's own screen. the crown has none, so it gets one
-// on the plain dash behind its wheel, where the real car's is
+// measured from each model's own screen or dials, a hair in front of them and
+// inside the hood's opening as the driver sees it. the crown has none, so it
+// gets one on the plain dash behind its wheel, where the real car's is
 export const SCREENS: Record<string, Screen> = {
     'amg-one': { center: [0.332, 0.412, 0.868], size: [0.25, 0.115], lean: 0.16 },
     'bmw-m8-competition-coupe': { center: [0.395, 0.56, 0.38], size: [0.26, 0.095], lean: 0.3 },
@@ -25,6 +28,25 @@ export const SCREENS: Record<string, Screen> = {
     'lamborghini-huracan': { center: [0.359, 0.4, 0.944], size: [0.22, 0.075], lean: 0.42 },
     'mclaren-senna': { center: [0.317, 0.441, 1.03], size: [0.12, 0.034], lean: -0.2 },
     'toyota-crown-platinum': { center: [0.401, 0.768, 0.4], size: [0.115, 0.042], lean: 0.25 },
+    'bmw-e92-m3': { center: [0.354, 0.529, 0.431], size: [0.225, 0.086], lean: 0.31 },
+    'amg-c63-507': { center: [0.349, 0.571, 0.385], size: [0.31, 0.112], lean: 0.05 },
+    'amg-c63s-coupe': { center: [0.344, 0.591, 0.39], size: [0.284, 0.092], lean: 0.28 },
+    'bmw-f82-m4': { center: [0.349, 0.63, 0.441], size: [0.288, 0.107], lean: 0.24 },
+    'bmw-f90-m5-competition': { center: [0.391, 0.632, 0.409], size: [0.304, 0.099], lean: 0.36 },
+    'mercedes-gt63s-edition-one': { center: [0.376, 0.58, 0.423], size: [0.325, 0.151], lean: 0.23 },
+    'ferrari-laferrari': { center: [0.323, 0.398, 1.01], size: [0.249, 0.082], lean: 0.06 },
+    'mclaren-p1': { center: [0.317, 0.457, 0.952], size: [0.228, 0.08], lean: 0.16 },
+    'porsche-918-spyder': { center: [0.335, 0.41, 0.868], size: [0.33, 0.118], lean: 0.5 },
+    'bugatti-chiron-super-sport': { center: [0.391, 0.456, 0.994], size: [0.266, 0.113], lean: 0.32 },
+    'koenigsegg-jesko': { center: [0.316, 0.448, 0.78], size: [0.131, 0.076], lean: 0.24 },
+    'pagani-huayra': { center: [0.318, 0.411, 0.9], size: [0.222, 0.087], lean: 0.5 },
+    'toyota-supra-mk4': { center: [0.339, 0.502, 0.276], size: [0.285, 0.094], lean: 0.19 },
+    'aston-martin-valkyrie': {
+        center: [0.2235, 0.301, 0.816],
+        size: [0.1, 0.046],
+        lean: 0.18,
+        onWheel: true,
+    },
 };
 
 export type ClusterTheme = {
@@ -52,6 +74,61 @@ export const CLUSTER_THEMES: Record<string, ClusterTheme> = {
         bgCenter: '#111c21',
         bgEdge: '#070b0f',
         bezel: '#25323a',
+    },
+    mercedes: {
+        id: 'mercedes',
+        brand: 'MERCEDES-AMG',
+        accent: '#dfe6ee',
+        accentSoft: 'rgba(223, 230, 238, 0.2)',
+        mid: '#ffb020',
+        redline: '#e4002b',
+        bgCenter: '#15181d',
+        bgEdge: '#07080a',
+        bezel: '#30353c',
+    },
+    bugatti: {
+        id: 'bugatti',
+        brand: 'BUGATTI · W16',
+        accent: '#4aa3ff',
+        accentSoft: 'rgba(74, 163, 255, 0.24)',
+        mid: '#ffb84d',
+        redline: '#ff2b3a',
+        bgCenter: '#0f1828',
+        bgEdge: '#060910',
+        bezel: '#2a3a55',
+    },
+    koenigsegg: {
+        id: 'koenigsegg',
+        brand: 'KOENIGSEGG',
+        accent: '#ffc83d',
+        accentSoft: 'rgba(255, 200, 61, 0.22)',
+        mid: '#ff8a1f',
+        redline: '#ff2a2a',
+        bgCenter: '#14161a',
+        bgEdge: '#07080a',
+        bezel: '#34373d',
+    },
+    pagani: {
+        id: 'pagani',
+        brand: 'PAGANI · V12',
+        accent: '#e8c48a',
+        accentSoft: 'rgba(232, 196, 138, 0.22)',
+        mid: '#ff9a3d',
+        redline: '#ff3030',
+        bgCenter: '#1b1611',
+        bgEdge: '#090706',
+        bezel: '#43372a',
+    },
+    aston: {
+        id: 'aston',
+        brand: 'ASTON MARTIN',
+        accent: '#b8e62e',
+        accentSoft: 'rgba(184, 230, 46, 0.22)',
+        mid: '#ffb020',
+        redline: '#ff2e3b',
+        bgCenter: '#0e1c18',
+        bgEdge: '#050a08',
+        bezel: '#21382f',
     },
     ferrari: {
         id: 'ferrari',
@@ -136,7 +213,12 @@ export const CLUSTER_THEMES: Record<string, ClusterTheme> = {
 
 export const clusterTheme = (carId = ''): ClusterTheme => {
     const id = carId.toLowerCase();
-    if (id.includes('amg') || id.includes('mercedes')) return CLUSTER_THEMES.amg;
+    if (id.includes('amg-one')) return CLUSTER_THEMES.amg;
+    if (id.includes('amg') || id.includes('mercedes')) return CLUSTER_THEMES.mercedes;
+    if (id.includes('bugatti')) return CLUSTER_THEMES.bugatti;
+    if (id.includes('koenigsegg')) return CLUSTER_THEMES.koenigsegg;
+    if (id.includes('pagani')) return CLUSTER_THEMES.pagani;
+    if (id.includes('aston')) return CLUSTER_THEMES.aston;
     if (id.includes('ferrari')) return CLUSTER_THEMES.ferrari;
     if (id.includes('lamborghini')) return CLUSTER_THEMES.lamborghini;
     if (id.includes('bmw')) return CLUSTER_THEMES.bmw;
@@ -178,6 +260,13 @@ const HEIGHT = 320;
 // ~30 Hz cadence keeps the cluster silky smooth without hammering GPU uploads
 const REDRAW_MS = 33;
 const STRIP_ASPECT = 3.15;
+
+// the telemetry pods beside the arc take what it leaves of the width. a
+// screen too narrow for readable ones (the jesko's) shows the dial alone
+const podWidth = (width: number, height: number) => {
+    const free = width * 0.5 - height * 0.425 - 38;
+    return free < 138 ? 0 : free;
+};
 
 // what the screen shows, so an unchanged one is not drawn or uploaded again
 export const clusterText = ({ speedKph, gear, rpm, redlineRpm, maxRpm }: ClusterState) => {
@@ -372,6 +461,23 @@ const pill = (
     ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
 };
 
+// a flat screen with rounded corners, the picture across all of it
+const panel = (w: number, h: number) => {
+    const x = w / 2;
+    const y = h / 2;
+    const r = h * 0.08;
+    const outline = new THREE.Shape();
+    outline.moveTo(-x + r, -y);
+    outline.lineTo(x - r, -y).quadraticCurveTo(x, -y, x, -y + r);
+    outline.lineTo(x, y - r).quadraticCurveTo(x, y, x - r, y);
+    outline.lineTo(-x + r, y).quadraticCurveTo(-x, y, -x, y - r);
+    outline.lineTo(-x, -y + r).quadraticCurveTo(-x, -y, -x + r, -y);
+    const geometry = new THREE.ShapeGeometry(outline, 5);
+    const uv = geometry.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / w + 0.5, uv.getY(i) / h + 0.5);
+    return geometry;
+};
+
 export default class ClusterReadout {
     canvas: HTMLCanvasElement;
     bgCanvas: HTMLCanvasElement;
@@ -401,13 +507,12 @@ export default class ClusterReadout {
         return texture;
     }
 
-    // puts a screen on a model that has a place for one, hidden until the
-    // driver sits down. the model stands in the car's frame, not yet in a
-    // scene
-    addTo(model: THREE.Object3D, carId: string) {
+    // puts the car's screen on its model, hidden until the driver sits down.
+    // the model stands in the car's frame, not yet in a scene
+    addTo(model: THREE.Object3D, carId: string, steering: THREE.Object3D | null) {
         const screen = SCREENS[carId];
         if (!screen) return;
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...screen.size), this.material);
+        const mesh = new THREE.Mesh(panel(...screen.size), this.material);
         mesh.name = CLUSTER;
         mesh.visible = false;
         mesh.position.fromArray(screen.center);
@@ -415,7 +520,7 @@ export default class ClusterReadout {
         mesh.rotation.set(-screen.lean, Math.PI, 0, 'YXZ');
         mesh.updateMatrixWorld(true);
         model.updateMatrixWorld(true);
-        model.attach(mesh);
+        ((screen.onWheel && steering) || model).attach(mesh);
     }
 
     // the canvas takes the shape of the car's screen. a texture can't change
@@ -527,12 +632,12 @@ export default class ClusterReadout {
         const redA = startA + sweep * THREE.MathUtils.clamp(redlineRpm / top, 0.5, 1);
 
         // recessed left & right telemetry pods
-        const podW = Math.max(138, cx - r - 38);
+        const podW = podWidth(width, height);
         const podY = 56;
         const podH = height - 76;
         const leftX = 18;
         const rightX = width - 18 - podW;
-        for (const px of [leftX, rightX]) {
+        for (const px of podW ? [leftX, rightX] : []) {
             roundedRect(ctx, px, podY, podW, podH, 10);
             ctx.fillStyle = 'rgba(255, 255, 255, 0.028)';
             ctx.fill();
@@ -855,7 +960,7 @@ export default class ClusterReadout {
         ctx.textAlign = 'left';
         ctx.font = font(700, 11);
         ctx.fillStyle = 'rgba(205, 218, 234, 0.68)';
-        ctx.fillText('ERS / BOOST', x + pad, ersY - 5);
+        ctx.fillText('POWER', x + pad, ersY - 5);
         ctx.textAlign = 'right';
         ctx.fillStyle = theme.accent;
         ctx.fillText(`${t.ersPct}%`, x + w - pad, ersY - 5);
@@ -1004,7 +1109,8 @@ export default class ClusterReadout {
         ctx.fillText(`KM/H · ${t.rpm.toLocaleString('en-US')} RPM`, cx, cy + 74);
 
         // live left & right telemetry pods
-        const podW = Math.max(138, cx - r - 38);
+        const podW = podWidth(width, height);
+        if (!podW) return;
         const podY = 56;
         const podH = height - 76;
         this.drawLeftPod(ctx, 18, podY, podW, podH, theme, t);

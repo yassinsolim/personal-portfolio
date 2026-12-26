@@ -85,7 +85,6 @@ export type CarRaceConfig = {
     cameraFollowDistanceOffsetMeters?: number;
     startForwardOffsetMeters?: number;
     allowRwdDrift?: boolean;
-    wheelSpinDirectionMultiplier?: 1 | -1;
     wheelNodeMap?: {
         frontLeft?: string[];
         frontRight?: string[];
@@ -416,7 +415,6 @@ export const carOptions: CarOption[] = [
                 rearLeft: ['3DWheel_Rear_L', 'polySurface473_whee'],
                 rearRight: ['3DWheel_Rear_R', 'polySurface671_whee'],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'RWD',
             topSpeedKph: 290,
             zeroToHundredSec: 3.9,
@@ -586,7 +584,6 @@ export const carOptions: CarOption[] = [
                     'polySurface939',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 305,
             zeroToHundredSec: 3.3,
@@ -677,7 +674,6 @@ export const carOptions: CarOption[] = [
                     '3DWheel Rear R',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 305,
             zeroToHundredSec: 3.2,
@@ -778,7 +774,6 @@ export const carOptions: CarOption[] = [
                     'Mesh.010',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 315,
             zeroToHundredSec: 3.2,
@@ -855,7 +850,6 @@ export const carOptions: CarOption[] = [
             visualYawOffsetDeg: 0,
             groundOffsetMeters: 0,
             startForwardOffsetMeters: 0,
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             wheelNodeMap: {
                 frontLeft: ['316_black_0'],
