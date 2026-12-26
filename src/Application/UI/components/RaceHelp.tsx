@@ -15,8 +15,8 @@ const KEYBOARD: Line[] = [
     ['Z (hold)', 'Rewind'],
     ['R', 'Back on track'],
     ['T', 'Restart the lap'],
-    ['G', 'Garage'],
-    ['Esc', 'Pause, and back'],
+    ['G', 'Garage (Q/E tabs, V Exterior/Interior, W rev)'],
+    ['M / Esc', 'Quick Settings, Graphics & Track Switch (Nordschleife / Drift Park)'],
 ];
 
 const CONTROLLER: Line[] = [

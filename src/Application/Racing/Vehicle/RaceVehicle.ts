@@ -40,7 +40,7 @@ import {
     prepareCockpit,
     STEERING_SPIN,
 } from './cockpit';
-import ClusterReadout, { CLUSTER, SCREENS } from './clusterReadout';
+import ClusterReadout, { CLUSTER, SCREENS, type ClusterState } from './clusterReadout';
 import CarShadow from './carShadow';
 import type { CarLook, CarTune } from '../Garage/garage';
 import { engineSound, type EngineSound } from '../Garage/engines';
@@ -365,6 +365,8 @@ export default class RaceVehicle {
     // the camera is in the driver's seat (Camera/RaceChaseCamera.ts)
     cockpitView = false;
     cluster = new ClusterReadout();
+    // live race context fed by RaceManager for the cluster's side telemetry pods
+    clusterContext: Partial<ClusterState> = {};
     currentCarId: string;
     currentTuning: CarRaceConfig;
     cachedModels: Map<string, THREE.Group>;
@@ -3938,7 +3940,10 @@ export default class RaceVehicle {
         if (outside) outside.visible = !this.cockpitView;
         const cluster = model.getObjectByName(CLUSTER);
         if (cluster) cluster.visible = this.cockpitView;
-        if (this.cockpitView) this.cluster.fit(this.currentCarId);
+        if (this.cockpitView) {
+            const { redlineRpm, tachMaxRpm } = this.currentTuning;
+            this.cluster.fit(this.currentCarId, redlineRpm, tachMaxRpm || redlineRpm + 500);
+        }
         this.updateCluster();
         if (model === this.closeCar?.model) showCheapCube(this.closeCar.sky, this.cockpitView);
         model.traverse((child) => {
@@ -5629,15 +5634,29 @@ export default class RaceVehicle {
     }
 
     // the live screen on the dash, for the cars that have one
-    updateCluster() {
+    updateCluster(override?: Partial<ClusterState>) {
         if (!this.cockpitView || !SCREENS[this.currentCarId]) return;
         const { redlineRpm, tachMaxRpm } = this.currentTuning;
+        const input = this.input.getState();
+        const assists = this.physics.assists;
         this.cluster.update({
+            carId: this.currentCarId,
             speedKph: Math.hypot(this.physics.vx, this.physics.vy) * 3.6,
             gear: this.gear,
             rpm: this.rpm,
             redlineRpm,
             maxRpm: tachMaxRpm || redlineRpm + 500,
+            throttle: input.throttle,
+            brake: input.brake,
+            absEnabled: assists.abs,
+            tcEnabled: assists.tractionControl,
+            absActive: this.physics.absActive,
+            tcActive: this.physics.tcsActive,
+            driftMode: assists.drift,
+            boost: this.physics.spec.boost ? this.physics.boost : undefined,
+            limiter: this.physics.limiterActive,
+            ...this.clusterContext,
+            ...override,
         });
     }
 

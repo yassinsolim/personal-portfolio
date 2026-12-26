@@ -2,7 +2,13 @@ import * as THREE from 'three';
 import Application from '../../Application';
 import UIEventBus from '../../UI/EventBus';
 import RaceVehicle, { type VehicleTelemetry } from '../Vehicle/RaceVehicle';
-import { COCKPIT_FOV, COCKPIT_MAX_FOV, cockpitFov } from '../Vehicle/cockpit';
+import {
+    COCKPIT_FOV,
+    COCKPIT_MAX_FOV,
+    clampCockpitFov,
+    cockpitFov,
+    readCockpitFov,
+} from '../Vehicle/cockpit';
 import { probeHood, type HoodSpot } from './hoodProbe';
 import HeadMotion, { roadAhead, wrapAngle, type HeadInput } from './headMotion';
 import { Spring } from './spring';
@@ -179,7 +185,11 @@ export default class RaceChaseCamera {
     garageAnchor: THREE.Vector3 | null = null;
     garageAngle = 0;
     garagePitch = 0;
+    garageTargetAngle: number | null = null;
+    garageTargetPitch: number | null = null;
     garageDragIdle = 10;
+    // user-selected base cockpit FOV (55..88 deg)
+    cockpitFovBase = readCockpitFov();
     // the screen area the garage panel leaves free, in css pixels
     garageFrame: { x: number; y: number; width: number; height: number } | null = null;
     // the garage's interior view, and how far into it the camera is (0..1)
@@ -319,8 +329,26 @@ export default class RaceChaseCamera {
             }
             this.garageAngle -= (state?.dx || 0) * 0.008;
             this.garagePitch = Math.min(0.6, Math.max(-0.25, this.garagePitch + (state?.dy || 0) * 0.004));
+            this.garageTargetAngle = null;
+            this.garageTargetPitch = null;
             this.garageDragIdle = 0;
         });
+        UIEventBus.on(
+            'race:garageCameraFocus',
+            (state: { focus?: 'exterior' | 'wheels' } | undefined) => {
+                if (!this.garage) return;
+                if (state?.focus === 'wheels') {
+                    // low side 3/4 angle showcasing rims, calipers and stance
+                    this.garageTargetAngle = -Math.PI * 0.34;
+                    this.garageTargetPitch = -0.14;
+                    this.garageDragIdle = -3.5;
+                } else if (state?.focus === 'exterior') {
+                    this.garageTargetAngle = 0;
+                    this.garageTargetPitch = 0;
+                    this.garageDragIdle = 0;
+                }
+            }
+        );
         UIEventBus.on('race:garageFrame', (frame: RaceChaseCamera['garageFrame']) => {
             this.garageFrame = frame && frame.width > 0 && frame.height > 0 ? frame : null;
         });
@@ -373,6 +401,22 @@ export default class RaceChaseCamera {
         );
         UIEventBus.on('race:cycleCamera', () => {
             if (this.active) this.cycleView();
+        });
+        UIEventBus.on('race:setCameraView', (state: { view?: string } | undefined) => {
+            if (state?.view) this.setView(state.view);
+        });
+        UIEventBus.on('race:cockpitFov', (state: { fov?: number } | undefined) => {
+            if (typeof state?.fov !== 'number') return;
+            this.cockpitFovBase = clampCockpitFov(state.fov);
+            if (!this.active) return;
+            const view = this.getView();
+            if (view.cockpit) {
+                const next = this.restFov(view);
+                this.fov.set(next);
+                const camera = this.application.camera.instance;
+                camera.fov = next;
+                camera.updateProjectionMatrix();
+            }
         });
 
         this.keyDownHandler = (event: KeyboardEvent) => {
@@ -610,6 +654,25 @@ export default class RaceChaseCamera {
         });
     }
 
+    setView(name: string) {
+        const index = VIEWS.findIndex((view) => view.name === name);
+        if (index < 0) return;
+        this.viewIndex = index;
+        this.entryView = null;
+        this.initialized = false;
+        try {
+            window.localStorage.setItem(
+                VIEW_STORAGE_KEY,
+                String(this.viewIndex)
+            );
+        } catch {
+            // not saved, still switches
+        }
+        UIEventBus.dispatch('race:cameraView', {
+            view: VIEWS[this.viewIndex].name,
+        });
+    }
+
     getView() {
         return VIEWS[this.entryView ?? this.viewIndex];
     }
@@ -631,6 +694,9 @@ export default class RaceChaseCamera {
             camera.far = this.farOverride || RACE_CAMERA_FAR;
             camera.fov = this.restFov(this.getView());
             camera.updateProjectionMatrix();
+            UIEventBus.dispatch('race:cameraView', {
+                view: this.getView().name,
+            });
             return;
         }
 
@@ -723,7 +789,18 @@ export default class RaceChaseCamera {
 
         // garage: a slow orbit around the parked car, draggable
         if (this.garage) {
-            const spin = !this.garageInterior && this.garageDragIdle > 1.5;
+            if (!this.garageInterior && this.garageTargetAngle !== null) {
+                const diff = wrapAngle(this.garageTargetAngle - this.garageAngle);
+                this.garageAngle += diff * Math.min(1, dt * 6);
+                if (this.garageTargetPitch !== null) {
+                    this.garagePitch += (this.garageTargetPitch - this.garagePitch) * Math.min(1, dt * 6);
+                }
+                if (Math.abs(diff) < 0.01) {
+                    this.garageTargetAngle = null;
+                    this.garageTargetPitch = null;
+                }
+            }
+            const spin = !this.garageInterior && this.garageTargetAngle === null && this.garageDragIdle > 1.5;
             this.garageAngle += dt * (spin ? 0.22 : 0);
             this.garageDragIdle += dt;
             let radius = vehicle.bodySize.z * 0.95 + 2.2;
@@ -1221,7 +1298,9 @@ export default class RaceChaseCamera {
     // the view's lens with the car standing still. the cockpit's depends on
     // the screen's shape
     restFov(view: CameraView) {
-        return view.cockpit ? cockpitFov(this.application.camera.instance.aspect) : view.fov;
+        return view.cockpit
+            ? cockpitFov(this.application.camera.instance.aspect, this.cockpitFovBase)
+            : view.fov;
     }
 
     // speed widens the view, hard acceleration kicks it out a bit more. kick

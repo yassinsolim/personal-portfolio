@@ -12,7 +12,7 @@ import './ts-hooks.mjs';
 const { CABIN, OUTSIDE, cockpitFov, cutWheel, groupOutside, outsideView, wheelFrame } = await import(
     '../../src/Application/Racing/Vehicle/cockpit.ts'
 );
-const { CLUSTER, SCREENS, clusterText } = await import(
+const { CLUSTER, SCREENS, clusterText, clusterTheme, clusterTelemetry, default: ClusterReadout } = await import(
     '../../src/Application/Racing/Vehicle/clusterReadout.ts'
 );
 const { applyCarFinish } = await import('../../src/Application/Utils/CarFinish.ts');
@@ -174,6 +174,103 @@ test("the live screen shows the car's gear, speed and revs", () => {
     assert.equal(clusterText({ ...state, rpm: 9000 }).lit, 40);
     // the amg one's own screen has a P painted on
     assert.ok(SCREENS['amg-one']);
+});
+
+test('the OEM digital cluster picks per-brand themes and computes live telemetry pods', () => {
+    assert.equal(clusterTheme('amg-one').id, 'amg');
+    assert.equal(clusterTheme('ferrari-sf90-stradale').id, 'ferrari');
+    assert.equal(clusterTheme('lamborghini-huracan').hexBadge, true);
+    assert.equal(clusterTheme('bmw-m8-competition-coupe').stripes?.length, 3);
+    assert.equal(clusterTheme('mclaren-senna').id, 'mclaren');
+    assert.equal(clusterTheme('porsche-918-spyder').id, 'porsche');
+    assert.equal(clusterTheme('toyota-crown-platinum').id, 'toyota');
+    assert.equal(clusterTheme('unknown-car').id, 'default');
+
+    // progressive shift lights ramp toward redline and flash near the limiter
+    const low = clusterTelemetry({
+        carId: 'amg-one',
+        speedKph: 145,
+        gear: 4,
+        rpm: 5000,
+        redlineRpm: 11000,
+        maxRpm: 12000,
+        throttle: 0.72,
+        brake: 0,
+        track: 'ring',
+        lapRunning: true,
+        lapTimeMs: 92340,
+        bestLapMs: 398120,
+        absEnabled: true,
+        tcEnabled: true,
+    });
+    assert.equal(low.shiftLit, 0);
+    assert.equal(low.shiftFlash, false);
+    assert.equal(low.throttlePct, 72);
+    assert.equal(low.modeLabel, 'RACE');
+    assert.equal(low.rightTitle, 'LAP TIME');
+    assert.equal(low.rightPrimary, '1:32.34');
+
+    const redline = clusterTelemetry({
+        carId: 'ferrari-sf90-stradale',
+        speedKph: 298,
+        gear: 7,
+        rpm: 7900,
+        redlineRpm: 8000,
+        maxRpm: 9000,
+        throttle: 1,
+        brake: 0,
+        limiter: true,
+        track: 'drift',
+        driftScore: 18450,
+        driftChain: 3200,
+        driftMultiplier: 2.5,
+    });
+    assert.equal(redline.shiftLit, 15);
+    assert.equal(redline.shiftFlash, true);
+    assert.equal(redline.modeLabel, 'DRIFT');
+    assert.equal(redline.rightTitle, 'DRIFT PTS');
+    assert.equal(redline.rightPrimary, '18,450');
+    assert.equal(redline.rightSecondary, '+3200 x2.5');
+
+    // custom cockpit FOV respects user preference while still protecting narrow screens
+    assert.equal(cockpitFov(16 / 9, 75), 75);
+    assert.equal(cockpitFov(16 / 9, 58), 58);
+    assert.equal(cockpitFov(390 / 844, 58), 92);
+});
+
+test('the OEM cluster caches its static background per car and renders both arc and strip layouts', async () => {
+    await import('./dom-shim.mjs');
+    const readout = new ClusterReadout();
+    // arc layout (amg-one)
+    readout.fit('amg-one', 11000, 12000);
+    assert.ok(readout.canvas.width > 600 && readout.canvas.height === 320);
+    const amgBg = readout.bgKey;
+    readout.update({
+        carId: 'amg-one',
+        speedKph: 210,
+        gear: 5,
+        rpm: 9800,
+        redlineRpm: 11000,
+        maxRpm: 12000,
+        throttle: 0.9,
+        brake: 0,
+    });
+    assert.equal(readout.bgKey, amgBg);
+    // strip layout (mclaren-senna ultra-wide track screen)
+    readout.fit('mclaren-senna', 8250, 9000);
+    assert.notEqual(readout.bgKey, amgBg);
+    assert.ok(readout.canvas.width / readout.canvas.height > 3.15);
+    readout.update({
+        carId: 'mclaren-senna',
+        speedKph: 265,
+        gear: 6,
+        rpm: 8100,
+        redlineRpm: 8250,
+        maxRpm: 9000,
+        throttle: 1,
+        brake: 0,
+    });
+    assert.ok(readout.shown.startsWith('mclaren-senna|265|6|'));
 });
 
 test("the jesko's wiper is its own part, back for anyone looking from outside", () => {

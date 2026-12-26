@@ -651,6 +651,8 @@ export default class RaceManager {
             else this.hideGarageScene();
             this.garageRev.held = false;
             this.garageRev.rpm = this.vehicle.physics.spec.idleRpm;
+            this.vehicle.clusterContext.inGarage = open;
+            this.vehicle.clusterContext.track = this.trackMode;
             // the engine is heard on the stand even when the race is paused
             this.engineAudio.setPaused(open ? false : this.paused);
             if (open) {
@@ -2645,6 +2647,16 @@ export default class RaceManager {
                 delta
             );
         } else if (!this.paused && !this.garageOpen && !this.transitionHold && !holding) {
+            const ctx = this.vehicle.clusterContext;
+            ctx.track = this.trackMode;
+            ctx.lapTimeMs = this.currentLapTimeMs;
+            ctx.lapRunning = this.lapRunning;
+            ctx.bestLapMs = this.lapDelta.bestLapMs;
+            ctx.driftScore = this.driftScore.total;
+            ctx.driftChain = this.driftScore.chainPoints;
+            ctx.driftMultiplier = this.driftScore.multiplier;
+            ctx.inGarage = false;
+
             // equal steps. a leftover sliver (a frame just over 1/60 s) used
             // to run as a microsecond step, and the grounding divides height
             // changes by the step, which could launch the car into the sky
@@ -2856,7 +2868,18 @@ export default class RaceManager {
                     this.garageModel = this.vehicle.carModel;
                     this.dispatchGarage();
                 }
-                this.engineAudio.update(this.updateGarageRev(telemetry, delta), delta);
+                const rev = this.updateGarageRev(telemetry, delta);
+                this.engineAudio.update(rev, delta);
+                this.vehicle.updateCluster({
+                    speedKph: 0,
+                    gear: 0,
+                    rpm: rev.rpm,
+                    throttle: rev.throttle,
+                    brake: 0,
+                    limiter: rev.limiter,
+                    inGarage: true,
+                    track: this.trackMode,
+                });
             } else if (holding) {
                 // the throttle revs it on the grid, like on the stand
                 this.vehicle.input.update(delta);

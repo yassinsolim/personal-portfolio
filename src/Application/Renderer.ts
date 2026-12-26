@@ -59,6 +59,8 @@ export default class Renderer {
     sceneResize: (() => void) | null;
     // the race preset caps auto resolution, quality mode ignores it
     sceneMaxPixelRatio: number;
+    // explicit user resolution scale override from Graphics settings (null = Auto/preset)
+    manualResolutionScale: number | null = null;
     keepGrain = false;
     private resolutionHolds = 0;
     // what the race decided, for the graphics info panel
@@ -264,6 +266,18 @@ export default class Renderer {
                 this.applyPixelRatio();
             }
         );
+        UIEventBus.on(
+            'race:resolutionScale',
+            (state: { scale?: number | null } | undefined) => {
+                const raw = state?.scale;
+                this.manualResolutionScale =
+                    typeof raw === 'number' && Number.isFinite(raw)
+                        ? Math.min(2, Math.max(0.5, raw))
+                        : null;
+                this.adaptive.reset();
+                this.applyPixelRatio();
+            }
+        );
         // switching scenes spikes frame times, which isn't the steady load
         // the resolution should follow
         UIEventBus.on('carChange', () => this.adaptive.reset());
@@ -279,6 +293,12 @@ export default class Renderer {
     }
 
     getPixelRatio() {
+        if (this.manualResolutionScale !== null) {
+            return Math.max(
+                MIN_PIXEL_RATIO,
+                Math.min(2, this.sizes.pixelRatio * this.manualResolutionScale)
+            );
+        }
         if (this.renderMode === 'quality') return this.sizes.pixelRatio;
         if (this.renderMode === 'performance') {
             const budget = Math.sqrt(
@@ -400,7 +420,7 @@ export default class Renderer {
         const now = performance.now();
         const interval = this.lastFrameAt ? now - this.lastFrameAt : 0;
         this.lastFrameAt = now;
-        if (this.renderMode !== 'auto' || !interval) return;
+        if (this.renderMode !== 'auto' || this.manualResolutionScale !== null || !interval) return;
         if (this.resolutionHolds) {
             this.adaptive.discard(now);
             return;

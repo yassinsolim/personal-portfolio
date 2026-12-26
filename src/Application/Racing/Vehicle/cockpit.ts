@@ -30,13 +30,44 @@ export const COCKPIT_PITCH = 0.09;
 // only a strip of dash with it, so a narrow screen gets a taller one that
 // keeps this much across, up to where the edges stretch too far
 export const COCKPIT_FOV = 65;
+export const COCKPIT_FOV_MIN = 55;
+export const COCKPIT_FOV_MAX = 88;
 export const COCKPIT_MAX_FOV = 92;
 const COCKPIT_MIN_ACROSS = 78;
+const COCKPIT_FOV_KEY = 'yassinverse:cockpitFov:v1';
 
-export const cockpitFov = (aspect: number) => {
+export const clampCockpitFov = (value: number) =>
+    Math.round(
+        THREE.MathUtils.clamp(
+            Number.isFinite(value) ? value : COCKPIT_FOV,
+            COCKPIT_FOV_MIN,
+            COCKPIT_FOV_MAX
+        )
+    );
+
+export const readCockpitFov = (): number => {
+    try {
+        const raw = window.localStorage.getItem(COCKPIT_FOV_KEY);
+        if (!raw) return COCKPIT_FOV;
+        return clampCockpitFov(Number(raw));
+    } catch {
+        return COCKPIT_FOV;
+    }
+};
+
+export const writeCockpitFov = (fov: number) => {
+    try {
+        window.localStorage.setItem(COCKPIT_FOV_KEY, String(clampCockpitFov(fov)));
+    } catch {
+        // non-fatal
+    }
+};
+
+export const cockpitFov = (aspect: number, baseFov = COCKPIT_FOV) => {
+    const base = THREE.MathUtils.clamp(baseFov, COCKPIT_FOV_MIN, COCKPIT_MAX_FOV);
     const across = Math.tan(THREE.MathUtils.degToRad(COCKPIT_MIN_ACROSS) / 2);
     const tall = THREE.MathUtils.radToDeg(Math.atan(across / aspect)) * 2;
-    return THREE.MathUtils.clamp(tall, COCKPIT_FOV, COCKPIT_MAX_FOV);
+    return THREE.MathUtils.clamp(tall, base, COCKPIT_MAX_FOV);
 };
 
 type Vec3 = [number, number, number];

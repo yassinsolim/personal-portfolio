@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import eventBus from '../EventBus';
-import { carOptions } from '../../carOptions';
+import { carOptions, type CarOption } from '../../carOptions';
 import { carThumb } from './CarPicker';
 import {
     DRIFT_BUILD,
@@ -24,6 +24,16 @@ import type {
     TireCompound,
     WeightReduction,
 } from '../../Racing/Garage/garage';
+import {
+    GARAGE_TABS,
+    INITIAL_GARAGE_NAV,
+    cameraFocusForTab,
+    canEditExteriorPaint,
+    cycleGarageTab,
+    selectGarageTab,
+    selectGarageView,
+    type GarageNavState,
+} from '../../Racing/Garage/garageUi';
 import { ENGINE_IDS, ENGINES, STOCK_ENGINE } from '../../Racing/Garage/engines';
 import { formatTime } from './RaceHudGauges';
 
@@ -70,7 +80,7 @@ export type GarageState = {
 const BARS = [
     ['speed', 'Speed'],
     ['handling', 'Handling'],
-    ['acceleration', 'Acceleration'],
+    ['acceleration', 'Accel'],
     ['launch', 'Launch'],
     ['braking', 'Braking'],
 ] as const;
@@ -84,14 +94,35 @@ export const TOP_LIMIT: Record<GarageState['stats']['topLimitedBy'], string> = {
 type Props = {
     state: GarageState | null;
     tunes: GarageTunes['entries'];
+    track: 'ring' | 'drift';
     onClose: () => void;
+    onDriveTrack: (track: 'ring' | 'drift') => void;
     // back out of race mode to the room, the car dressed as it is now
     onHome: () => void;
     onPickCar: () => void;
     onSelectCar: (carId: string) => void;
 };
 
-type Tab = 'paint' | 'wheels' | 'interior' | 'body' | 'engine' | 'tuning';
+type TuneSubTab = 'power' | 'chassis';
+
+const CAR_CLASSES = [
+    { id: 'hyper', label: 'Hypercars', one: 'Hypercar', min: 380 },
+    { id: 'super', label: 'Supercars', one: 'Supercar', min: 260 },
+    { id: 'performance', label: 'Performance', one: 'Performance', min: 170 },
+    { id: 'road', label: 'Road', one: 'Road', min: 0 },
+];
+const classOf = (car: CarOption) =>
+    CAR_CLASSES.find((entry) => (car.race.physics.powerKw * 1000) / car.race.massKg >= entry.min) ||
+    CAR_CLASSES[CAR_CLASSES.length - 1];
+const CARS_BY_PACE = [...carOptions].sort(
+    (a, b) =>
+        a.race.zeroToHundredSec - b.race.zeroToHundredSec ||
+        b.race.physics.powerKw - a.race.physics.powerKw
+);
+const CAR_FILTERS = [
+    { id: 'all', label: 'All' },
+    ...CAR_CLASSES.filter((entry) => CARS_BY_PACE.some((car) => classOf(car).id === entry.id)),
+];
 
 const PAINTS = [
     '#f4f4f2',
@@ -147,8 +178,8 @@ export const FINISHES: Array<[PaintFinish, string]> = [
 ];
 export const SPOILERS: Array<[Spoiler, string, string]> = [
     ['none', 'None', 'Factory body'],
-    ['ducktail', 'Ducktail', 'A lip on the boot, a little rear downforce'],
-    ['wing', 'GT wing', 'Real rear downforce, costs some top speed'],
+    ['ducktail', 'Ducktail', 'A lip on the boot, subtle rear downforce'],
+    ['wing', 'GT Wing', 'High rear downforce, trades top speed'],
 ];
 export const TIRES: Array<[TireCompound, string]> = [
     ['street', 'Street'],
@@ -159,17 +190,9 @@ export const TIRES: Array<[TireCompound, string]> = [
 ];
 export const BRAKES: Array<[BrakeKit, string, string]> = [
     ['stock', 'Stock', 'Factory calipers, rotors and pads'],
-    ['street', 'Street', 'Performance pads and braided lines, 15% more bite'],
-    [
-        'sport',
-        'Sport',
-        'Bigger rotors and 4 piston calipers, 30% more bite, adjustable pressure',
-    ],
-    [
-        'race',
-        'Race',
-        'Carbon ceramics and 6 piston calipers, 50% more bite, adjustable pressure',
-    ],
+    ['street', 'Street', 'Performance pads and braided lines (+15% bite)'],
+    ['sport', 'Sport', 'Bigger rotors, 4-piston calipers (+30% bite, tunable)'],
+    ['race', 'Race', 'Carbon ceramics, 6-piston calipers (+50% bite, tunable)'],
 ];
 // rims that come from the other cars
 const WHEELS = [
@@ -198,10 +221,10 @@ const carName = (id: string) =>
 
 export const INDUCTIONS: Array<[Induction, string, string]> = [
     ['stock', 'Factory', 'As the engine left the factory'],
-    ['na', 'Naturally aspirated', 'Turbos off: sharp, linear, a lot less power'],
-    ['twin', 'Twin turbo', 'Big midrange once they spool'],
-    ['quad', 'Quad turbo', 'Huge power up top, real lag below it'],
-    ['super', 'Supercharger', 'Boost from idle and the blower whine'],
+    ['na', 'Naturally aspirated', 'Turbos off: sharp, linear response'],
+    ['twin', 'Twin turbo', 'Big midrange surge once spooled'],
+    ['quad', 'Quad turbo', 'Massive top-end power'],
+    ['super', 'Supercharger', 'Instant low-end boost & whine'],
 ];
 export const EXHAUSTS: Array<[Exhaust, string]> = [
     ['stock', 'Factory'],
@@ -209,9 +232,9 @@ export const EXHAUSTS: Array<[Exhaust, string]> = [
     ['straight', 'Straight pipe'],
 ];
 export const WEIGHTS: Array<[WeightReduction, string, string]> = [
-    ['stock', 'Stock', 'As it left the factory'],
-    ['sport', 'Sport', 'Lighter panels, glass and seats, 5% off'],
-    ['race', 'Race', 'Stripped interior and a cage, 10% off'],
+    ['stock', 'Stock', 'Factory curb weight'],
+    ['sport', 'Sport (-5%)', 'Lightweight panels, glass and seats'],
+    ['race', 'Race (-10%)', 'Stripped cabin and roll cage'],
 ];
 const LAYOUT: Record<GarageState['drive'], string> = {
     RWD: 'rear wheel drive',
@@ -219,8 +242,8 @@ const LAYOUT: Record<GarageState['drive'], string> = {
     FWD: 'front wheel drive',
 };
 export const SWAPS: Array<[Exclude<Drivetrain, 'stock'>, string, string]> = [
-    ['awd', 'AWD swap', 'About a third of the torque to the front: harder launches and exits, 3.5% heavier'],
-    ['rwd', 'RWD swap', 'Everything to the rear: looser, easier to slide, 2.5% lighter'],
+    ['awd', 'AWD swap', 'Sends torque forward for harder launches (+3.5% mass)'],
+    ['rwd', 'RWD swap', 'All power to the rear for slides (-2.5% mass)'],
 ];
 
 const Swatches = ({
@@ -232,7 +255,6 @@ const Swatches = ({
     disabled = false,
 }: {
     colors: string[];
-    // what each color is called, by hex
     names?: Record<string, string>;
     value: string | null;
     onPick: (hex: string | null) => void;
@@ -262,7 +284,7 @@ const Swatches = ({
                 disabled={disabled}
             />
         ))}
-        <label className="garage-custom" title="Any color">
+        <label className="garage-custom" title="Custom color">
             <input
                 type="color"
                 value={value || '#888888'}
@@ -327,17 +349,33 @@ export const signed = (value: number) =>
 // the car picker opens over the garage, and its keys are its own
 const picking = () => Boolean(document.querySelector('.car-picker'));
 
-const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props) => {
-    const [tab, setTab] = useState<Tab>('paint');
-    // the garage camera: round the car, or in its cabin
-    const [inside, setInside] = useState(false);
+const isTyping = () => {
+    const el = document.activeElement as HTMLElement | null;
+    return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA'));
+};
+
+const Garage = ({
+    state,
+    tunes,
+    track,
+    onClose,
+    onDriveTrack,
+    onHome,
+    onPickCar,
+    onSelectCar,
+}: Props) => {
+    const [nav, setNav] = useState<GarageNavState>(INITIAL_GARAGE_NAV);
+    const [carFilter, setCarFilter] = useState('all');
+    const [tuneSub, setTuneSub] = useState<TuneSubTab>('power');
     const [look, setLook] = useState<CarLook>(state?.look || STOCK_LOOK);
     const [tune, setTune] = useState<CarTune>(state?.tune || STOCK_TUNE);
     const carId = state?.carId || '';
     const drag = useRef<{ x: number; y: number } | null>(null);
     const stage = useRef<HTMLDivElement>(null);
 
-    // the camera frames the car in the stage, the part the panel leaves free
+    const { tab, inside } = nav;
+
+    // frame the car in the open stage left free by the top bar, side drawer and footer
     useEffect(() => {
         const element = stage.current;
         if (!element) return undefined;
@@ -361,9 +399,15 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
         };
     }, []);
 
+    // strictly synchronize camera mode & angle focus with the active Garage state
     useEffect(() => {
         eventBus.dispatch('race:garageInterior', { on: inside });
-    }, [inside]);
+        const focus = cameraFocusForTab(tab);
+        if (focus !== 'interior') {
+            eventBus.dispatch('race:garageCameraFocus', { focus });
+        }
+    }, [inside, tab]);
+
     useEffect(
         () => () => eventBus.dispatch('race:garageInterior', { on: false }),
         []
@@ -391,17 +435,35 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
             save: true,
         });
     };
-    const setL = (patch: Partial<CarLook>) =>
+    const setL = (patch: Partial<CarLook>) => {
+        // guard: never mutate exterior paint/finish while locked in Interior mode
+        if (inside && ('paint' in patch || 'finish' in patch || 'spoiler' in patch)) return;
         apply({ ...look, ...patch }, tune);
+    };
     const setT = (patch: Partial<CarTune>) =>
         apply(look, { ...tune, ...patch });
 
+    // Forza/GT7 keyboard ergonomics: Q/E cycle tabs, V toggles Exterior/Interior, Esc drives
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (event.code !== 'Escape' || picking()) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
+            if (picking()) return;
+            if (event.code === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+                return;
+            }
+            if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || isTyping()) return;
+            if (event.code === 'KeyQ') {
+                event.preventDefault();
+                setNav((current) => cycleGarageTab(current, -1));
+            } else if (event.code === 'KeyE') {
+                event.preventDefault();
+                setNav((current) => cycleGarageTab(current, 1));
+            } else if (event.code === 'KeyV') {
+                event.preventDefault();
+                setNav((current) => selectGarageView(current, !current.inside));
+            }
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
@@ -415,15 +477,8 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
     };
     useEffect(() => {
         const keys = ['KeyW', 'ArrowUp'];
-        const typing = () => {
-            const el = document.activeElement as HTMLElement | null;
-            return (
-                Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'SELECT')) ||
-                picking()
-            );
-        };
         const down = (event: KeyboardEvent) => {
-            if (!keys.includes(event.code) || event.repeat || typing()) return;
+            if (!keys.includes(event.code) || event.repeat || isTyping() || picking()) return;
             rev(true);
         };
         const up = (event: KeyboardEvent) => {
@@ -444,34 +499,19 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
     const stockEngine = STOCK_ENGINE[carId] || '';
     const engineId = tune.engine === 'stock' ? stockEngine : tune.engine;
     const turbocharged = Boolean(ENGINES[engineId]?.turbo);
-
     const tuned = !isStockSetup(tune, look);
     const stats = state?.stats;
+    const filteredCars = CARS_BY_PACE.filter(
+        (car) => carFilter === 'all' || classOf(car).id === carFilter
+    );
 
     return (
-        <div className="garage" data-prevent-click>
-            <div
-                className="garage-stage"
-                ref={stage}
-                onPointerDown={(e) => {
-                    drag.current = { x: e.clientX, y: e.clientY };
-                    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                    if (!drag.current) return;
-                    eventBus.dispatch('race:garageOrbit', {
-                        dx: e.clientX - drag.current.x,
-                        dy: e.clientY - drag.current.y,
-                    });
-                    drag.current = { x: e.clientX, y: e.clientY };
-                }}
-                onPointerUp={() => {
-                    drag.current = null;
-                }}
-            >
-                <div className="garage-title">
+        <div className={`garage ${inside ? 'garage-inside' : ''}`} data-prevent-click>
+            {/* Top Forza / GT7 Category Header */}
+            <header className="garage-topbar">
+                <div className="garage-brand">
                     <h2>Garage</h2>
-                    <div className="garage-car" onPointerDown={(e) => e.stopPropagation()}>
+                    <div className="garage-car">
                         <button
                             type="button"
                             className="garage-car-step"
@@ -483,12 +523,11 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                         <button
                             type="button"
                             className="garage-car-pick"
-                            aria-haspopup="dialog"
-                            onClick={onPickCar}
+                            title="Switch car"
+                            onClick={() => setNav((current) => selectGarageTab(current, 'cars'))}
                         >
-                            {carId && <img src={carThumb(carId)} alt="" width={64} height={36} />}
+                            {carId && <img src={carThumb(carId)} alt="" width={52} height={30} />}
                             <span>{carName(carId)}</span>
-                            <em>Change car</em>
                         </button>
                         <button
                             type="button"
@@ -499,683 +538,827 @@ const Garage = ({ state, tunes, onClose, onHome, onPickCar, onSelectCar }: Props
                             ›
                         </button>
                     </div>
+                </div>
+
+                <nav className="garage-tabs-wrap" aria-label="Garage categories">
+                    <kbd className="garage-nav-key" title="Previous tab (Q)">Q</kbd>
+                    <div className="garage-tabs" role="tablist">
+                        {GARAGE_TABS.map((item) => {
+                            const active = tab === item.id;
+                            return (
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={active}
+                                    key={item.id}
+                                    className={active ? 'on' : ''}
+                                    onClick={() =>
+                                        setNav((current) => selectGarageTab(current, item.id))
+                                    }
+                                >
+                                    <span className="garage-tab-full">{item.label}</span>
+                                    <span className="garage-tab-short">{item.shortLabel}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <kbd className="garage-nav-key" title="Next tab (E)">E</kbd>
+                </nav>
+
+                <div className="garage-top-right">
                     <div
                         className="garage-view"
                         role="group"
-                        aria-label="Camera"
-                        onPointerDown={(e) => e.stopPropagation()}
+                        aria-label="Camera view"
                     >
                         {(['Exterior', 'Interior'] as const).map((name) => {
-                            const on = inside === (name === 'Interior');
+                            const isInterior = name === 'Interior';
+                            const on = inside === isInterior;
                             return (
                                 <button
                                     type="button"
                                     key={name}
                                     className={on ? 'on' : ''}
                                     aria-pressed={on}
-                                    onClick={() => setInside(name === 'Interior')}
+                                    onClick={() =>
+                                        setNav((current) => selectGarageView(current, isInterior))
+                                    }
                                 >
                                     {name}
                                 </button>
                             );
                         })}
+                        <kbd className="garage-view-key" title="Toggle Exterior / Interior (V)">V</kbd>
                     </div>
-                    <small>{inside ? 'Drag to look around' : 'Drag to turn the car'}</small>
+                    <button
+                        type="button"
+                        className="garage-top-btn"
+                        title="Back to main room"
+                        onClick={onHome}
+                    >
+                        Room
+                    </button>
                 </div>
-            </div>
-            <div className="garage-panel">
-                <div className="garage-tabs">
-                    {(['paint', 'wheels', 'interior', 'body', 'engine', 'tuning'] as Tab[]).map(
-                        (name) => (
-                            <button
-                                type="button"
-                                key={name}
-                                className={tab === name ? 'on' : ''}
-                                onClick={() => {
-                                    setTab(name);
-                                    setInside(name === 'interior');
-                                }}
-                            >
-                                {name[0].toUpperCase() + name.slice(1)}
-                            </button>
-                        )
-                    )}
+            </header>
+
+            {/* Unobstructed 3D Car Showcase + Compact Floating Side Drawer */}
+            <div className="garage-main">
+                <div
+                    className="garage-stage"
+                    ref={stage}
+                    onPointerDown={(e) => {
+                        drag.current = { x: e.clientX, y: e.clientY };
+                        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                        if (!drag.current) return;
+                        eventBus.dispatch('race:garageOrbit', {
+                            dx: e.clientX - drag.current.x,
+                            dy: e.clientY - drag.current.y,
+                        });
+                        drag.current = { x: e.clientX, y: e.clientY };
+                    }}
+                    onPointerUp={() => {
+                        drag.current = null;
+                    }}
+                >
+                    <div className="garage-stage-hint">
+                        <span>
+                            {inside
+                                ? 'Cabin View · Drag to look around · Hold W to rev cluster'
+                                : 'Drag to orbit · Q/E tabs · V cabin · Hold W to rev'}
+                        </span>
+                    </div>
                 </div>
-                <div className="garage-body">
-                    {tab === 'paint' && (
-                        <>
-                            <h4>Paint</h4>
-                            <Swatches
-                                colors={PAINTS}
-                                value={look.paint}
-                                onPick={(paint) => setL({ paint })}
-                                factory="Factory color"
-                            />
-                            <h4>Finish</h4>
-                            <div className="garage-options">
-                                {FINISHES.map(([finish, label]) => (
+
+                <aside className="garage-panel" aria-label="Customization">
+                    <div className="garage-body">
+                        {tab === 'cars' && (
+                            <>
+                                <div className="garage-panel-head">
+                                    <h4>Select Car</h4>
                                     <button
                                         type="button"
-                                        key={finish}
-                                        className={
-                                            look.finish === finish ? 'on' : ''
-                                        }
-                                        onClick={() => setL({ finish })}
+                                        className="garage-link-btn"
+                                        onClick={onPickCar}
                                     >
-                                        {label}
+                                        Full Grid
                                     </button>
-                                ))}
-                            </div>
-                        </>
-                    )}
-                    {tab === 'wheels' && (
-                        <>
-                            <h4>Rims</h4>
-                            <div className="garage-options wrap">
+                                </div>
+                                <div className="garage-subtabs" role="group" aria-label="Car class">
+                                    {CAR_FILTERS.map((entry) => (
+                                        <button
+                                            type="button"
+                                            key={entry.id}
+                                            className={carFilter === entry.id ? 'on' : ''}
+                                            onClick={() => setCarFilter(entry.id)}
+                                        >
+                                            {entry.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="garage-car-list">
+                                    {filteredCars.map((car) => {
+                                        const selected = car.id === carId;
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={car.id}
+                                                className={`garage-car-item ${selected ? 'on' : ''}`}
+                                                aria-pressed={selected}
+                                                onClick={() => onSelectCar(car.id)}
+                                            >
+                                                <img
+                                                    src={carThumb(car.id)}
+                                                    alt=""
+                                                    loading="lazy"
+                                                    width={96}
+                                                    height={54}
+                                                />
+                                                <div className="garage-car-meta">
+                                                    <strong>{car.label}</strong>
+                                                    <span>
+                                                        {classOf(car).one} · {Math.round(car.race.physics.powerKw * 1.341)} hp · {car.race.drivetrain}
+                                                    </span>
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </>
+                        )}
+
+                        {canEditExteriorPaint(nav) && (
+                            <>
+                                <h4>Body Paint</h4>
+                                <Swatches
+                                    colors={PAINTS}
+                                    value={look.paint}
+                                    onPick={(paint) => setL({ paint })}
+                                    factory="Factory"
+                                />
+                                <h4>Paint Finish</h4>
+                                <div className="garage-options">
+                                    {FINISHES.map(([finish, label]) => (
+                                        <button
+                                            type="button"
+                                            key={finish}
+                                            className={look.finish === finish ? 'on' : ''}
+                                            onClick={() => setL({ finish })}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <h4>Rear Aero</h4>
+                                <div className="garage-options column">
+                                    {SPOILERS.map(([spoiler, label, hint]) => {
+                                        const fits =
+                                            spoiler === 'none' ||
+                                            !state ||
+                                            state.spoilers.includes(spoiler);
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={spoiler}
+                                                className={look.spoiler === spoiler ? 'on' : ''}
+                                                disabled={!fits}
+                                                onClick={() => setL({ spoiler })}
+                                            >
+                                                <strong>{label}</strong>
+                                                <small>
+                                                    {fits
+                                                        ? hint
+                                                        : "This car's tail has no lid to fit one"}
+                                                </small>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {look.spoiler === 'wing' && (
+                                    <Slider
+                                        label="Wing angle"
+                                        value={look.wingAngle}
+                                        min={LIMITS.wingAngle[0]}
+                                        max={LIMITS.wingAngle[1]}
+                                        step={0.5}
+                                        left="Low drag"
+                                        right="Downforce"
+                                        stock={0}
+                                        format={(v) => `${Math.round(8 + 6 * v)}°`}
+                                        onChange={(wingAngle) => setL({ wingAngle })}
+                                    />
+                                )}
+                            </>
+                        )}
+
+                        {tab === 'interior' && (
+                            <>
+                                <div className="garage-lock-banner" role="status">
+                                    <div>
+                                        <strong>Interior Mode Active</strong>
+                                        <small>
+                                            Exterior paint is locked while inside the cabin.
+                                        </small>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setNav((current) => selectGarageView(current, false))
+                                        }
+                                    >
+                                        Exterior
+                                    </button>
+                                </div>
+                                <h4>
+                                    Cabin Upholstery
+                                    <span className="garage-h4-note">
+                                        {look.interiorColor
+                                            ? INTERIORS[look.interiorColor] || look.interiorColor
+                                            : 'Stock'}
+                                    </span>
+                                </h4>
+                                <Swatches
+                                    colors={Object.keys(INTERIORS)}
+                                    names={INTERIORS}
+                                    value={look.interiorColor ?? null}
+                                    onPick={(interiorColor) => setL({ interiorColor })}
+                                    factory="Stock"
+                                />
+                                <p className="garage-note">
+                                    Recolors seats, door cards and armrests while preserving the
+                                    steering wheel, dash trim and live digital instrument cluster.
+                                </p>
                                 <button
                                     type="button"
-                                    className={
-                                        look.wheels === 'stock' ||
-                                        look.wheels === carId
-                                            ? 'on'
-                                            : ''
-                                    }
-                                    onClick={() => setL({ wheels: 'stock' })}
+                                    className={`garage-rev ${revving ? 'on' : ''}`}
+                                    onPointerDown={(e) => {
+                                        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+                                        rev(true);
+                                    }}
+                                    onPointerUp={() => rev(false)}
+                                    onPointerCancel={() => rev(false)}
+                                    onContextMenu={(e) => e.preventDefault()}
                                 >
-                                    Factory
+                                    Hold to Rev Cluster (W)
                                 </button>
-                                {WHEELS.filter((id) => id !== carId).map(
-                                    (id) => (
+                            </>
+                        )}
+
+                        {tab === 'wheels' && (
+                            <>
+                                <h4>Rim Style</h4>
+                                <div className="garage-options wrap">
+                                    <button
+                                        type="button"
+                                        className={
+                                            look.wheels === 'stock' || look.wheels === carId
+                                                ? 'on'
+                                                : ''
+                                        }
+                                        onClick={() => setL({ wheels: 'stock' })}
+                                    >
+                                        Factory
+                                    </button>
+                                    {WHEELS.filter((id) => id !== carId).map((id) => (
                                         <button
                                             type="button"
                                             key={id}
-                                            className={
-                                                look.wheels === id ? 'on' : ''
-                                            }
+                                            className={look.wheels === id ? 'on' : ''}
                                             onClick={() => setL({ wheels: id })}
                                         >
                                             {carName(id)}
                                         </button>
-                                    )
-                                )}
-                            </div>
-                            <h4>Rim color</h4>
-                            <Swatches
-                                colors={RIMS}
-                                value={look.rims}
-                                onPick={(rims) => setL({ rims })}
-                            />
-                            <h4>Calipers</h4>
-                            <Swatches
-                                colors={CALIPERS}
-                                value={look.calipers}
-                                onPick={(calipers) => setL({ calipers })}
-                                disabled={!state?.calipers}
-                            />
-                            {!state?.calipers && (
-                                <p className="garage-note">
-                                    This car's calipers are part of the wheel
-                                    texture, so they keep their color.
-                                </p>
-                            )}
-                        </>
-                    )}
-                    {tab === 'interior' && (
-                        <>
-                            <h4>
-                                Interior color
-                                <span className="garage-h4-note">
-                                    {look.interiorColor
-                                        ? INTERIORS[look.interiorColor] || look.interiorColor
-                                        : 'Stock'}
-                                </span>
-                            </h4>
-                            <Swatches
-                                colors={Object.keys(INTERIORS)}
-                                names={INTERIORS}
-                                value={look.interiorColor ?? null}
-                                onPick={(interiorColor) => {
-                                    setInside(true);
-                                    setL({ interiorColor });
-                                }}
-                                factory="Stock"
-                            />
-                            <p className="garage-note">
-                                Colors the seats, door cards and armrests. The wheel, dash and
-                                screens stay stock.
-                            </p>
-                        </>
-                    )}
-                    {tab === 'body' && (
-                        <>
-                            <h4>Rear spoiler</h4>
-                            <div className="garage-options column">
-                                {SPOILERS.map(([spoiler, label, hint]) => {
-                                    const fits =
-                                        spoiler === 'none' ||
-                                        !state ||
-                                        state.spoilers.includes(spoiler);
-                                    return (
-                                        <button
-                                            type="button"
-                                            key={spoiler}
-                                            className={
-                                                look.spoiler === spoiler
-                                                    ? 'on'
-                                                    : ''
-                                            }
-                                            disabled={!fits}
-                                            onClick={() => setL({ spoiler })}
-                                        >
-                                            <strong>{label}</strong>
-                                            <small>
-                                                {fits
-                                                    ? hint
-                                                    : "This car's tail has no lid to fit one"}
-                                            </small>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            {look.spoiler === 'wing' && (
-                                <Slider
-                                    label="Wing angle"
-                                    value={look.wingAngle}
-                                    min={LIMITS.wingAngle[0]}
-                                    max={LIMITS.wingAngle[1]}
-                                    step={0.5}
-                                    left="Low drag"
-                                    right="Downforce"
-                                    stock={0}
-                                    format={(v) => `${Math.round(8 + 6 * v)}°`}
-                                    onChange={(wingAngle) => setL({ wingAngle })}
-                                />
-                            )}
-                            <Slider
-                                label="Ride height"
-                                value={look.ride}
-                                min={LIMITS.ride[0]}
-                                max={LIMITS.ride[1]}
-                                step={0.1}
-                                left="Slammed"
-                                right="Raised"
-                                stock={0}
-                                format={(v) =>
-                                    `${v > 0 ? '+' : ''}${(v * 3).toFixed(1)} cm`
-                                }
-                                onChange={(ride) => setL({ ride })}
-                            />
-                            <h4>
-                                Weight reduction
-                                {stats ? (
-                                    <span className="garage-h4-note">
-                                        {stats.massKg.toLocaleString('en-US')} kg
-                                    </span>
-                                ) : null}
-                            </h4>
-                            <div className="garage-options column">
-                                {WEIGHTS.map(([weight, label, hint]) => (
-                                    <button
-                                        type="button"
-                                        key={weight}
-                                        className={tune.weight === weight ? 'on' : ''}
-                                        onClick={() => setT({ weight })}
-                                    >
-                                        <strong>{label}</strong>
-                                        <small>{hint}</small>
-                                    </button>
-                                ))}
-                            </div>
-                        </>
-                    )}
-                    {tab === 'engine' && (
-                        <>
-                            <h4>Engine</h4>
-                            <div className="garage-options column">
-                                {[stockEngine, ...ENGINE_IDS.filter((id) => id !== stockEngine)]
-                                    .filter((id) => ENGINES[id])
-                                    .map((id) => {
-                                        const factory = id === stockEngine;
-                                        const on = factory
-                                            ? tune.engine === 'stock' || tune.engine === id
-                                            : tune.engine === id;
-                                        return (
-                                            <button
-                                                type="button"
-                                                key={id}
-                                                className={on ? 'on' : ''}
-                                                onClick={() => setT({ engine: factory ? 'stock' : id })}
-                                            >
-                                                <strong>
-                                                    {factory ? 'Factory: ' : ''}
-                                                    {ENGINES[id].label}
-                                                </strong>
-                                                <small>{ENGINES[id].detail}</small>
-                                            </button>
-                                        );
-                                    })}
-                            </div>
-                            <h4>Induction</h4>
-                            <div className="garage-options column">
-                                {INDUCTIONS.map(([induction, label, hint]) => {
-                                    // what it already has is just the factory setup
-                                    const same =
-                                        (induction === 'na' && !turbocharged) ||
-                                        (induction === 'twin' && turbocharged);
-                                    return (
-                                        <button
-                                            type="button"
-                                            key={induction}
-                                            className={tune.induction === induction ? 'on' : ''}
-                                            disabled={same}
-                                            onClick={() => setT({ induction })}
-                                        >
-                                            <strong>{label}</strong>
-                                            <small>{same ? 'That is how this engine comes' : hint}</small>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            <h4>Exhaust</h4>
-                            <div className="garage-options">
-                                {EXHAUSTS.map(([exhaust, label]) => (
-                                    <button
-                                        type="button"
-                                        key={exhaust}
-                                        className={tune.exhaust === exhaust ? 'on' : ''}
-                                        onClick={() => setT({ exhaust })}
-                                    >
-                                        {label}
-                                    </button>
-                                ))}
-                            </div>
-                            {state && (
-                                <>
-                                    <h4>Drivetrain</h4>
-                                    <div className="garage-options column">
-                                        <button
-                                            type="button"
-                                            className={tune.drivetrain === 'stock' ? 'on' : ''}
-                                            onClick={() => setT({ drivetrain: 'stock' })}
-                                        >
-                                            <strong>Factory: {LAYOUT[state.drive]}</strong>
-                                            <small>As the car comes</small>
-                                        </button>
-                                        {SWAPS.filter(
-                                            ([swap]) => swap.toUpperCase() !== state.drive
-                                        ).map(([swap, label, hint]) => (
-                                            <button
-                                                type="button"
-                                                key={swap}
-                                                className={tune.drivetrain === swap ? 'on' : ''}
-                                                onClick={() => setT({ drivetrain: swap })}
-                                            >
-                                                <strong>{label}</strong>
-                                                <small>{hint}</small>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </>
-                            )}
-                        </>
-                    )}
-                    {(tab === 'engine' || tab === 'tuning') && (
-                        <button
-                            type="button"
-                            className={`garage-rev ${revving ? 'on' : ''}`}
-                            onPointerDown={(e) => {
-                                (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-                                rev(true);
-                            }}
-                            onPointerUp={() => rev(false)}
-                            onPointerCancel={() => rev(false)}
-                            onContextMenu={(e) => e.preventDefault()}
-                        >
-                            Hold to rev (or hold W)
-                        </button>
-                    )}
-                    {tab === 'tuning' && (
-                        <>
-                            <div className="garage-options column">
-                                <button
-                                    type="button"
-                                    className={
-                                        tune.tires === 'drift' && tune.angleKit
-                                            ? 'on'
-                                            : ''
-                                    }
-                                    onClick={() => setT(DRIFT_BUILD)}
-                                >
-                                    <strong>Drift build</strong>
-                                    <small>
-                                        Drift tires, angle kit, locked diff,
-                                        stiffer rear and shorter gears
-                                    </small>
-                                </button>
-                            </div>
-                            {tunes.length > 0 && (
-                                <>
-                                    <h4>Tunes from the leaderboard</h4>
-                                    <div className="garage-options column">
-                                        {tunes.map((entry) => {
-                                            const shared = decodeTune(entry.tune || '');
-                                            if (!shared) return null;
-                                            const on =
-                                                JSON.stringify(shared.tune) === JSON.stringify(tune) &&
-                                                shared.ride === look.ride &&
-                                                shared.spoiler === look.spoiler &&
-                                                shared.wingAngle === (look.spoiler === 'wing' ? look.wingAngle : 0);
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    key={entry.id}
-                                                    className={on ? 'on' : ''}
-                                                    onClick={() =>
-                                                        apply(
-                                                            {
-                                                                ...look,
-                                                                ride: shared.ride,
-                                                                spoiler: shared.spoiler,
-                                                                wingAngle: shared.wingAngle,
-                                                            },
-                                                            shared.tune
-                                                        )
-                                                    }
-                                                >
-                                                    <strong>
-                                                        {entry.name}: {formatTime(entry.lapTimeMs)}
-                                                    </strong>
-                                                    <small>
-                                                        {on
-                                                            ? 'Loaded. Your paint and wheels stay'
-                                                            : 'Load this setup, your paint and wheels stay'}
-                                                    </small>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </>
-                            )}
-                            <Slider
-                                label="Engine map"
-                                value={tune.power}
-                                min={LIMITS.power[0]}
-                                max={LIMITS.power[1]}
-                                step={0.01}
-                                stock={1}
-                                format={(v) => `${Math.round(v * 100)}%`}
-                                onChange={(power) => setT({ power })}
-                            />
-                            <h4>Tires</h4>
-                            <div className="garage-options wrap">
-                                {TIRES.map(([tires, label]) => (
-                                    <button
-                                        type="button"
-                                        key={tires}
-                                        className={
-                                            tune.tires === tires ? 'on' : ''
-                                        }
-                                        onClick={() => setT({ tires })}
-                                    >
-                                        {label}
-                                    </button>
-                                ))}
-                            </div>
-                            <Slider
-                                label="Front springs"
-                                value={tune.springsFront}
-                                min={-1}
-                                max={1}
-                                step={0.1}
-                                left="Soft"
-                                right="Stiff"
-                                stock={0}
-                                format={signed}
-                                onChange={(springsFront) =>
-                                    setT({ springsFront })
-                                }
-                            />
-                            <Slider
-                                label="Rear springs"
-                                value={tune.springsRear}
-                                min={-1}
-                                max={1}
-                                step={0.1}
-                                left="Soft"
-                                right="Stiff"
-                                stock={0}
-                                format={signed}
-                                onChange={(springsRear) =>
-                                    setT({ springsRear })
-                                }
-                            />
-                            <Slider
-                                label="Dampers"
-                                value={tune.damping}
-                                min={-1}
-                                max={1}
-                                step={0.1}
-                                left="Soft"
-                                right="Firm"
-                                stock={0}
-                                format={signed}
-                                onChange={(damping) => setT({ damping })}
-                            />
-                            <Slider
-                                label="Differential"
-                                value={tune.diff}
-                                min={-1}
-                                max={1}
-                                step={0.1}
-                                left="Open"
-                                right="Locked"
-                                stock={0}
-                                format={signed}
-                                onChange={(diff) => setT({ diff })}
-                            />
-                            <Slider
-                                label="Final drive"
-                                value={tune.gearing}
-                                min={-1}
-                                max={1}
-                                step={0.1}
-                                left="Long"
-                                right="Short"
-                                stock={0}
-                                format={signed}
-                                onChange={(gearing) => setT({ gearing })}
-                            />
-                            <h4>Brakes</h4>
-                            <div className="garage-options column">
-                                {BRAKES.map(([brakes, label, hint]) => (
-                                    <button
-                                        type="button"
-                                        key={brakes}
-                                        className={
-                                            tune.brakes === brakes ? 'on' : ''
-                                        }
-                                        onClick={() =>
-                                            setT({
-                                                brakes,
-                                                brakePressure:
-                                                    brakePressureTunable(brakes)
-                                                        ? tune.brakePressure
-                                                        : 1,
-                                            })
-                                        }
-                                    >
-                                        <strong>{label}</strong>
-                                        <small>{hint}</small>
-                                    </button>
-                                ))}
-                            </div>
-                            {brakePressureTunable(tune.brakes) && (
-                                <Slider
-                                    label="Brake pressure"
-                                    value={tune.brakePressure}
-                                    min={LIMITS.brakePressure[0]}
-                                    max={LIMITS.brakePressure[1]}
-                                    step={0.1}
-                                    left="Gentler"
-                                    right="Harder"
-                                    stock={1}
-                                    format={(v) => `${Math.round(v * 100)}%`}
-                                    onChange={(brakePressure) =>
-                                        setT({ brakePressure })
-                                    }
-                                />
-                            )}
-                            <Slider
-                                label="Brake bias"
-                                value={tune.brakeBias}
-                                min={LIMITS.brakeBias[0]}
-                                max={LIMITS.brakeBias[1]}
-                                step={0.01}
-                                left="Rear"
-                                right="Front"
-                                stock={STOCK_BRAKE_BIAS}
-                                format={(v) => `${Math.round(v * 100)}% front`}
-                                onChange={(brakeBias) => setT({ brakeBias })}
-                            />
-                            <h4>Steering lock</h4>
-                            <div className="garage-options">
-                                <button
-                                    type="button"
-                                    className={tune.angleKit ? '' : 'on'}
-                                    onClick={() => setT({ angleKit: false })}
-                                >
-                                    Stock
-                                </button>
-                                <button
-                                    type="button"
-                                    className={tune.angleKit ? 'on' : ''}
-                                    onClick={() => setT({ angleKit: true })}
-                                >
-                                    Angle kit
-                                </button>
-                            </div>
-                            {state?.speedLimiter ? (
-                                <>
-                                    <h4>Speed limiter</h4>
-                                    <div className="garage-options">
-                                        <button
-                                            type="button"
-                                            className={
-                                                tune.speedLimiter ? 'on' : ''
-                                            }
-                                            onClick={() =>
-                                                setT({ speedLimiter: true })
-                                            }
-                                        >
-                                            {state.speedLimiter} km/h (stock)
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={
-                                                tune.speedLimiter ? '' : 'on'
-                                            }
-                                            onClick={() =>
-                                                setT({ speedLimiter: false })
-                                            }
-                                        >
-                                            Removed
-                                        </button>
-                                    </div>
-                                </>
-                            ) : null}
-                        </>
-                    )}
-                </div>
-                {stats && (
-                    <div className="garage-rating">
-                        {stats.rating ? (
-                            <>
-                                <div
-                                    className={`garage-pi pi-${stats.rating.class.toLowerCase()}`}
-                                    title="Performance index, from an ideal lap of the ring"
-                                >
-                                    <strong>{stats.rating.class}</strong>
-                                    <span>{stats.rating.pi}</span>
-                                </div>
-                                <div className="garage-bars">
-                                    {BARS.map(([key, label]) => (
-                                        <div key={key}>
-                                            <span>{label}</span>
-                                            <i>
-                                                <b
-                                                    style={{
-                                                        width: `${stats.rating!.bars[key] * 10}%`,
-                                                    }}
-                                                />
-                                            </i>
-                                            <em>{stats.rating!.bars[key].toFixed(1)}</em>
-                                        </div>
                                     ))}
                                 </div>
+                                <h4>Rim Finish</h4>
+                                <Swatches
+                                    colors={RIMS}
+                                    value={look.rims}
+                                    onPick={(rims) => setL({ rims })}
+                                />
+                                <h4>Brake Calipers</h4>
+                                <Swatches
+                                    colors={CALIPERS}
+                                    value={look.calipers}
+                                    onPick={(calipers) => setL({ calipers })}
+                                    disabled={!state?.calipers}
+                                />
+                                {!state?.calipers && (
+                                    <p className="garage-note">
+                                        This car's calipers are baked into its wheel texture.
+                                    </p>
+                                )}
+                                <h4>Stance & Steering</h4>
+                                <Slider
+                                    label="Ride height"
+                                    value={look.ride}
+                                    min={LIMITS.ride[0]}
+                                    max={LIMITS.ride[1]}
+                                    step={0.1}
+                                    left="Slammed"
+                                    right="Raised"
+                                    stock={0}
+                                    format={(v) => `${v > 0 ? '+' : ''}${(v * 3).toFixed(1)} cm`}
+                                    onChange={(ride) => setL({ ride })}
+                                />
+                                <div className="garage-options">
+                                    <button
+                                        type="button"
+                                        className={tune.angleKit ? '' : 'on'}
+                                        onClick={() => setT({ angleKit: false })}
+                                    >
+                                        Stock lock
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={tune.angleKit ? 'on' : ''}
+                                        onClick={() => setT({ angleKit: true })}
+                                    >
+                                        Drift Angle Kit
+                                    </button>
+                                </div>
                             </>
-                        ) : (
-                            <p>Working out the performance index</p>
+                        )}
+
+                        {tab === 'tune' && (
+                            <>
+                                <div className="garage-subtabs" role="group" aria-label="Tune section">
+                                    <button
+                                        type="button"
+                                        className={tuneSub === 'power' ? 'on' : ''}
+                                        onClick={() => setTuneSub('power')}
+                                    >
+                                        Builds & Power
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={tuneSub === 'chassis' ? 'on' : ''}
+                                        onClick={() => setTuneSub('chassis')}
+                                    >
+                                        Chassis & Brakes
+                                    </button>
+                                </div>
+
+                                {tuneSub === 'power' && (
+                                    <>
+                                        <div className="garage-options column">
+                                            <button
+                                                type="button"
+                                                className={
+                                                    tune.tires === 'drift' && tune.angleKit
+                                                        ? 'on'
+                                                        : ''
+                                                }
+                                                onClick={() => setT(DRIFT_BUILD)}
+                                            >
+                                                <strong>1-Click Drift Build</strong>
+                                                <small>
+                                                    Drift tires, angle kit, locked diff, stiff rear
+                                                    & short gearing
+                                                </small>
+                                            </button>
+                                        </div>
+
+                                        {tunes.length > 0 && (
+                                            <>
+                                                <h4>Leaderboard Tunes</h4>
+                                                <div className="garage-options column">
+                                                    {tunes.map((entry) => {
+                                                        const shared = decodeTune(entry.tune || '');
+                                                        if (!shared) return null;
+                                                        const on =
+                                                            JSON.stringify(shared.tune) ===
+                                                                JSON.stringify(tune) &&
+                                                            shared.ride === look.ride &&
+                                                            shared.spoiler === look.spoiler &&
+                                                            shared.wingAngle ===
+                                                                (look.spoiler === 'wing'
+                                                                    ? look.wingAngle
+                                                                    : 0);
+                                                        return (
+                                                            <button
+                                                                type="button"
+                                                                key={entry.id}
+                                                                className={on ? 'on' : ''}
+                                                                onClick={() =>
+                                                                    apply(
+                                                                        {
+                                                                            ...look,
+                                                                            ride: shared.ride,
+                                                                            spoiler: shared.spoiler,
+                                                                            wingAngle:
+                                                                                shared.wingAngle,
+                                                                        },
+                                                                        shared.tune
+                                                                    )
+                                                                }
+                                                            >
+                                                                <strong>
+                                                                    {entry.name}:{' '}
+                                                                    {formatTime(entry.lapTimeMs)}
+                                                                </strong>
+                                                                <small>
+                                                                    {on
+                                                                        ? 'Loaded (paint & wheels kept)'
+                                                                        : 'Load setup (keeps your look)'}
+                                                                </small>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </>
+                                        )}
+
+                                        <h4>Engine Swap</h4>
+                                        <div className="garage-options column">
+                                            {[
+                                                stockEngine,
+                                                ...ENGINE_IDS.filter((id) => id !== stockEngine),
+                                            ]
+                                                .filter((id) => ENGINES[id])
+                                                .map((id) => {
+                                                    const factory = id === stockEngine;
+                                                    const on = factory
+                                                        ? tune.engine === 'stock' ||
+                                                          tune.engine === id
+                                                        : tune.engine === id;
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            key={id}
+                                                            className={on ? 'on' : ''}
+                                                            onClick={() =>
+                                                                setT({
+                                                                    engine: factory ? 'stock' : id,
+                                                                })
+                                                            }
+                                                        >
+                                                            <strong>
+                                                                {factory ? 'Factory: ' : ''}
+                                                                {ENGINES[id].label}
+                                                            </strong>
+                                                            <small>{ENGINES[id].detail}</small>
+                                                        </button>
+                                                    );
+                                                })}
+                                        </div>
+
+                                        <h4>Induction</h4>
+                                        <div className="garage-options column">
+                                            {INDUCTIONS.map(([induction, label, hint]) => {
+                                                const same =
+                                                    (induction === 'na' && !turbocharged) ||
+                                                    (induction === 'twin' && turbocharged);
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        key={induction}
+                                                        className={
+                                                            tune.induction === induction ? 'on' : ''
+                                                        }
+                                                        disabled={same}
+                                                        onClick={() => setT({ induction })}
+                                                    >
+                                                        <strong>{label}</strong>
+                                                        <small>
+                                                            {same
+                                                                ? 'Already factory on this engine'
+                                                                : hint}
+                                                        </small>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+
+                                        <h4>Exhaust</h4>
+                                        <div className="garage-options">
+                                            {EXHAUSTS.map(([exhaust, label]) => (
+                                                <button
+                                                    type="button"
+                                                    key={exhaust}
+                                                    className={tune.exhaust === exhaust ? 'on' : ''}
+                                                    onClick={() => setT({ exhaust })}
+                                                >
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        {state && (
+                                            <>
+                                                <h4>Drivetrain</h4>
+                                                <div className="garage-options column">
+                                                    <button
+                                                        type="button"
+                                                        className={
+                                                            tune.drivetrain === 'stock' ? 'on' : ''
+                                                        }
+                                                        onClick={() =>
+                                                            setT({ drivetrain: 'stock' })
+                                                        }
+                                                    >
+                                                        <strong>
+                                                            Factory: {LAYOUT[state.drive]}
+                                                        </strong>
+                                                        <small>Stock layout</small>
+                                                    </button>
+                                                    {SWAPS.filter(
+                                                        ([swap]) =>
+                                                            swap.toUpperCase() !== state.drive
+                                                    ).map(([swap, label, hint]) => (
+                                                        <button
+                                                            type="button"
+                                                            key={swap}
+                                                            className={
+                                                                tune.drivetrain === swap ? 'on' : ''
+                                                            }
+                                                            onClick={() =>
+                                                                setT({ drivetrain: swap })
+                                                            }
+                                                        >
+                                                            <strong>{label}</strong>
+                                                            <small>{hint}</small>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </>
+                                        )}
+
+                                        <h4>
+                                            Weight Reduction
+                                            {stats ? (
+                                                <span className="garage-h4-note">
+                                                    {stats.massKg.toLocaleString('en-US')} kg
+                                                </span>
+                                            ) : null}
+                                        </h4>
+                                        <div className="garage-options column">
+                                            {WEIGHTS.map(([weight, label, hint]) => (
+                                                <button
+                                                    type="button"
+                                                    key={weight}
+                                                    className={tune.weight === weight ? 'on' : ''}
+                                                    onClick={() => setT({ weight })}
+                                                >
+                                                    <strong>{label}</strong>
+                                                    <small>{hint}</small>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </>
+                                )}
+
+                                {tuneSub === 'chassis' && (
+                                    <>
+                                        <Slider
+                                            label="Engine map"
+                                            value={tune.power}
+                                            min={LIMITS.power[0]}
+                                            max={LIMITS.power[1]}
+                                            step={0.01}
+                                            stock={1}
+                                            format={(v) => `${Math.round(v * 100)}%`}
+                                            onChange={(power) => setT({ power })}
+                                        />
+                                        <h4>Tire Compound</h4>
+                                        <div className="garage-options wrap">
+                                            {TIRES.map(([tires, label]) => (
+                                                <button
+                                                    type="button"
+                                                    key={tires}
+                                                    className={tune.tires === tires ? 'on' : ''}
+                                                    onClick={() => setT({ tires })}
+                                                >
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <h4>Suspension & Diff</h4>
+                                        <Slider
+                                            label="Front springs"
+                                            value={tune.springsFront}
+                                            min={-1}
+                                            max={1}
+                                            step={0.1}
+                                            left="Soft"
+                                            right="Stiff"
+                                            stock={0}
+                                            format={signed}
+                                            onChange={(springsFront) => setT({ springsFront })}
+                                        />
+                                        <Slider
+                                            label="Rear springs"
+                                            value={tune.springsRear}
+                                            min={-1}
+                                            max={1}
+                                            step={0.1}
+                                            left="Soft"
+                                            right="Stiff"
+                                            stock={0}
+                                            format={signed}
+                                            onChange={(springsRear) => setT({ springsRear })}
+                                        />
+                                        <Slider
+                                            label="Dampers"
+                                            value={tune.damping}
+                                            min={-1}
+                                            max={1}
+                                            step={0.1}
+                                            left="Soft"
+                                            right="Firm"
+                                            stock={0}
+                                            format={signed}
+                                            onChange={(damping) => setT({ damping })}
+                                        />
+                                        <Slider
+                                            label="Differential"
+                                            value={tune.diff}
+                                            min={-1}
+                                            max={1}
+                                            step={0.1}
+                                            left="Open"
+                                            right="Locked"
+                                            stock={0}
+                                            format={signed}
+                                            onChange={(diff) => setT({ diff })}
+                                        />
+                                        <Slider
+                                            label="Final drive"
+                                            value={tune.gearing}
+                                            min={-1}
+                                            max={1}
+                                            step={0.1}
+                                            left="Long"
+                                            right="Short"
+                                            stock={0}
+                                            format={signed}
+                                            onChange={(gearing) => setT({ gearing })}
+                                        />
+                                        <h4>Brakes</h4>
+                                        <div className="garage-options column">
+                                            {BRAKES.map(([brakes, label, hint]) => (
+                                                <button
+                                                    type="button"
+                                                    key={brakes}
+                                                    className={tune.brakes === brakes ? 'on' : ''}
+                                                    onClick={() =>
+                                                        setT({
+                                                            brakes,
+                                                            brakePressure: brakePressureTunable(
+                                                                brakes
+                                                            )
+                                                                ? tune.brakePressure
+                                                                : 1,
+                                                        })
+                                                    }
+                                                >
+                                                    <strong>{label}</strong>
+                                                    <small>{hint}</small>
+                                                </button>
+                                            ))}
+                                        </div>
+                                        {brakePressureTunable(tune.brakes) && (
+                                            <Slider
+                                                label="Brake pressure"
+                                                value={tune.brakePressure}
+                                                min={LIMITS.brakePressure[0]}
+                                                max={LIMITS.brakePressure[1]}
+                                                step={0.1}
+                                                left="Gentler"
+                                                right="Harder"
+                                                stock={1}
+                                                format={(v) => `${Math.round(v * 100)}%`}
+                                                onChange={(brakePressure) =>
+                                                    setT({ brakePressure })
+                                                }
+                                            />
+                                        )}
+                                        <Slider
+                                            label="Brake bias"
+                                            value={tune.brakeBias}
+                                            min={LIMITS.brakeBias[0]}
+                                            max={LIMITS.brakeBias[1]}
+                                            step={0.01}
+                                            left="Rear"
+                                            right="Front"
+                                            stock={STOCK_BRAKE_BIAS}
+                                            format={(v) => `${Math.round(v * 100)}% front`}
+                                            onChange={(brakeBias) => setT({ brakeBias })}
+                                        />
+                                        {state?.speedLimiter ? (
+                                            <>
+                                                <h4>Speed Limiter</h4>
+                                                <div className="garage-options">
+                                                    <button
+                                                        type="button"
+                                                        className={tune.speedLimiter ? 'on' : ''}
+                                                        onClick={() =>
+                                                            setT({ speedLimiter: true })
+                                                        }
+                                                    >
+                                                        {state.speedLimiter} km/h
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={tune.speedLimiter ? '' : 'on'}
+                                                        onClick={() =>
+                                                            setT({ speedLimiter: false })
+                                                        }
+                                                    >
+                                                        Removed
+                                                    </button>
+                                                </div>
+                                            </>
+                                        ) : null}
+                                    </>
+                                )}
+
+                                <button
+                                    type="button"
+                                    className={`garage-rev ${revving ? 'on' : ''}`}
+                                    onPointerDown={(e) => {
+                                        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+                                        rev(true);
+                                    }}
+                                    onPointerUp={() => rev(false)}
+                                    onPointerCancel={() => rev(false)}
+                                    onContextMenu={(e) => e.preventDefault()}
+                                >
+                                    Hold to Rev (W)
+                                </button>
+                            </>
                         )}
                     </div>
-                )}
-                {stats && (
-                    <div className="garage-stats">
-                        <div>
-                            <span>Power</span>
-                            <strong>{stats.powerKw} kW</strong>
+                </aside>
+            </div>
+
+            {/* Bottom Forza / GT7 Telemetry Strip + 1-Click Dual-Track Launch Bar */}
+            <footer className="garage-footer">
+                <div className="garage-footer-stats">
+                    {stats?.rating ? (
+                        <div
+                            className={`garage-pi pi-${stats.rating.class.toLowerCase()}`}
+                            title="Performance index from an ideal lap of the ring"
+                        >
+                            <strong>{stats.rating.class}</strong>
+                            <span>{stats.rating.pi}</span>
                         </div>
-                        <div>
-                            <span>Torque</span>
-                            <strong>{stats.torqueNm} Nm</strong>
+                    ) : null}
+                    {stats?.rating && (
+                        <div className="garage-bars-inline">
+                            {BARS.map(([key, label]) => (
+                                <div key={key} className="garage-bar-chip">
+                                    <span>{label}</span>
+                                    <i>
+                                        <b style={{ width: `${stats.rating!.bars[key] * 10}%` }} />
+                                    </i>
+                                    <em>{stats.rating!.bars[key].toFixed(1)}</em>
+                                </div>
+                            ))}
                         </div>
-                        <div>
-                            <span>Grip</span>
-                            <strong>{stats.grip.toFixed(2)} g</strong>
+                    )}
+                    {stats && (
+                        <div className="garage-spec-pills">
+                            <span><b>{stats.powerKw}</b> kW</span>
+                            <span><b>{stats.torqueNm}</b> Nm</span>
+                            <span><b>{stats.massKg.toLocaleString('en-US')}</b> kg</span>
+                            <span><b>{stats.topKph}</b> km/h</span>
+                            <span><b>{stats.grip.toFixed(2)}</b> g</span>
+                            <em className={`garage-board-pill ${tuned ? 'tuned' : ''}`}>
+                                {tuned ? 'Tuned' : 'Stock'}
+                            </em>
                         </div>
-                        <div>
-                            <span>Top speed ({TOP_LIMIT[stats.topLimitedBy]})</span>
-                            <strong>{stats.topKph} km/h</strong>
-                        </div>
-                        <div>
-                            <span>Downforce</span>
-                            <strong>{stats.downforce.toFixed(2)}</strong>
-                        </div>
-                        <div>
-                            <span>100-0 km/h</span>
-                            <strong>{stats.stop100} m</strong>
-                        </div>
-                        <div>
-                            <span>200-0 km/h</span>
-                            <strong>{stats.stop200} m</strong>
-                        </div>
-                        <div>
-                            <span>100 km/h in top</span>
-                            <strong>{stats.rpmAt100.toLocaleString('en-US')} rpm</strong>
-                        </div>
-                    </div>
-                )}
-                <p className={`garage-board ${tuned ? 'tuned' : ''}`}>
-                    {tuned
-                        ? 'Tuned: your laps go on the tuned leaderboard.'
-                        : 'Stock setup: your laps count on the stock leaderboard. Paint, wheels and interior are only looks.'}
-                </p>
+                    )}
+                </div>
+
                 <div className="garage-actions">
                     <button
                         type="button"
+                        className="garage-reset-btn"
                         onClick={() => apply(STOCK_LOOK, STOCK_TUNE)}
                     >
-                        Reset to factory
+                        Reset
                     </button>
-                    <button type="button" onClick={onHome}>
-                        Main screen
+                    <button
+                        type="button"
+                        className={`garage-drive-btn ${track === 'ring' ? 'primary' : ''}`}
+                        onClick={() => onDriveTrack('ring')}
+                    >
+                        Drive Nordschleife
                     </button>
-                    <button type="button" className="primary" onClick={onClose}>
-                        Drive
+                    <button
+                        type="button"
+                        className={`garage-drive-btn drift ${track === 'drift' ? 'primary' : ''}`}
+                        onClick={() => onDriveTrack('drift')}
+                    >
+                        Drive Drift Park
                     </button>
                 </div>
-            </div>
+            </footer>
         </div>
     );
 };
 
 export default Garage;
+

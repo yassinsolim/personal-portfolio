@@ -11,7 +11,7 @@ import ProfileTab from './ProfileTab';
 import type { RaceHud } from './LobbyRaceHud';
 import type { LapEntry } from './LapCard';
 import type { MultiplayerState } from '../../Racing/Multiplayer/MultiplayerService';
-import type { AssistPreset } from '../../Racing/Vehicle/assists';
+import { ASSIST_PRESETS, type AssistPreset } from '../../Racing/Vehicle/assists';
 import { GHOST_MODES, type GhostMode, type GhostPick } from '../../Racing/Ghost/ghostMode';
 import { LINE_MODES, type LineMode } from '../../Racing/Track/lineMode';
 import { STEERING_MAX, STEERING_MIN, clampSteering } from '../../Racing/Input/steering';
@@ -22,49 +22,86 @@ import {
     writeGraphicsOff,
     type GraphicsOption,
 } from '../../Racing/Visuals/graphicsOptions';
+import {
+    QUICK_QUALITY_PRESETS,
+    RESOLUTION_SCALE_MAX,
+    RESOLUTION_SCALE_MIN,
+    clampResolutionScale,
+    readQuickQuality,
+    writeQuickQuality,
+    type QuickQualityPreset,
+} from '../../Racing/Visuals/graphicsPresets';
+import {
+    COCKPIT_FOV_MAX,
+    COCKPIT_FOV_MIN,
+    clampCockpitFov,
+} from '../../Racing/Vehicle/cockpit';
 
 export type QualityMode = 'auto' | 'quality' | 'performance';
-export type MenuTab = 'board' | 'profile' | 'race';
+export type MenuTab = 'quick' | 'board' | 'profile';
+export type CameraViewName = 'cockpit' | 'hood' | 'chase' | 'far' | 'bumper';
 type Track = 'ring' | 'drift';
 
 const TABS: Array<[MenuTab, string]> = [
+    ['quick', 'Quick Menu & Settings'],
     ['board', 'Leaderboard'],
     ['profile', 'Profile'],
-    ['race', 'Race'],
 ];
 
-const RENDER_MODES: Array<[QualityMode, string]> = [
+const QUALITY_PRESETS: Array<[QuickQualityPreset, string]> = [
+    ['low', 'Low'],
+    ['medium', 'Med'],
+    ['high', 'High'],
+    ['ultra', 'Ultra'],
     ['auto', 'Auto'],
-    ['quality', 'Quality'],
-    ['performance', 'Performance'],
 ];
+
+const CAMERA_VIEWS: Array<[CameraViewName, string]> = [
+    ['cockpit', 'Cockpit'],
+    ['hood', 'Hood'],
+    ['chase', 'Chase'],
+    ['far', 'Far'],
+    ['bumper', 'Bumper'],
+];
+
 const ASSISTS: Array<[AssistPreset, string]> = [
     ['standard', 'Standard'],
-    ['sport', 'Sport (drift)'],
+    ['sport', 'Sport'],
     ['off', 'Off'],
 ];
+
 const GHOST_LABEL: Record<GhostMode, string> = {
     off: 'Off',
     best: 'Your best',
     rival: 'Rival',
     record: 'Record',
-    lap: 'Picked lap',
+    lap: 'Picked',
 };
+
 const LINE_LABEL: Record<LineMode, string> = {
     off: 'Off',
     braking: 'Braking',
     full: 'Full',
 };
+
 const TRACKS: Array<[Track, string, string]> = [
-    ['ring', 'Nordschleife', 'Hot laps on the 20.8 km ring'],
-    ['drift', 'Drift park', 'Chain drifts together for points'],
+    ['ring', 'Nordschleife (20.8 km)', 'Hot laps, ghosts & online lobbies'],
+    ['drift', 'Drift Park', 'Wide drift arena · Chain slides for points'],
 ];
-// what the advanced switches take away, grouped like a settings page
+
+// primary live toggles shown directly on the Quick Settings card (zero extra clicks)
+const QUICK_GRAPHICS_TOGGLES: Array<[GraphicsOption, string]> = [
+    ['shadows', 'Sun Shadows'],
+    ['trees', 'Detailed Trees'],
+    ['post', 'Post-Processing & Bloom'],
+    ['sky', 'Sky & Reflections'],
+];
+
+// granular toggles available in the expandable More Effects drawer
 const GRAPHICS: Array<[string, Array<[GraphicsOption, string]>]> = [
     [
         'Image',
         [
-            ['post', 'Post effects (all of the image ones)'],
             ['bloom', 'Bloom'],
             ['streaks', 'Speed streaks'],
             ['aberration', 'Lens fringe'],
@@ -75,21 +112,18 @@ const GRAPHICS: Array<[string, Array<[GraphicsOption, string]>]> = [
     [
         'World',
         [
-            ['shadows', 'Sun shadows'],
-            ['trees', 'Detailed trees'],
-            ['sky', 'Sky and clouds'],
-            ['trackside', 'Fences, landmarks and graffiti'],
+            ['trackside', 'Fences, landmarks & graffiti'],
             ['distance', 'Full view distance'],
         ],
     ],
     [
-        'Effects and camera',
+        'Effects & Camera',
         [
             ['smoke', 'Tire smoke'],
             ['skids', 'Skid marks'],
             ['sparks', 'Sparks'],
             ['shake', 'Camera shake'],
-            ['speedFov', 'Wider view at speed'],
+            ['speedFov', 'Speed FOV boost'],
         ],
     ],
 ];
@@ -111,6 +145,10 @@ type Props = {
     muted: boolean;
     qualityMode: QualityMode;
     renderScale: number | null;
+    resolutionScale: number | null;
+    showFps: boolean;
+    cameraView: CameraViewName;
+    cockpitFov: number;
     assists: { preset: AssistPreset; autoGears: boolean };
     ghostMode: GhostMode;
     // a board lap picked from its card to race
@@ -144,6 +182,10 @@ type Props = {
     onVolume: (volume: number) => void;
     onMuteToggle: () => void;
     onQuality: (mode: QualityMode) => void;
+    onResolutionScale: (scale: number | null) => void;
+    onShowFps: (show: boolean) => void;
+    onCameraView: (view: CameraViewName) => void;
+    onCockpitFov: (fov: number) => void;
     onGhost: (mode: GhostMode) => void;
     onLine: (mode: LineMode) => void;
     onSteering: (steering: number) => void;
@@ -187,9 +229,10 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
     </div>
 );
 
-// the pause menu: what to do next along the top, then the leaderboard (where
-// esc lands), your profile, and the race's settings in three columns
-// (stacked on a phone). the controls and tips live behind Help
+// Forza / GT7 / Assetto Corsa inspired In-Race Quick Menu:
+// prominent 1-click Nordschleife <-> Drift Park switcher at the top, followed
+// by 3 live side-by-side columns (Session, Graphics, Driving/Camera/Audio)
+// visible immediately on Esc with zero menu hunting.
 const PauseMenu = (props: Props) => {
     const {
         track,
@@ -201,14 +244,15 @@ const PauseMenu = (props: Props) => {
     const [advanced, setAdvanced] = useState(false);
     const [info, setInfo] = useState(false);
     const [graphicsOff, setGraphicsOff] = useState<GraphicsOption[]>(() => readGraphicsOff());
+    const [quickQuality, setQuickQuality] = useState<QuickQualityPreset>(() =>
+        readQuickQuality(props.qualityMode, readGraphicsOff())
+    );
     const advancedRef = useRef<HTMLDivElement>(null);
     const car = carOptions.find((option) => option.id === props.carId);
     const inLobby = multiplayer.mode === 'lobby' && Boolean(multiplayer.lobbyCode);
     const raceOver = Boolean(race?.entered && race.phase === 'finished');
+    const assistFlags = ASSIST_PRESETS[props.assists.preset];
 
-    // esc goes back to driving, unless something over the menu has it. the
-    // esc that paused was taken (default prevented) before this listener,
-    // which can be added while that same key is still going round
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -220,10 +264,19 @@ const PauseMenu = (props: Props) => {
         return () => window.removeEventListener('keydown', onKey);
     }, [help, props.dimmed, props.onResume]);
 
-    // the switches open under the columns: bring them into view
     useEffect(() => {
         if (advanced) advancedRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }, [advanced]);
+
+    const applyQuickQuality = (preset: QuickQualityPreset) => {
+        const cfg = QUICK_QUALITY_PRESETS[preset];
+        setQuickQuality(preset);
+        writeQuickQuality(preset);
+        setGraphicsOff(cfg.off);
+        writeGraphicsOff(cfg.off);
+        props.onQuality(cfg.renderMode);
+        eventBus.dispatch('race:graphicsOff', { off: cfg.off });
+    };
 
     const toggleGraphics = (option: GraphicsOption) => {
         const next = graphicsOff.includes(option)
@@ -246,6 +299,13 @@ const PauseMenu = (props: Props) => {
         props.onResume();
     };
 
+    const scaleDisplay =
+        props.resolutionScale !== null
+            ? `${Math.round(props.resolutionScale * 100)}%`
+            : props.renderScale
+              ? `Auto (${props.renderScale.toFixed(2)}x)`
+              : 'Auto';
+
     return (
         <div
             className={`race-menu-overlay${help || props.dimmed ? ' helping' : ''}`}
@@ -254,43 +314,56 @@ const PauseMenu = (props: Props) => {
             <div className="race-menu-panel pm" data-prevent-click>
                 <header className="pm-head">
                     <div>
-                        <h3>Paused</h3>
+                        <h3>Quick Menu</h3>
                         <p>
-                            {track === 'drift' ? 'Drift park' : 'Nordschleife'}
+                            {track === 'drift' ? 'Drift Park' : 'Nordschleife (20.8 km)'}
                             {car ? ` · ${car.label}` : ''}
                         </p>
                     </div>
-                    <button type="button" className="pm-help" onClick={() => setHelp('controls')}>
-                        Help
-                    </button>
+                    <div className="pm-head-actions">
+                        <button type="button" className="pm-help" onClick={() => setHelp('controls')}>
+                            Controls & Help
+                        </button>
+                        <button type="button" className="race-menu-primary" onClick={props.onResume}>
+                            Resume <kbd>Esc</kbd>
+                        </button>
+                    </div>
                 </header>
 
-                <div className="pm-actions">
-                    <button type="button" className="race-menu-primary" onClick={props.onResume}>
-                        Resume <kbd>Esc</kbd>
-                    </button>
-                    <button
-                        type="button"
-                        disabled={inLobbyRace}
-                        onClick={() => resumeThen('race:restartLap')}
-                    >
-                        Restart {track === 'drift' ? 'run' : 'lap'} <kbd>T</kbd>
-                    </button>
-                    <button type="button" onClick={() => resumeThen('race:resetVehicle')}>
-                        Back on track <kbd>R</kbd>
-                    </button>
-                    <button type="button" disabled={inLobbyRace} onClick={props.onGarage}>
-                        Garage <kbd>G</kbd>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => eventBus.dispatch('race:photoMode', { on: true })}
-                    >
-                        Photo mode
-                    </button>
-                    <button type="button" className="pm-exit" onClick={props.onExit}>
-                        Exit race mode
-                    </button>
+                {/* Prominent Top-Level 1-Click Track Switcher (Nordschleife <-> Drift Park) */}
+                <div className="pm-track-banner" role="group" aria-label="Switch track">
+                    {TRACKS.map(([id, label, hint]) => {
+                        const active = track === id;
+                        return (
+                            <button
+                                type="button"
+                                key={id}
+                                className={`pm-track pm-track-hero ${active ? 'on' : ''}`}
+                                disabled={props.building || inLobbyRace}
+                                onClick={() => pickTrack(id)}
+                            >
+                                <TrackMap track={id} />
+                                <div className="pm-track-copy">
+                                    <div className="pm-track-title">
+                                        <strong>{label}</strong>
+                                        <span className={`pm-track-badge ${active ? 'live' : ''}`}>
+                                            {active ? 'Current Track' : '1-Click Switch →'}
+                                        </span>
+                                    </div>
+                                    <small>{hint}</small>
+                                    <em>
+                                        {id === 'ring'
+                                            ? props.bestLapMs > 0 && track === 'ring'
+                                                ? `Your best ${formatTime(props.bestLapMs)}`
+                                                : 'Global leaderboard, ghosts & lobbies'
+                                            : props.driftBoard[0]
+                                              ? `Top drift run ${Math.round(props.driftBoard[0].score).toLocaleString('en-US')} pts`
+                                              : 'Dedicated drift scoreboard · Solo'}
+                                    </em>
+                                </div>
+                            </button>
+                        );
+                    })}
                 </div>
 
                 <div className="pm-tabs" role="tablist" aria-label="Menu">
@@ -308,70 +381,50 @@ const PauseMenu = (props: Props) => {
                     ))}
                 </div>
 
-                {props.tab === 'board' && (
-                    <BoardTab
-                        track={track}
-                        board={props.boardKind}
-                        myId={props.myId}
-                        onBoard={props.onBoard}
-                        onLap={props.onLap}
-                        onPlayer={props.onPlayer}
-                    />
-                )}
-
-                {props.tab === 'profile' && (
-                    <ProfileTab
-                        name={props.playerName}
-                        onName={props.onPlayerName}
-                        draft={props.profileDraft}
-                        onDraft={props.onProfileDraft}
-                        status={props.profileStatus}
-                        drivenCar={props.carId}
-                        playerId={props.myId}
-                        onView={() => props.myId && props.onPlayer(props.myId)}
-                        onRemove={props.onRemoveProfile}
-                        onSignedIn={props.onSignedIn}
-                        onSignedOut={props.onSignedOut}
-                    />
-                )}
-
-                {props.tab === 'race' && (
+                {props.tab === 'quick' && (
                     <>
                         <div className="pm-grid">
-                            <section>
-                                <h4>Track</h4>
-                                <div className="pm-tracks">
-                                    {TRACKS.map(([id, label, hint]) => (
-                                        <button
-                                            type="button"
-                                            key={id}
-                                            className={`pm-track ${track === id ? 'on' : ''}`}
-                                            disabled={props.building || inLobbyRace}
-                                            onClick={() => pickTrack(id)}
-                                        >
-                                            <TrackMap track={id} />
-                                            <strong>{label}</strong>
-                                            <small>{hint}</small>
-                                            <em>
-                                                {id === 'ring'
-                                                    ? props.bestLapMs > 0 && track === 'ring'
-                                                        ? `Your best ${formatTime(props.bestLapMs)}`
-                                                        : 'Leaderboard, ghosts, lobbies'
-                                                    : props.driftBoard[0]
-                                                      ? `Top score ${Math.round(props.driftBoard[0].score).toLocaleString('en-US')}`
-                                                      : 'Solo, its own scoreboard'}
-                                            </em>
-                                        </button>
-                                    ))}
+                            {/* Column 1: Track & Session */}
+                            <section className="pm-card">
+                                <h4>Track & Session</h4>
+                                <div className="pm-session-btns">
+                                    <button
+                                        type="button"
+                                        disabled={inLobbyRace}
+                                        onClick={() => resumeThen('race:restartLap')}
+                                    >
+                                        Restart {track === 'drift' ? 'run' : 'lap'} <kbd>T</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => resumeThen('race:resetVehicle')}
+                                    >
+                                        Back on track <kbd>R</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={inLobbyRace}
+                                        onClick={props.onGarage}
+                                    >
+                                        Open Garage <kbd>G</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => eventBus.dispatch('race:photoMode', { on: true })}
+                                    >
+                                        Photo Mode
+                                    </button>
                                 </div>
+
                                 <h4>Car</h4>
                                 <button type="button" className="pm-car" onClick={props.onPickCar}>
                                     <img src={carThumb(props.carId)} alt="" width={72} height={40} />
                                     <span>{car?.label || props.carId}</span>
-                                    <em>Change</em>
+                                    <em>Swap</em>
                                 </button>
+
                                 <h4>Online</h4>
-                                <Row label={`Driving as ${props.playerName || 'Driver'}`}>
+                                <Row label={`Driver: ${props.playerName || 'Driver'}`}>
                                     <button type="button" onClick={() => props.onTab('profile')}>
                                         Profile
                                     </button>
@@ -434,10 +487,124 @@ const PauseMenu = (props: Props) => {
                                         Drive with others
                                     </button>
                                 )}
+
+                                <button type="button" className="pm-wide pm-exit-btn" onClick={props.onExit}>
+                                    Exit to Room
+                                </button>
                             </section>
 
-                            <section>
-                                <h4>Driving</h4>
+                            {/* Column 2: Instant Live Graphics & Display */}
+                            <section className="pm-card">
+                                <h4>Graphics & Display · Live</h4>
+                                <Row label="Quality">
+                                    <Choice
+                                        value={quickQuality}
+                                        options={QUALITY_PRESETS}
+                                        onPick={applyQuickQuality}
+                                    />
+                                </Row>
+                                <Row label="Resolution">
+                                    <div className="pm-slider">
+                                        <input
+                                            type="range"
+                                            aria-label="Resolution scale"
+                                            min={RESOLUTION_SCALE_MIN}
+                                            max={RESOLUTION_SCALE_MAX}
+                                            step="0.05"
+                                            value={props.resolutionScale ?? 1}
+                                            onChange={(event) =>
+                                                props.onResolutionScale(
+                                                    clampResolutionScale(Number(event.target.value))
+                                                )
+                                            }
+                                        />
+                                        <span>{scaleDisplay}</span>
+                                        {props.resolutionScale !== null && (
+                                            <button
+                                                type="button"
+                                                className="pm-mini-btn"
+                                                onClick={() => props.onResolutionScale(null)}
+                                            >
+                                                Auto
+                                            </button>
+                                        )}
+                                    </div>
+                                </Row>
+
+                                <div className="pm-quick-switches">
+                                    {QUICK_GRAPHICS_TOGGLES.map(([option, label]) => {
+                                        const on = !graphicsOff.includes(option);
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={option}
+                                                role="switch"
+                                                aria-checked={on}
+                                                className={`pm-switch ${on ? 'on' : ''}`}
+                                                onClick={() => toggleGraphics(option)}
+                                            >
+                                                <span>{label}</span>
+                                                <i aria-hidden="true" />
+                                            </button>
+                                        );
+                                    })}
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={props.showFps}
+                                        className={`pm-switch ${props.showFps ? 'on' : ''}`}
+                                        onClick={() => props.onShowFps(!props.showFps)}
+                                    >
+                                        <span>FPS Counter</span>
+                                        <i aria-hidden="true" />
+                                    </button>
+                                </div>
+
+                                <div className="pm-inline pm-graphics-links">
+                                    <button
+                                        type="button"
+                                        aria-expanded={advanced}
+                                        onClick={() => setAdvanced((open) => !open)}
+                                    >
+                                        {advanced ? 'Hide more effects' : 'More effects'}
+                                    </button>
+                                    <button type="button" onClick={() => setInfo((open) => !open)}>
+                                        {info ? 'Hide GPU info' : 'GPU info'}
+                                    </button>
+                                </div>
+                                {info && <GraphicsInfo />}
+                            </section>
+
+                            {/* Column 3: Driving, Camera & Audio */}
+                            <section className="pm-card">
+                                <h4>Camera & View</h4>
+                                <Row label="Camera">
+                                    <Choice
+                                        value={props.cameraView}
+                                        options={CAMERA_VIEWS}
+                                        onPick={props.onCameraView}
+                                    />
+                                </Row>
+                                <Row label="Cockpit FOV">
+                                    <div className="pm-slider">
+                                        <input
+                                            type="range"
+                                            aria-label="Cockpit FOV"
+                                            min={COCKPIT_FOV_MIN}
+                                            max={COCKPIT_FOV_MAX}
+                                            step="1"
+                                            value={props.cockpitFov}
+                                            onChange={(event) =>
+                                                props.onCockpitFov(
+                                                    clampCockpitFov(Number(event.target.value))
+                                                )
+                                            }
+                                        />
+                                        <span>{props.cockpitFov}°</span>
+                                    </div>
+                                </Row>
+
+                                <h4>Driving & Assists</h4>
                                 <Row label="Assists">
                                     <Choice
                                         value={props.assists.preset}
@@ -445,7 +612,13 @@ const PauseMenu = (props: Props) => {
                                         onPick={(preset) => eventBus.dispatch('race:assists', { preset })}
                                     />
                                 </Row>
-                                <Row label="Gearbox">
+                                <div className="pm-assist-pills" aria-label="Active assists">
+                                    <span className={assistFlags.abs ? 'on' : ''}>ABS</span>
+                                    <span className={assistFlags.tractionControl ? 'on' : ''}>TC</span>
+                                    <span className={assistFlags.stability ? 'on' : ''}>ESC</span>
+                                    <span className={assistFlags.drift ? 'on' : ''}>DRIFT</span>
+                                </div>
+                                <Row label="Transmission">
                                     <Choice
                                         value={props.assists.autoGears}
                                         options={[
@@ -498,11 +671,9 @@ const PauseMenu = (props: Props) => {
                                         </Row>
                                     </>
                                 )}
-                            </section>
 
-                            <section>
-                                <h4>Sound</h4>
-                                <Row label="Volume">
+                                <h4>Audio</h4>
+                                <Row label="Master">
                                     <div className="pm-slider">
                                         <input
                                             type="range"
@@ -523,38 +694,17 @@ const PauseMenu = (props: Props) => {
                                     className={`pm-switch ${props.muted ? 'on' : ''}`}
                                     onClick={props.onMuteToggle}
                                 >
-                                    <span>Mute</span>
+                                    <span>Mute Engine & SFX</span>
                                     <i aria-hidden="true" />
                                 </button>
-                                <h4>Graphics</h4>
-                                <Row label="Render">
-                                    <Choice value={props.qualityMode} options={RENDER_MODES} onPick={props.onQuality} />
-                                </Row>
-                                {props.qualityMode === 'auto' && props.renderScale ? (
-                                    <p className="pm-note">Resolution now {props.renderScale.toFixed(2)}x</p>
-                                ) : null}
-                                <div className="pm-inline pm-graphics-links">
-                                    <button
-                                        type="button"
-                                        aria-expanded={advanced}
-                                        onClick={() => setAdvanced((open) => !open)}
-                                    >
-                                        {advanced ? 'Hide advanced' : 'Advanced'}
-                                    </button>
-                                    <button type="button" onClick={() => setInfo((open) => !open)}>
-                                        {info ? 'Hide info' : 'Graphics info'}
-                                    </button>
-                                </div>
-                                {info && <GraphicsInfo />}
                             </section>
                         </div>
 
                         {advanced && (
                             <div className="pm-advanced" ref={advancedRef}>
-                                <h4>Advanced graphics</h4>
+                                <h4>More Graphics & Camera Effects</h4>
                                 <p className="pm-note">
-                                    Switch off what you can do without. These only take things away from the
-                                    render mode, never add.
+                                    Changes apply live behind the menu.
                                 </p>
                                 <div className="pm-advanced-groups">
                                     {GRAPHICS.map(([group, options]) => (
@@ -584,6 +734,33 @@ const PauseMenu = (props: Props) => {
                     </>
                 )}
 
+                {props.tab === 'board' && (
+                    <BoardTab
+                        track={track}
+                        board={props.boardKind}
+                        myId={props.myId}
+                        onBoard={props.onBoard}
+                        onLap={props.onLap}
+                        onPlayer={props.onPlayer}
+                    />
+                )}
+
+                {props.tab === 'profile' && (
+                    <ProfileTab
+                        name={props.playerName}
+                        onName={props.onPlayerName}
+                        draft={props.profileDraft}
+                        onDraft={props.onProfileDraft}
+                        status={props.profileStatus}
+                        drivenCar={props.carId}
+                        playerId={props.myId}
+                        onView={() => props.myId && props.onPlayer(props.myId)}
+                        onRemove={props.onRemoveProfile}
+                        onSignedIn={props.onSignedIn}
+                        onSignedOut={props.onSignedOut}
+                    />
+                )}
+
                 <footer className="pm-foot">
                     <span>
                         Track © OpenStreetMap contributors (ODbL). Elevation © GeoBasis-DE / LVermGeoRP,
@@ -600,3 +777,4 @@ const PauseMenu = (props: Props) => {
 };
 
 export default PauseMenu;
+

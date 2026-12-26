@@ -100,7 +100,7 @@ const DEFAULTS = [
     '.race-lobby-actions button:last-child',
     '.room-overlay-close',
 ];
-const TABS = '.garage-tabs, .car-picker-filters, .race-help-tabs';
+const TABS = '.garage-tabs, .pm-tabs, .car-picker-filters, .race-help-tabs';
 const TEXT_INPUTS = new Set([
     'text',
     'search',

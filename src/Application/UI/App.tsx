@@ -25,7 +25,14 @@ import { readGhostMode, readGhostPick, type GhostMode, type GhostPick } from '..
 import { readLineMode, type LineMode } from '../Racing/Track/lineMode';
 import { STEERING_KEY, readSteering } from '../Racing/Input/steering';
 import { readStartTrack, writeStartTrack, type StartTrack } from '../Racing/Track/startTrack';
-import PauseMenu, { type MenuTab } from './components/PauseMenu';
+import PauseMenu, { type CameraViewName, type MenuTab } from './components/PauseMenu';
+import {
+    readResolutionScale,
+    readShowFps,
+    writeResolutionScale,
+    writeShowFps,
+} from '../Racing/Visuals/graphicsPresets';
+import { readCockpitFov, writeCockpitFov } from '../Racing/Vehicle/cockpit';
 import LapCard, { type LapEntry } from './components/LapCard';
 import PlayerCard from './components/PlayerCard';
 import LapResultBanner from './components/LapResultBanner';
@@ -308,6 +315,13 @@ const App = () => {
         getStoredQualityMode()
     );
     const [renderScale, setRenderScale] = useState<number | null>(null);
+    const [resolutionScale, setResolutionScale] = useState<number | null>(() =>
+        readResolutionScale()
+    );
+    const [showFps, setShowFps] = useState<boolean>(() => readShowFps());
+    const [cameraView, setCameraView] = useState<CameraViewName>('chase');
+    const [cockpitFov, setCockpitFov] = useState<number>(() => readCockpitFov());
+    const [trackMenuOpen, setTrackMenuOpen] = useState(false);
     const [volume, setVolume] = useState(() => getStoredVolume());
     const [muted, setMuted] = useState(() => getStoredMuted());
     const bestLapMs = useHud((hud) => hud.bestLapMs || 0);
@@ -351,7 +365,7 @@ const App = () => {
     // a driver's card, the menu's tab, and this device's profile
     const [playerCard, setPlayerCard] = useState<string | null>(null);
     const closePlayerCard = useCallback(() => setPlayerCard(null), []);
-    const [menuTab, setMenuTab] = useState<MenuTab>('board');
+    const [menuTab, setMenuTab] = useState<MenuTab>('quick');
     const [profileDraft, setProfileDraft] = useState<ProfileDraft>(() => readDraft());
     const [profileStatus, setProfileStatus] = useState<SaveStatus | null>(null);
     const [myId, setMyId] = useState<string | null>(() => readIdentity()?.id || null);
@@ -487,11 +501,25 @@ const App = () => {
 
         eventBus.on('race:pauseState', (state: { paused?: boolean }) => {
             setRacePaused(Boolean(state?.paused));
+            setTrackMenuOpen(false);
             if (!state?.paused) {
                 setLapCard(null);
                 setPlayerCard(null);
-                // esc opens the menu on the leaderboard
-                setMenuTab('board');
+                // esc opens the quick menu with Track Switcher & live Graphics right up front
+                setMenuTab('quick');
+            }
+        });
+
+        eventBus.on('race:cameraView', (state: { view?: string } | undefined) => {
+            const v = state?.view;
+            if (
+                v === 'cockpit' ||
+                v === 'hood' ||
+                v === 'chase' ||
+                v === 'far' ||
+                v === 'bumper'
+            ) {
+                setCameraView(v);
             }
         });
 
@@ -652,6 +680,20 @@ const App = () => {
     }, [qualityMode]);
 
     useEffect(() => {
+        eventBus.dispatch('race:resolutionScale', { scale: resolutionScale });
+        writeResolutionScale(resolutionScale);
+    }, [resolutionScale]);
+
+    useEffect(() => {
+        writeShowFps(showFps);
+    }, [showFps]);
+
+    useEffect(() => {
+        eventBus.dispatch('race:cockpitFov', { fov: cockpitFov });
+        writeCockpitFov(cockpitFov);
+    }, [cockpitFov]);
+
+    useEffect(() => {
         eventBus.dispatch('masterVolumeChange', { volume });
         try {
             window.localStorage.setItem(VOLUME_KEY, String(volume));
@@ -770,9 +812,32 @@ const App = () => {
         });
     };
 
-    const handlePauseMenu = () => {
+    const handlePauseMenu = (tab: MenuTab = 'quick') => {
+        setTrackMenuOpen(false);
+        setMenuTab(tab);
         eventBus.dispatch('race:setPaused', { paused: true });
     };
+
+    const handleCameraView = (view: CameraViewName) => {
+        setCameraView(view);
+        eventBus.dispatch('race:setCameraView', { view });
+    };
+
+    const handleSwitchTrackFromHud = (next: 'ring' | 'drift') => {
+        setTrackMenuOpen(false);
+        if (next === trackState.track) return;
+        eventBus.dispatch('race:setTrack', { track: next });
+    };
+
+    const handleDriveTrackFromGarage = useCallback(
+        (next: 'ring' | 'drift') => {
+            if (next !== trackState.track) {
+                eventBus.dispatch('race:setTrack', { track: next });
+            }
+            closeGarage();
+        },
+        [trackState.track, closeGarage]
+    );
 
     const handleResumeRace = () => {
         eventBus.dispatch('race:setPaused', { paused: false });
@@ -933,16 +998,22 @@ const App = () => {
     }, []);
 
     useEffect(() => {
-        if (!raceModeActive || garageOpen || racePaused || inLobbyRace) return undefined;
+        if (!raceModeActive || garageOpen || racePaused) return undefined;
         const onKey = (event: KeyboardEvent) => {
-            if (event.code !== 'KeyG' || event.repeat) return;
-            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
             const target = event.target as HTMLElement | null;
             if (target?.closest('input, textarea, select, [contenteditable]')) return;
             // not while the camera flies in from the room
             if (document.body.classList.contains('race-transition')) return;
-            event.preventDefault();
-            openGarageFromRace();
+            if (event.code === 'KeyG' && !inLobbyRace) {
+                event.preventDefault();
+                openGarageFromRace();
+            } else if (event.code === 'KeyM') {
+                event.preventDefault();
+                if (document.pointerLockElement) document.exitPointerLock();
+                setMenuTab('quick');
+                eventBus.dispatch('race:setPaused', { paused: true });
+            }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
@@ -1052,11 +1123,51 @@ const App = () => {
                     )}
                     <div className="look-hint-begin">
                         <span className="look-hint-pulse" aria-hidden="true" />
-                        {raceModeActive
-                            ? trackState.track === 'drift'
-                                ? 'Drift park'
-                                : 'Nordschleife'
-                            : `${tapToBegin ? 'Tap' : 'Click'} anywhere to begin`}
+                        {raceModeActive ? (
+                            <div className="race-track-pill-wrap">
+                                <button
+                                    type="button"
+                                    className={`race-track-pill ${trackMenuOpen ? 'open' : ''}`}
+                                    aria-expanded={trackMenuOpen}
+                                    aria-haspopup="menu"
+                                    disabled={trackState.building || inLobbyRace}
+                                    onClick={() => setTrackMenuOpen((open) => !open)}
+                                >
+                                    <span>
+                                        {trackState.track === 'drift'
+                                            ? 'Drift Park'
+                                            : 'Nordschleife'}
+                                    </span>
+                                    <em aria-hidden="true">▾</em>
+                                </button>
+                                {trackMenuOpen && (
+                                    <div className="race-track-popover" role="menu">
+                                        <button
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={trackState.track === 'ring'}
+                                            className={trackState.track === 'ring' ? 'on' : ''}
+                                            onClick={() => handleSwitchTrackFromHud('ring')}
+                                        >
+                                            <strong>Nordschleife (20.8 km)</strong>
+                                            <small>Hot laps, ghosts & lobbies</small>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={trackState.track === 'drift'}
+                                            className={trackState.track === 'drift' ? 'on' : ''}
+                                            onClick={() => handleSwitchTrackFromHud('drift')}
+                                        >
+                                            <strong>Drift Park</strong>
+                                            <small>Wide drift course & scoreboard</small>
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            `${tapToBegin ? 'Tap' : 'Click'} anywhere to begin`
+                        )}
                     </div>
                     {!raceModeActive && (
                         <a
@@ -1184,7 +1295,7 @@ const App = () => {
                                     <svg viewBox="0 0 24 24" aria-hidden="true">
                                         <path d="M7 4.5v15l12.5-7.5z" />
                                     </svg>
-                                    Play Solo
+                                    {startTrack === 'drift' ? 'Play Drift Park' : 'Play Solo'}
                                 </button>
                                 <button
                                     type="button"
@@ -1284,13 +1395,14 @@ const App = () => {
                                 <button
                                     type="button"
                                     className="race-pause-toggle"
-                                    onClick={handlePauseMenu}
+                                    title="Quick Menu, Graphics & Switch Track"
+                                    onClick={() => handlePauseMenu('quick')}
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                                        <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />
+                                        <path d="M12 8.8A3.2 3.2 0 1 0 15.2 12 3.2 3.2 0 0 0 12 8.8zm8.9 4.2a7.5 7.5 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7.3 7.3 0 0 0-1.7-1l-.4-2.4h-4l-.4 2.4a7.3 7.3 0 0 0-1.7 1l-2.3-.9-2 3.4 2 1.5a7.5 7.5 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7.3 7.3 0 0 0 1.7 1l.4 2.4h4l.4-2.4a7.3 7.3 0 0 0 1.7-1l2.3.9 2-3.4z" />
                                     </svg>
-                                    <span>Pause</span>
-                                    <kbd>Esc</kbd>
+                                    <span>Settings</span>
+                                    <kbd>M</kbd>
                                 </button>
                             )}
                             <button
@@ -1301,13 +1413,13 @@ const App = () => {
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M10.5 5 4 12l6.5 7v-4.5H20v-5h-9.5z" />
                                 </svg>
-                                <span>Exit race mode</span>
+                                <span>Exit</span>
                             </button>
                         </div>
                     )}
                     {raceModeActive && !racePaused && !pointerLocked && !touchRaceDevice && (
                         <div className="race-lock-hint">
-                            Click the scene to lock the mouse. Esc pauses.
+                            M / Esc · Switch Track &amp; Graphics · Click road to steer
                         </div>
                     )}
                 </div>
@@ -1323,6 +1435,7 @@ const App = () => {
             {raceModeActive && !sceneOnly && (
                 <LiveHud
                     garageOpen={garageOpen}
+                    showFps={showFps}
                     outline={trackOutline}
                     bestDrift={driftBoard[0]?.score || 0}
                 />
@@ -1398,7 +1511,11 @@ const App = () => {
                                 ))}
                             </ol>
                         )}
-                        <button type="button" className="race-board-more" onClick={handlePauseMenu}>
+                        <button
+                            type="button"
+                            className="race-board-more"
+                            onClick={() => handlePauseMenu('board')}
+                        >
                             Full board and profiles <kbd>Esc</kbd>
                         </button>
                     </div>
@@ -1520,7 +1637,9 @@ const App = () => {
                             ? garageTunes.entries
                             : []
                     }
+                    track={trackState.track}
                     onClose={closeGarage}
+                    onDriveTrack={handleDriveTrackFromGarage}
                     onHome={garageToHome}
                     onPickCar={openPicker}
                     onSelectCar={selectCar}
@@ -1575,6 +1694,10 @@ const App = () => {
                     muted={muted}
                     qualityMode={qualityMode}
                     renderScale={renderScale}
+                    resolutionScale={resolutionScale}
+                    showFps={showFps}
+                    cameraView={cameraView}
+                    cockpitFov={cockpitFov}
                     assists={assists}
                     ghostMode={ghostMode}
                     ghostPick={ghostPick}
@@ -1610,6 +1733,10 @@ const App = () => {
                     onVolume={(next) => setVolume(Math.min(1, Math.max(0, next)))}
                     onMuteToggle={handleMuteToggle}
                     onQuality={handleQualityChange}
+                    onResolutionScale={setResolutionScale}
+                    onShowFps={setShowFps}
+                    onCameraView={handleCameraView}
+                    onCockpitFov={setCockpitFov}
                     onGhost={(mode) => {
                         setGhostMode(mode);
                         eventBus.dispatch('race:ghostMode', { mode });
