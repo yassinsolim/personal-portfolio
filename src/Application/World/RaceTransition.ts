@@ -27,14 +27,16 @@ import VrVisorOverlay from './VrVisorOverlay';
 // it. any key or click skips, prefers-reduced-motion gets a short cross-fade
 //
 // click the sim rig instead and the camera sits down in the bucket seat
-// (0.00 -> 0.80 s), lifts the Meta Quest 3 onto the driver's face with a
-// binocular visor boot pulse (0.80 -> 1.50 s), and materializes the first-
-// person cockpit & Nordschleife around you behind an expanding cyan
-// holographic scan-grid dome & ground scan-ring (1.50 -> 2.75 s)
+// (0.00 -> 1.35 s), pauses briefly facing the wheel & Quest 3 (0.35 s), lifts
+// the Meta Quest 3 onto the driver's face with a binocular visor boot pulse
+// (1.70 -> 3.15 s), and materializes the first-person cockpit & Nordschleife
+// around you behind an expanding cyan holographic scan-grid dome & ground
+// scan-ring (3.15 -> 5.40 s)
 const FLY_SECONDS = 1.9;
 const SIT_SECONDS = 0.95;
-const VR_SIT_SECONDS = 0.80;
-const VR_LIFT_SECONDS = 0.70;
+const VR_SIT_SECONDS = 1.35;
+const VR_SETTLE_SECONDS = 0.35;
+const VR_LIFT_SECONDS = 1.45;
 const VR_LIFT_NEAR = 25;
 const SIT_EASE = BezierEasing(0.4, 0, 0.15, 1);
 // slow to leave, long soft landing behind the car
@@ -536,10 +538,10 @@ export default class RaceTransition {
         actions.forEach((action) => action());
     }
 
-    // 3-phase Ready Player One Meta Quest 3 VR race-entry sequence (~2.75 s):
-    // Phase 1 (0.00 -> 0.80 s): sit smoothly into the racing bucket seat
-    // Phase 2 (0.80 -> 1.50 s): lift Meta Quest 3 onto eyes + binocular boot pulse
-    // Phase 3 (1.50 -> 2.75 s): expanding holographic scan-grid dome & ground
+    // 3-phase Ready Player One Meta Quest 3 VR race-entry sequence (~5.40 s):
+    // Phase 1 (0.00 -> 1.35 s + 0.35 s settle): sit smoothly into the bucket seat
+    // Phase 2 (1.70 -> 3.15 s): lift Meta Quest 3 onto eyes + binocular boot pulse
+    // Phase 3 (3.15 -> 5.40 s): expanding holographic scan-grid dome & ground
     //         scan-ring materialize the Nordschleife & first-person cockpit
     async runVrSequence(
         seat: Seat,
@@ -555,6 +557,10 @@ export default class RaceTransition {
         void this.application.world.loadRace().catch(() => undefined);
         await this.sit(seat, reduced, VR_SIT_SECONDS);
         if (!this.busy) return;
+        if (!reduced && !this.skipped) {
+            await this.until(() => this.skipped || !this.busy, VR_SETTLE_SECONDS * 1000);
+            if (!this.busy) return;
+        }
 
         // Phase 2: lift Meta Quest 3 onto face + engage binocular VR boot visor
         if (!reduced && !this.skipped) {
@@ -656,10 +662,10 @@ export default class RaceTransition {
             manager.visuals.vrScanDome.update(p, reveal.time);
             this.vrVisor.setState({
                 active: true,
-                bootPulse: 1 - smoothstep(0.0, 0.24, p),
-                widen: smoothstep(0.66, 1.0, p),
-                seal: 1 - smoothstep(0.68, 1.0, p),
-                hudOpacity: 0.92 * (1 - smoothstep(0.60, 0.90, p)),
+                bootPulse: 1 - smoothstep(0.0, 0.22, p),
+                widen: smoothstep(0.72, 1.0, p),
+                seal: 1 - smoothstep(0.74, 1.0, p),
+                hudOpacity: 0.92 * (1 - smoothstep(0.66, 0.94, p)),
                 progress: Math.min(1, 0.08 + p * 0.92),
                 status: p < 0.72 ? 'SPATIAL MESH SYNC' : 'NORDSCHLEIFE · LIVE',
             });
@@ -694,11 +700,12 @@ export default class RaceTransition {
         this.application.world.simRig?.setQuest3Lift(u, instance);
 
         // engage binocular Quest 3 lens rim + cyan-white optical boot pulse as
-        // the facial gasket reaches the viewport
-        if (!this.skipped && u >= 0.52) {
-            const seal = smoothstep(0.52, 0.94, u);
-            const bootPulse = smoothstep(0.66, 0.98, u);
-            const hudOpacity = smoothstep(0.74, 1.0, u) * 0.9;
+        // the facial gasket reaches the viewport (kept clear through u=0.62 so
+        // the dual pancake lenses are unmistakably readable during the lift)
+        if (!this.skipped && u >= 0.62) {
+            const seal = smoothstep(0.62, 0.96, u);
+            const bootPulse = smoothstep(0.72, 0.99, u);
+            const hudOpacity = smoothstep(0.78, 1.0, u) * 0.9;
             this.vrVisor.setState({
                 active: true,
                 seal,

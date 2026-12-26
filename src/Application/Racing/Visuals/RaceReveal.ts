@@ -54,7 +54,7 @@ const ROOM_CEILING = new THREE.Color().setRGB(0.565, 0.56, 0.58, THREE.SRGBColor
 const VR_FLOOR = new THREE.Color().setRGB(0.025, 0.065, 0.115, THREE.SRGBColorSpace);
 const VR_WALL = new THREE.Color().setRGB(0.02, 0.055, 0.105, THREE.SRGBColorSpace);
 const VR_CEILING = new THREE.Color().setRGB(0.012, 0.032, 0.068, THREE.SRGBColorSpace);
-export const VR_REVEAL_SECONDS = 1.25;
+export const VR_REVEAL_SECONDS = 2.25;
 // without the spatial reveal (reduced motion) the plate just fades
 const CROSSFADE_SECONDS = 0.45;
 // the race grade's warm push on bright colors, which the haze has to undo
@@ -263,7 +263,7 @@ export default class RaceReveal {
         this.apply(0);
     }
 
-    // Ready Player One VR mode: fast 1.25 s radial holographic materialization
+    // Ready Player One VR mode: 2.25 s radial holographic materialization
     // synced 1:1 with VrScanDome from the first-person cockpit outward
     armVr(center: THREE.Vector3, road: number, plate: RevealPlate | null) {
         this.armed = true;

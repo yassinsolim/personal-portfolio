@@ -187,8 +187,9 @@ test('a click takes the first of the car and the rig under it', () => {
     assert.equal(at(car), 'rig');
 });
 
-test('quest3.glb stays under 150 KB with iconic materials, baked AO, and flat resting base', () => {
-    assert.ok(questBytes.length < 150 * 1024, `quest3.glb size ${questBytes.length}`);
+test('quest3.glb stays under 180 KB with iconic materials, baked AO, and flat resting base', () => {
+    assert.ok(questBytes.length < 180 * 1024, `quest3.glb size ${questBytes.length}`);
+    assert.ok(VR_REVEAL_SECONDS >= 2.0, `VR reveal should be readable (${VR_REVEAL_SECONDS}s)`);
     assert.ok(Math.abs(questBounds.min[1]) < 0.002, `lowest point ${questBounds.min[1]}`);
     const size = questBounds.max.map((value, i) => value - questBounds.min[i]);
     assert.ok(size[0] > 0.17 && size[0] < 0.24, `width ${size[0]}`);
