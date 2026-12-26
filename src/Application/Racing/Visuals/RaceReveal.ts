@@ -5,6 +5,7 @@ import {
     REVEAL_IDLE,
     type RevealUniforms,
 } from './reveal';
+import { vrScanRadiusAt } from './VrScanDome';
 
 // the race side of the homepage transition. the room's last frame (the
 // plate) sits over the race and melts away from the car outward, exactly
@@ -48,6 +49,12 @@ const GRAIN_OUT: [number, number] = [0, 1.4];
 const ROOM_FLOOR = new THREE.Color().setRGB(0.725, 0.72, 0.73, THREE.SRGBColorSpace);
 const ROOM_WALL = new THREE.Color().setRGB(0.635, 0.63, 0.65, THREE.SRGBColorSpace);
 const ROOM_CEILING = new THREE.Color().setRGB(0.565, 0.56, 0.58, THREE.SRGBColorSpace);
+// Ready Player One VR mode: deep cyber-space navy void before the holographic
+// scan-ring sweeps through and materializes the Eifel circuit
+const VR_FLOOR = new THREE.Color().setRGB(0.025, 0.065, 0.115, THREE.SRGBColorSpace);
+const VR_WALL = new THREE.Color().setRGB(0.02, 0.055, 0.105, THREE.SRGBColorSpace);
+const VR_CEILING = new THREE.Color().setRGB(0.012, 0.032, 0.068, THREE.SRGBColorSpace);
+export const VR_REVEAL_SECONDS = 1.25;
 // without the spatial reveal (reduced motion) the plate just fades
 const CROSSFADE_SECONDS = 0.45;
 // the race grade's warm push on bright colors, which the haze has to undo
@@ -128,17 +135,23 @@ export default class RaceReveal {
     armed: boolean;
     running: boolean;
     spatial: boolean;
+    vrMode: boolean;
     time: number;
     // the sky's haze, toward the horizon and straight up, in the space the
     // sky writes (like uRevealHaze)
     skyHaze: { uRevealSkyHaze: THREE.IUniform<THREE.Color>; uRevealSkyTop: THREE.IUniform<THREE.Color> };
     // the wall haze in linear, for a plain color background
     background: THREE.Color;
-    // each haze starts as a room grey, one version for the post chain (the
-    // grade tone maps it after, so it's solved backwards through that) and
-    // one for drawing straight to the screen (the grey itself), and ends as
-    // the eifel's fog color
-    private hazes: { target: THREE.Color; graded: THREE.Color; screen: THREE.Color }[];
+    // each haze starts as a room grey (or VR cyber-void in vrMode), one version
+    // for the post chain (the grade tone maps it after, so it's solved backwards
+    // through that) and one for drawing straight to the screen, ending as Eifel fog
+    private hazes: {
+        target: THREE.Color;
+        graded: THREE.Color;
+        screen: THREE.Color;
+        vrGraded: THREE.Color;
+        vrScreen: THREE.Color;
+    }[];
     private hazeEnd: THREE.Color;
     private hazeT: number;
     private scratch: THREE.Color;
@@ -164,6 +177,7 @@ export default class RaceReveal {
         this.armed = false;
         this.running = false;
         this.spatial = true;
+        this.vrMode = false;
         this.time = 0;
         this.hazeT = 0;
         this.hazeEnd = fogColor.clone();
@@ -181,12 +195,20 @@ export default class RaceReveal {
                 agxInverse(shown.g, exposure) / GRADE_WARM[1],
                 agxInverse(shown.b, exposure) / GRADE_WARM[2]
             );
-        this.hazes = [
-            [this.uniforms.uRevealHaze.value, ROOM_FLOOR],
-            [this.uniforms.uRevealHazeFar.value, ROOM_WALL],
-            [this.skyHaze.uRevealSkyHaze.value, ROOM_WALL],
-            [this.skyHaze.uRevealSkyTop.value, ROOM_CEILING],
-        ].map(([target, room]) => ({ target, graded: graded(room), screen: room.clone() }));
+        this.hazes = (
+            [
+                [this.uniforms.uRevealHaze.value, ROOM_FLOOR, VR_FLOOR],
+                [this.uniforms.uRevealHazeFar.value, ROOM_WALL, VR_WALL],
+                [this.skyHaze.uRevealSkyHaze.value, ROOM_WALL, VR_WALL],
+                [this.skyHaze.uRevealSkyTop.value, ROOM_CEILING, VR_CEILING],
+            ] as const
+        ).map(([target, room, vr]) => ({
+            target,
+            graded: graded(room),
+            screen: room.clone(),
+            vrGraded: graded(vr),
+            vrScreen: vr.clone(),
+        }));
 
         // the plate over the frame when there's no post chain to do it in
         this.overlayMaterial = new THREE.ShaderMaterial({
@@ -229,12 +251,32 @@ export default class RaceReveal {
         this.armed = true;
         this.running = false;
         this.spatial = spatial;
+        this.vrMode = false;
         this.time = 0;
+        this.uniforms.uRevealVr.value = 0;
         this.uniforms.uRevealCenter.value.copy(center);
         this.uniforms.uRevealBase.value = road - FLAT_BELOW;
         this.plateUniforms.tPlate.value = plate?.color || null;
         this.plateUniforms.tPlateGround.value = plate?.ground || null;
         this.plateUniforms.uPlateSpatial.value = spatial ? 1 : 0;
+        this.plateUniforms.uPlateFade.value = plate ? 1 : 0;
+        this.apply(0);
+    }
+
+    // Ready Player One VR mode: fast 1.25 s radial holographic materialization
+    // synced 1:1 with VrScanDome from the first-person cockpit outward
+    armVr(center: THREE.Vector3, road: number, plate: RevealPlate | null) {
+        this.armed = true;
+        this.running = false;
+        this.spatial = true;
+        this.vrMode = true;
+        this.time = 0;
+        this.uniforms.uRevealVr.value = 1;
+        this.uniforms.uRevealCenter.value.copy(center);
+        this.uniforms.uRevealBase.value = road - FLAT_BELOW;
+        this.plateUniforms.tPlate.value = plate?.color || null;
+        this.plateUniforms.tPlateGround.value = null;
+        this.plateUniforms.uPlateSpatial.value = 0;
         this.plateUniforms.uPlateFade.value = plate ? 1 : 0;
         this.apply(0);
     }
@@ -252,7 +294,9 @@ export default class RaceReveal {
     finish() {
         this.armed = false;
         this.running = false;
+        this.vrMode = false;
         this.uniforms.uRevealFront.value = REVEAL_IDLE;
+        this.uniforms.uRevealVr.value = 0;
         this.plateUniforms.uPlateFade.value = 0;
         this.plateUniforms.tPlate.value = null;
         this.plateUniforms.tPlateGround.value = null;
@@ -262,6 +306,7 @@ export default class RaceReveal {
     }
 
     get duration() {
+        if (this.vrMode) return VR_REVEAL_SECONDS;
         if (!this.spatial) return CROSSFADE_SECONDS;
         let lo = 0;
         let hi = 10;
@@ -285,10 +330,30 @@ export default class RaceReveal {
 
     private apply(t: number) {
         const u = this.uniforms;
+        if (this.vrMode) {
+            const p = Math.min(1, Math.max(0, t / VR_REVEAL_SECONDS));
+            // sweep locked to VrScanDome's radius up to p = 0.84, then open full horizon
+            const front = p >= 0.92 ? REVEAL_IDLE : vrScanRadiusAt(p) + (p > 0.72 ? Math.pow((p - 0.72) / 0.2, 2.6) * 2800 : 0);
+            const width = Math.min(48, 2.4 + 0.22 * Math.max(0, front));
+            u.uRevealFront.value = front;
+            u.uRevealBand.value = width;
+            u.uRevealLag.value = width * 0.42;
+            u.uRevealVr.value = 1 - smooth([0.74, 1.0], p);
+            // seated room plate dissolves swiftly into the 3D car cockpit interior
+            this.plateUniforms.uPlateFade.value = this.plateUniforms.tPlate.value
+                ? 1 - smooth([0.02, 0.26], p)
+                : 0;
+            this.hazeT = smooth([0.28, 0.88], p);
+            this.sky.value = smooth([0.36, 0.92], p);
+            this.shadows = smooth([0.22, 0.80], p);
+            this.roomGrain = 1 - smooth([0.0, 0.24], p);
+            return;
+        }
         if (!this.spatial) {
             // reduced motion: the ring is simply there, the room fades off it
             const shown = Math.min(1, Math.max(0, t / CROSSFADE_SECONDS));
             u.uRevealFront.value = REVEAL_IDLE;
+            u.uRevealVr.value = 0;
             this.plateUniforms.uPlateFade.value = this.plateUniforms.tPlate.value ? 1 - shown : 0;
             this.sky.value = 1;
             this.shadows = shown;
@@ -301,6 +366,7 @@ export default class RaceReveal {
         u.uRevealFront.value = front;
         u.uRevealBand.value = width;
         u.uRevealLag.value = width * LAG;
+        u.uRevealVr.value = 0;
         this.plateUniforms.uPlateCar.value = smooth(CAR_FADE, t);
         this.hazeT = smooth(HAZE_TINT, t);
         this.sky.value = smooth(SKY_CLEAR, t);
@@ -313,12 +379,20 @@ export default class RaceReveal {
     setOutput(linear: boolean) {
         const space = linear ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
         this.hazes.forEach((haze) => {
+            const base = this.vrMode
+                ? linear
+                    ? haze.vrGraded
+                    : haze.vrScreen
+                : linear
+                  ? haze.graded
+                  : haze.screen;
             this.scratch
-                .copy(linear ? haze.graded : haze.screen)
+                .copy(base)
                 .lerp(this.hazeEnd, this.hazeT)
                 .getRGB(haze.target, space);
         });
-        this.background.copy(this.hazes[2].screen).lerp(this.hazeEnd, this.hazeT);
+        const bgBase = this.vrMode ? this.hazes[2].vrScreen : this.hazes[2].screen;
+        this.background.copy(bgBase).lerp(this.hazeEnd, this.hazeT);
     }
 
     // the plate over whatever was drawn, for the path with no post chain

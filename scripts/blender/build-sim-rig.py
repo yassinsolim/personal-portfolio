@@ -5,10 +5,12 @@
 #
 # the t-slot frame on four plate feet with round rubber levellers, two leaning
 # posts with their gussets and hole rows, the crossbar with the tilting wheel
-# plate, the shifter mount, the slotted pedal deck, the moza wheelbase and its
-# wheel, two perforated pedals with their dampers, and the bucket seat: head
-# wings, harness openings, quilted and stitched pads, split cushion, thigh
-# bolsters, sculpted gloss shell, side openings, slotted brackets, slider rails.
+# plate and a compact flush vr headset tray atop the right upright, the slotted
+# pedal deck, the moza direct-drive wheelbase solidly coupled via machined shaft
+# and quick-release collar to its upgraded es wheel, two perforated pedals with
+# their dampers, and the winged halo bucket seat: sculpted satin composite shell,
+# matte alcantara-weave quilted and stitched pads, tall bevelled harness cutouts,
+# split thigh cushion, deep side bolsters, slotted brackets, slider rails.
 #
 # parts, named for SimRig.ts: sim-rig (frame, seat, wheelbase, pedals) and the
 # empty SimWheelRim at the wheel's centre with sim-wheel under it: turning the
@@ -22,7 +24,6 @@
 import math
 import os
 import sys
-import tempfile
 
 import bmesh
 import bpy
@@ -41,18 +42,20 @@ def srgb(hex_value):
 
 # colour, roughness, metalness, glow
 COLORS = {
-    "rig-fabric": (srgb(0x1f2023), 0.95, 0.0, 0),
-    "rig-frame": (srgb(0x1b1c1f), 0.5, 0.35, 0),
-    "rig-slot": (srgb(0x050506), 0.8, 0.0, 0),
-    "rig-gloss": (srgb(0x101113), 0.16, 0.0, 0),
-    "rig-cover": (srgb(0x35373c), 0.5, 0.35, 0),
-    "rig-rubber": (srgb(0x131315), 0.72, 0.0, 0),
-    "rig-leather": (srgb(0x18181a), 0.58, 0.0, 0),
-    "rig-thread": (srgb(0x4b4e55), 0.8, 0.0, 0),
-    "rig-bolt": (srgb(0x3a3c41), 0.35, 0.8, 0),
-    "rig-silver": (srgb(0xb9bdc3), 0.28, 0.9, 0),
-    "rig-white": (srgb(0xe9ebee), 0.5, 0.0, 0),
-    "rig-blue": (srgb(0x2f7dff), 0.4, 0.0, 1.6),
+    "rig-fabric": (srgb(0x1a1b1f), 0.84, 0.0, 0),
+    "rig-frame": (srgb(0x17181c), 0.42, 0.48, 0),
+    "rig-slot": (srgb(0x050506), 0.82, 0.0, 0),
+    "rig-shell": (srgb(0x141519), 0.38, 0.06, 0),
+    "rig-gloss": (srgb(0x0d0e11), 0.18, 0.08, 0),
+    "rig-cover": (srgb(0x2d2f34), 0.48, 0.35, 0),
+    "rig-rubber": (srgb(0x121315), 0.74, 0.0, 0),
+    "rig-leather": (srgb(0x151619), 0.62, 0.0, 0),
+    "rig-thread": (srgb(0x4f535b), 0.82, 0.0, 0),
+    "rig-bolt": (srgb(0x3a3d43), 0.34, 0.82, 0),
+    "rig-silver": (srgb(0xc4c8cf), 0.24, 0.92, 0),
+    "rig-qr-red": (srgb(0xc82428), 0.30, 0.65, 0),
+    "rig-white": (srgb(0xf2f4f7), 0.42, 0.0, 0),
+    "rig-blue": (srgb(0x3ca8ff), 0.32, 0.0, 2.2),
 }
 # one repeat of the fabric's weave
 WEAVE = 0.0085
@@ -62,28 +65,34 @@ scene = bpy.context.scene
 
 
 def weave_images():
-    """the seat's pineapple fabric: small raised diamonds in a knit"""
+    """matte alcantara-weave sport bucket fabric: fine micro-diamonds + subtle grain"""
     size, repeats = 256, 4
     v, u = np.mgrid[0:size, 0:size] / size * repeats
     a, b = (u + v) % 1 - 0.5, (u - v) % 1 - 0.5
-    height = np.clip(1 - 2.1 * np.maximum(abs(a), abs(b)), 0, 1) ** 0.6
-    height += 0.16 * np.sin(u * math.tau * 6) * np.sin(v * math.tau * 6)
-    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 1.5
-    dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 1.5
+    height = np.clip(1 - 2.15 * np.maximum(abs(a), abs(b)), 0, 1) ** 0.65
+    height += 0.14 * np.sin(u * math.tau * 6) * np.sin(v * math.tau * 6)
+    rng = np.random.default_rng(42)
+    grain = rng.normal(0.0, 0.04, size=(size, size))
+    height = np.clip(height + grain, 0.0, 1.0)
+    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 1.4
+    dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 1.4
     length = np.sqrt(dx * dx + dy * dy + 1)
     normal = np.stack([0.5 - dx / length / 2, 0.5 - dy / length / 2, 0.5 + 0.5 / length, np.ones_like(dx)], -1)
-    tone = 0.105 + 0.045 * np.clip(height, 0, 1)
-    color = np.stack([tone, tone * 1.01, tone * 1.07, np.ones_like(dx)], -1)
+    tone = 0.082 + 0.036 * np.clip(height, 0, 1)
+    color = np.stack([tone, tone * 1.01, tone * 1.05, np.ones_like(dx)], -1)
+    scratch_dir = os.path.dirname(os.path.abspath(out_path))
+    os.makedirs(scratch_dir, exist_ok=True)
     images = []
     for name, pixels, space in (("weave", color, "sRGB"), ("weave-normal", normal, "Non-Color")):
         image = bpy.data.images.new(name, size, size)
         image.colorspace_settings.name = space
         image.pixels = pixels.astype(np.float32).ravel()
-        image.filepath_raw = os.path.join(tempfile.gettempdir(), f"rig-{name}.png")
+        image.filepath_raw = os.path.join(scratch_dir, f".tmp-rig-{name}.png")
         image.file_format = "PNG"
         image.save()
         image.pack()
-        os.remove(image.filepath_raw)
+        if os.path.exists(image.filepath_raw):
+            os.remove(image.filepath_raw)
         images.append(image)
     return images
 
@@ -490,6 +499,15 @@ bar("crossbar", (cross_x, -RAIL_Y - 0.020, cross_z), (cross_x, RAIL_Y + 0.020, c
 for side in (-1, 1):
     add("crossbar-end", box(0.062, 0.005, 0.062, 0.0015), "rig-frame", rig_parts, at(cross_x, side * (RAIL_Y + 0.0185), cross_z, ry=POST_PITCH))
 
+# compact low-profile vr headset tray mounted cleanly atop the right upright
+# (driver's right = -y in blender, +z in three.js; flush inside post width)
+VR_TRAY_X, VR_TRAY_Y, VR_TRAY_Z = 0.352, -0.232, 0.758
+sheet("vr-tray", rrect(0.146, 0.132, 0.014), [], 0.005, "rig-frame", rig_parts, at(VR_TRAY_X, VR_TRAY_Y, VR_TRAY_Z), 0.001)
+sheet("vr-tray-pad", rrect(0.132, 0.118, 0.010), [], 0.0025, "rig-rubber", rig_parts, at(VR_TRAY_X, VR_TRAY_Y, VR_TRAY_Z + 0.0032), 0.0005)
+add("vr-tray-gusset", box(0.044, 0.072, 0.014, 0.002), "rig-frame", rig_parts, at(0.334, -0.266, 0.748))
+for bx in (0.320, 0.346):
+    bolt(at(bx, -0.286, VR_TRAY_Z + 0.0025), 0.0048)
+
 # ---- wheelbase: a telescoping deck on the crossbar, the tilt bracket with its
 # knobs, and the perforated plate the base is bolted to
 TILT = 14
@@ -509,32 +527,33 @@ for y in (-0.042, 0.042):
     for x in (-0.028, 0.014):
         bolt(at(cross_x - 0.022 + x, y, deck_top + 0.006), 0.0065)
 PLATE_Z = -0.0665
-hinge = on_base(0.150, 0, PLATE_Z - 0.018).translation
+hinge = on_base(0.140, 0, PLATE_Z - 0.018).translation
 for side in (-1, 1):
     y = side * 0.052
     # the cheek standing on the deck, with the arc its knob slides in
     foot_z = deck_top + 0.006
-    cheek = rounded([(cross_x - 0.085, foot_z), (cross_x + 0.045, foot_z), (cross_x + 0.045, foot_z + 0.014), (hinge.x + 0.030, hinge.z + 0.012), (hinge.x - 0.012, hinge.z + 0.012), (cross_x - 0.085, foot_z + 0.018)], 0.006)
+    cheek = rounded([(cross_x - 0.095, foot_z), (cross_x + 0.045, foot_z), (cross_x + 0.045, foot_z + 0.014), (hinge.x + 0.032, hinge.z + 0.012), (hinge.x - 0.012, hinge.z + 0.012), (cross_x - 0.095, foot_z + 0.018)], 0.006)
     sheet("tilt-cheek", cheek, [], 0.005, "rig-frame", rig_parts, Matrix.Translation((0, y, 0)) @ ALONG_Y, 0.0008)
-    ear = rounded([(0.112, PLATE_Z - 0.003), (0.262, PLATE_Z - 0.003), (0.240, PLATE_Z - 0.030), (0.135, PLATE_Z - 0.034)], 0.007)
-    sheet("tilt-ear", ear, [slot(0.032, 0.007, 0.205, PLATE_Z - 0.016)], 0.005, "rig-frame", rig_parts, BASE @ Matrix.Translation((0, side * 0.0465, 0)) @ ALONG_Y, 0.0008)
+    ear = rounded([(0.100, PLATE_Z - 0.003), (0.252, PLATE_Z - 0.003), (0.230, PLATE_Z - 0.030), (0.125, PLATE_Z - 0.034)], 0.007)
+    sheet("tilt-ear", ear, [slot(0.032, 0.007, 0.195, PLATE_Z - 0.016)], 0.005, "rig-frame", rig_parts, BASE @ Matrix.Translation((0, side * 0.0465, 0)) @ ALONG_Y, 0.0008)
     # star knobs: a lobed grip on a threaded stud
-    for x, z in ((0.150, PLATE_Z - 0.018), (0.205, PLATE_Z - 0.016)):
+    for x, z in ((0.140, PLATE_Z - 0.018), (0.195, PLATE_Z - 0.016)):
         lobes = [((0.0135 + 0.0022 * math.cos(6 * a)) * math.cos(a), (0.0135 + 0.0022 * math.cos(6 * a)) * math.sin(a)) for a in (k * math.tau / 36 for k in range(36))]
         sheet("knob-star", lobes, [], 0.012, "rig-rubber", rig_parts, on_base(x, side * 0.069, z, rx=90), 0.0018)
         add("knob-stud", cylinder(0.0045, 0.022, 10), "rig-silver", rig_parts, on_base(x, side * 0.0555, z, rx=90))
         add("knob-cap", cylinder(0.0055, 0.0012, 14), "rig-bolt", rig_parts, on_base(x, side * 0.0755, z, rx=90))
 
-octagon = rounded([(0.105, -0.075), (0.140, -0.118), (0.285, -0.118), (0.315, -0.088), (0.315, 0.088), (0.285, 0.118), (0.140, 0.118), (0.105, 0.075)], 0.008)
+octagon = rounded([(0.095, -0.075), (0.130, -0.118), (0.275, -0.118), (0.305, -0.088), (0.305, 0.088), (0.275, 0.118), (0.130, 0.118), (0.095, 0.075)], 0.008)
 holes = []
 for side in (-1, 1):
-    holes += [slot(0.034, 0.0065, x, side * 0.102) for x in (0.165, 0.215, 0.262)]
-    holes += [slot(0.022, 0.0065, 0.302, side * y, True) for y in (0.030, 0.066)]
-    holes += [circle(0.0036, x, side * 0.083) for x in (0.145, 0.170, 0.195, 0.245, 0.270)]
+    holes += [slot(0.034, 0.0065, x, side * 0.102) for x in (0.155, 0.205, 0.252)]
+    holes += [slot(0.022, 0.0065, 0.292, side * y, True) for y in (0.030, 0.066)]
+    holes += [circle(0.0036, x, side * 0.083) for x in (0.135, 0.160, 0.185, 0.235, 0.260)]
 sheet("base-plate", octagon, holes, 0.005, "rig-frame", rig_parts, on_base(0, 0, PLATE_Z), 0.0008)
 
-# the moza base: a chamfered block, fins over the top and down the sides
-BODY_X, BODY_L = 0.206, 0.158
+# the moza direct-drive base: chamfered extruded aluminum heatsink, crisp fins,
+# bold white MOZA branding, and zero-gap front shaft housing
+BODY_X, BODY_L = 0.191, 0.158
 
 
 def body_outline(w, h, cut, r=0.003):
@@ -542,7 +561,7 @@ def body_outline(w, h, cut, r=0.003):
     return rounded([(-w + cut, -h), (w - cut, -h), (w, -h + cut), (w, h - cut), (w - cut, h), (-w + cut, h), (-w, h - cut), (-w, -h + cut)], r, 2)
 
 
-body_rows = [(-BODY_L / 2, 0.112, 0.100, 0.014), (-BODY_L / 2 + 0.004, 0.120, 0.108, 0.016), (BODY_L / 2 - 0.004, 0.120, 0.108, 0.016), (BODY_L / 2, 0.112, 0.100, 0.014)]
+body_rows = [(-BODY_L / 2, 0.114, 0.102, 0.015), (-BODY_L / 2 + 0.005, 0.122, 0.110, 0.017), (BODY_L / 2 - 0.005, 0.122, 0.110, 0.017), (BODY_L / 2, 0.114, 0.102, 0.015)]
 bm = bmesh.new()
 rows = [[bm.verts.new((x, y, z)) for y, z in body_outline(w, h, cut)] for x, w, h, cut in body_rows]
 for a, b in zip(rows, rows[1:]):
@@ -552,26 +571,31 @@ for a, b in zip(rows, rows[1:]):
 bm.faces.new(rows[0])
 bm.faces.new(rows[-1])
 add("base", bm, "rig-frame", rig_parts, on_base(BODY_X, 0, -0.006))
+# angled front bezel collar around the motor nose
+add("base-front-bezel", ring(0.052, 0.041, 0.0055, 48), "rig-gloss", rig_parts, on_base(BODY_X - BODY_L / 2 - 0.001, 0, 0, ry=90))
 for i in range(13):
     y = -0.036 + i * 0.006
-    add("base-fin", box(0.128, 0.0024, 0.007, 0.0006), "rig-frame", rig_parts, on_base(BODY_X + 0.004, y, 0.0505))
-add("base-fin-bed", box(0.132, 0.082, 0.001), "rig-slot", rig_parts, on_base(BODY_X + 0.004, 0, 0.0482))
+    add("base-fin", box(0.132, 0.0024, 0.008, 0.0006), "rig-frame", rig_parts, on_base(BODY_X + 0.003, y, 0.0515))
+add("base-fin-bed", box(0.136, 0.084, 0.0012), "rig-slot", rig_parts, on_base(BODY_X + 0.003, 0, 0.0488))
 for side in (-1, 1):
     for i in range(6):
-        add("base-side-fin", box(0.140, 0.006, 0.0026, 0.0006), "rig-frame", rig_parts, on_base(BODY_X, side * 0.0615, -0.046 + i * 0.0062))
-    text("moza", "MOZA", 0.030, 0.0005, "rig-white", rig_parts, on_base(BODY_X + 0.004, side * 0.0603, 0.012, rx=90, rz=0 if side < 0 else 180))
+        add("base-side-fin", box(0.142, 0.0068, 0.0028, 0.0006), "rig-frame", rig_parts, on_base(BODY_X, side * 0.0622, -0.047 + i * 0.0064))
+    text("moza", "MOZA", 0.033, 0.0008, "rig-white", rig_parts, on_base(BODY_X + 0.003, side * 0.0615, 0.013, rx=90, rz=0 if side < 0 else 180))
     # the corner bolts, both ends
     for z in (-0.046, 0.034):
         bolt(on_base(BODY_X + BODY_L / 2, side * 0.044, z, ry=90), 0.0055)
         bolt(on_base(BODY_X - BODY_L / 2, side * 0.044, z, ry=-90), 0.0055)
-    for x in (0.150, 0.262):
+    for x in (0.140, 0.246):
         bolt(on_base(x, side * 0.0665, PLATE_Z + 0.0025), 0.006)
-# the nose the shaft comes out of, stepped, with its silver ring
-nose = lathe([(0.0440, 0.0), (0.0440, 0.004), (0.0400, 0.006), (0.0385, 0.012), (0.0385, 0.015), (0.0330, 0.0165), (0.0330, 0.024)], 40)
-add("base-nose", nose, "rig-rubber", rig_parts, on_base(BODY_X - BODY_L / 2, 0, 0, ry=-90))
-add("base-ring", ring(0.0400, 0.0365, 0.0025, 40), "rig-silver", rig_parts, on_base(BODY_X - BODY_L / 2 - 0.0135, 0, 0, ry=90))
+# stepped front motor nose extending cleanly from x = 0.114 to x = 0.072 to meet
+# the quick-release collar with zero air gap
+nose = lathe([(0.0460, -0.004), (0.0460, 0.005), (0.0420, 0.008), (0.0405, 0.017), (0.0405, 0.022), (0.0355, 0.024), (0.0355, 0.037), (0.0310, 0.040)], 44)
+add("base-nose", nose, "rig-frame", rig_parts, on_base(BODY_X - BODY_L / 2, 0, 0, ry=-90))
+add("base-ring", ring(0.0422, 0.0378, 0.0032, 44), "rig-silver", rig_parts, on_base(BODY_X - BODY_L / 2 - 0.018, 0, 0, ry=90))
+# stationary motor housing inner collar sleeve reaching inside the quick-release
+add("base-shaft-housing", cylinder(0.0285, 0.026, 36), "rig-bolt", rig_parts, on_base(0.078, 0, 0, ry=90))
 back = BODY_X + BODY_L / 2
-add("base-ports", box(0.0012, 0.078, 0.020, 0.0005), "rig-gloss", rig_parts, on_base(back + 0.0004, 0, -0.016))
+add("base-ports", box(0.0014, 0.078, 0.020, 0.0005), "rig-gloss", rig_parts, on_base(back + 0.0004, 0, -0.016))
 add("base-led", box(0.002, 0.010, 0.004), "rig-blue", rig_parts, on_base(back + 0.001, 0.028, 0.004))
 add("base-switch", box(0.004, 0.013, 0.008, 0.001), "rig-rubber", rig_parts, on_base(back + 0.002, -0.028, 0.004))
 for y in (-0.028, 0.0, 0.026):
@@ -596,52 +620,35 @@ for lane, (y, end) in enumerate(((-0.028, 0.10), (0.0, 0.17), (0.026, 0.225))):
 for y in (0.135, 0.205):
     add("cable-tie", box(0.052, 0.012, 0.052, 0.005), "rig-rubber", rig_parts, at(cross_x + 0.003, y, cross_z))
 
-# ---- shifter mount: an upright outside the driver's right rail with a tilting
-# perforated plate on top
-SHIFT_X, SHIFT_Y = 0.262, -(RAIL_Y + 0.0415)
-upright = [slot(0.050, 0.008, -0.014, 0.19, True), slot(0.050, 0.008, 0.014, 0.19, True)]
-bar("shifter-post", (SHIFT_X, SHIFT_Y, 0.058), (SHIFT_X, SHIFT_Y, 0.452), 0.038, 0.060, "rig-frame", bevel=0.004)
-for outline in upright:
-    sheet("shifter-slot", outline, [], 0.0006, "rig-slot", rig_parts, Matrix.Translation((SHIFT_X, SHIFT_Y - 0.0192, 0)) @ ALONG_Y)
-for z in (0.076, 0.114):
-    for x in (-0.016, 0.016):
-        bolt(at(SHIFT_X + x, SHIFT_Y - 0.0192, z, rx=90), 0.0065)
-for x in (-0.034, 0.034):
-    ear = rounded([(-0.030, -0.052), (0.030, -0.052), (0.044, 0.0), (-0.044, 0.0)], 0.008)
-    sheet("shifter-ear", ear, [slot(0.026, 0.007, 0.0, -0.030)], 0.005, "rig-frame", rig_parts, Matrix.Translation((SHIFT_X + x, SHIFT_Y, 0.462)) @ ALONG_X, 0.0008)
-    for y in (-0.011, 0.011):
-        bolt(at(SHIFT_X + x + math.copysign(0.0025, x), SHIFT_Y + y, 0.430, ry=math.copysign(90, x)), 0.0065)
-holes = [circle(0.0042, x, y) for x in (-0.054, -0.032, 0.032, 0.054) for y in (-0.036, 0.036)]
-holes += [slot(0.036, 0.0065, x, y) for x in (-0.043, 0.043) for y in (-0.016, 0.016)]
-holes += [slot(0.030, 0.0065, 0, y) for y in (-0.040, -0.014, 0.014, 0.040)]
-sheet("shifter-plate", rrect(0.155, 0.110, 0.012), holes, 0.005, "rig-frame", rig_parts, at(SHIFT_X, SHIFT_Y - 0.034, 0.4655, rx=-3), 0.0008)
-
 # ---- the wheel, about its own centre: x away from the driver, z up
-RIM = 0.140
-RIM_STEPS, RIM_SIDES = 120, 20
+# 300 mm ergonomic MOZA ES wheel with thick thumb-contoured perforated leather
+# grip, CNC dark-anodized 3-spoke plate, backlit cool-blue/white face buttons,
+# top RPM LED bar, magnetic aluminum paddle shifters, and continuous zero-gap
+# Quick-Release collar + solid steel motor shaft nested right into base-nose
+RIM = 0.146
+RIM_STEPS, RIM_SIDES = 120, 22
 
 
 def grip(i, a):
     """thumb rests swell the rim beside the spokes, and it's a touch oval"""
     turn = i * 360 / RIM_STEPS
     from_top = min(turn, 360 - turn)
-    swell = math.exp(-(((from_top - 62) / 15) ** 2)) * 0.13 + math.exp(-(((from_top - 104) / 13) ** 2)) * 0.08
-    return (1 + swell) * (1 + 0.045 * math.cos(2 * a))
+    swell = math.exp(-(((from_top - 64) / 14) ** 2)) * 0.16 + math.exp(-(((from_top - 106) / 13) ** 2)) * 0.10
+    return (1 + swell) * (1 + 0.055 * math.cos(2 * a))
 
 
 rim_points = [(0, math.sin(a) * RIM, math.cos(a) * RIM) for a in (i * math.tau / RIM_STEPS for i in range(RIM_STEPS))]
-tube("rim", rim_points, 0.0160, "rig-leather", wheel_parts, RIM_SIDES, True, grip)
-# the 12 o'clock stripe, a touch thicker than the rim
-stripe = [(0, math.sin(a) * RIM, math.cos(a) * RIM) for a in (math.radians(-4.5 + i * 1.5) for i in range(7))]
-tube("stripe", stripe, 0.0166, "rig-white", wheel_parts, RIM_SIDES, shape=lambda i, a: 1 + 0.045 * math.cos(2 * a))
-# the leather's seam: a groove and its cross stitches round the inside
-seam = [(0, math.sin(a) * (RIM - 0.0152), math.cos(a) * (RIM - 0.0152)) for a in (i * math.tau / 96 for i in range(96))]
+tube("rim", rim_points, 0.0168, "rig-leather", wheel_parts, RIM_SIDES, True, grip)
+# the 12 o'clock alignment stripe, crisp white band flush over the leather
+stripe = [(0, math.sin(a) * RIM, math.cos(a) * RIM) for a in (math.radians(-4.8 + i * 1.6) for i in range(7))]
+tube("stripe", stripe, 0.0174, "rig-white", wheel_parts, RIM_SIDES, shape=lambda i, a: 1 + 0.055 * math.cos(2 * a))
+# the leather's inner cross-stitching
 for i in range(150):
     a = (i + 0.5) * math.tau / 150
     from_top = min(math.degrees(a), 360 - math.degrees(a))
     if from_top < 7:
         continue
-    r = RIM - 0.0160 * (1 - 0.045) * (grip(round(i * RIM_STEPS / 150), math.pi / 2) / 0.955) - 0.0003
+    r = RIM - 0.0168 * (1 - 0.055) * (grip(round(i * RIM_STEPS / 150), math.pi / 2) / 0.945) - 0.0003
     add("rim-stitch", box(0.0052, 0.0011, 0.0009), "rig-thread", wheel_parts, Matrix.Rotation(-a, 4, "X") @ at(0, 0, r, rz=28))
 
 
@@ -663,92 +670,114 @@ def panel(name, outline, holes, x, thick, mat, bevel=0.0008):
     return sheet(name, outline, holes, thick, mat, wheel_parts, Matrix.Translation((x, 0, 0)) @ FACING, bevel)
 
 
-# the housing, its bevelled face, and the plate sunk into it
-housing = rounded(mirrored([(0.034, 0.066), (0.066, 0.066), (0.086, 0.052), (0.090, 0.030), (0.078, 0.008), (0.080, -0.022), (0.062, -0.052), (0.030, -0.064)]), 0.010, 5)
-panel("hub", housing, [], 0.000, 0.026, "rig-frame", 0.003)
-recess = rounded(mirrored([(0.030, 0.043), (0.045, 0.036), (0.050, 0.010), (0.046, -0.024), (0.022, -0.040)]), 0.008, 4)
-lip = [(r * 1.07, u * 1.07) for r, u in recess]
-panel("hub-lip", lip, [recess], -0.0138, 0.0018, "rig-frame", 0.0005)
-panel("hub-face", recess, [], -0.0128, 0.0010, "rig-gloss", 0.0002)
+# the housing, its bevelled CNC face, and the dark recessed center plate
+housing = rounded(mirrored([(0.036, 0.068), (0.068, 0.068), (0.089, 0.053), (0.093, 0.030), (0.080, 0.008), (0.082, -0.024), (0.064, -0.054), (0.032, -0.066)]), 0.010, 5)
+panel("hub", housing, [], 0.000, 0.028, "rig-frame", 0.0032)
+recess = rounded(mirrored([(0.031, 0.044), (0.047, 0.037), (0.052, 0.010), (0.048, -0.025), (0.023, -0.042)]), 0.008, 4)
+lip = [(r * 1.075, u * 1.075) for r, u in recess]
+panel("hub-lip", lip, [recess], -0.0148, 0.0020, "rig-bolt", 0.0005)
+panel("hub-face", recess, [], -0.0138, 0.0012, "rig-gloss", 0.0002)
 for side in (-1, 1):
-    # the spokes, with their lightening slot and the bolts to the rim
-    spoke = rounded([(side * 0.070, 0.022), (side * 0.128, 0.030), (side * 0.134, 0.012), (side * 0.133, -0.012), (side * 0.070, -0.022)], 0.004)
-    window_ = rounded([(side * 0.094, 0.013), (side * 0.116, 0.017), (side * 0.118, -0.003), (side * 0.096, -0.008)], 0.004)
-    panel("spoke", spoke, [window_], 0.000, 0.009, "rig-frame", 0.0014)
-    for up in (0.016, -0.004):
-        bolt(at(-0.0045, -side * 0.123, up, ry=-90), 0.0032, wheel_parts, "rig-silver")
-low = rounded(mirrored([(0.022, -0.056), (0.018, -0.090), (0.021, -0.132)]), 0.004)
-panel("spoke-low", low, [slot(0.034, 0.012, 0, -0.094, True)], 0.000, 0.009, "rig-frame", 0.0014)
+    # brushed CNC aluminum spokes with lightening slots bolted flush into the rim
+    spoke = rounded([(side * 0.072, 0.023), (side * 0.135, 0.031), (side * 0.141, 0.013), (side * 0.140, -0.013), (side * 0.072, -0.023)], 0.004)
+    window_ = rounded([(side * 0.097, 0.013), (side * 0.121, 0.018), (side * 0.123, -0.003), (side * 0.099, -0.008)], 0.004)
+    panel("spoke", spoke, [window_], 0.000, 0.010, "rig-frame", 0.0015)
+    for up in (0.017, -0.004):
+        bolt(at(-0.0052, -side * 0.129, up, ry=-90), 0.0034, wheel_parts, "rig-silver")
+low = rounded(mirrored([(0.023, -0.058), (0.019, -0.094), (0.022, -0.139)]), 0.004)
+panel("spoke-low", low, [slot(0.036, 0.013, 0, -0.098, True)], 0.000, 0.010, "rig-frame", 0.0015)
 for side in (-1, 1):
-    bolt(at(-0.0045, side * 0.011, -0.119, ry=-90), 0.0032, wheel_parts, "rig-silver")
+    bolt(at(-0.0052, side * 0.012, -0.126, ry=-90), 0.0034, wheel_parts, "rig-silver")
 
-# the quick release: a knurled collar that pulls back over the shaft
-knurl = [(0.0345 + 0.0009 * (k % 2)) for k in range(72)]
+# ---- solid, zero-gap mechanical coupling: hub flange -> MOZA quick-release
+# collar (knurled anodized black + machined red ring + silver lock collar) ->
+# steel motor output shaft penetrating cleanly inside the wheelbase nose
+add("hub-qr-flange", cylinder(0.0375, 0.016, 40), "rig-frame", wheel_parts, at(0.015, 0, 0, ry=90))
+for k in range(6):
+    a = k * math.tau / 6 + math.pi / 6
+    bolt(Matrix.Rotation(a, 4, "X") @ at(0.022, 0, 0.030, ry=90), 0.0026, wheel_parts, "rig-silver")
+
+knurl = [(0.0360 + 0.0011 * (k % 2)) for k in range(72)]
 bm = bmesh.new()
 rows = []
-for x, share, rough_edge in ((0.012, 0.86, 0), (0.016, 0.98, 0), (0.0165, 1, 1), (0.034, 1, 1), (0.0345, 0.98, 0), (0.038, 0.92, 0), (0.041, 0.92, 0), (0.043, 0.97, 0), (0.060, 0.97, 0), (0.063, 0.90, 0)):
-    rows.append([bm.verts.new((x, (knurl[k] if rough_edge else 0.0345) * share * math.cos(k * math.tau / 72), (knurl[k] if rough_edge else 0.0345) * share * math.sin(k * math.tau / 72))) for k in range(72)])
+for x, share, rough_edge in (
+    (0.020, 0.92, 0),
+    (0.024, 0.98, 0),
+    (0.025, 1.00, 1),
+    (0.054, 1.00, 1),
+    (0.055, 0.98, 0),
+    (0.060, 0.95, 0),
+    (0.062, 0.98, 0),
+    (0.075, 0.98, 0),
+    (0.077, 0.91, 0),
+):
+    rows.append([bm.verts.new((x, (knurl[k] if rough_edge else 0.0360) * share * math.cos(k * math.tau / 72), (knurl[k] if rough_edge else 0.0360) * share * math.sin(k * math.tau / 72))) for k in range(72)])
 for a, b in zip(rows, rows[1:]):
     for k in range(72):
         j = (k + 1) % 72
         bm.faces.new((a[k], a[j], b[j], b[k]))
 bm.faces.new(rows[0])
 bm.faces.new(rows[-1])
-add("quick-release", bm, "rig-silver", wheel_parts)
-add("quick-release-band", ring(0.0348, 0.030, 0.0030, 48), "rig-rubber", wheel_parts, at(0.0520, 0, 0, ry=90))
+add("quick-release", bm, "rig-frame", wheel_parts)
+# machined anodized red release accent ring + brushed silver collar lip
+add("quick-release-red", ring(0.0374, 0.0330, 0.0048, 48), "rig-qr-red", wheel_parts, at(0.0580, 0, 0, ry=90))
+add("quick-release-silver", ring(0.0366, 0.0320, 0.0110, 48), "rig-silver", wheel_parts, at(0.0685, 0, 0, ry=90))
 for k in range(6):
     a = k * math.tau / 6
-    add("quick-release-ball", cylinder(0.0030, 0.002, 10), "rig-bolt", wheel_parts, Matrix.Rotation(a, 4, "X") @ at(0.0465, 0, 0.0335))
+    add("quick-release-ball", cylinder(0.0032, 0.0022, 10), "rig-bolt", wheel_parts, Matrix.Rotation(a, 4, "X") @ at(0.0685, 0, 0.0355))
+# continuous machined steel motor output shaft bridging solidly from inside QR
+# (x = 0.060) deep inside the wheelbase front nose (x = 0.116)
+add("motor-shaft", cylinder(0.0245, 0.058, 36), "rig-silver", wheel_parts, at(0.088, 0, 0, ry=90))
 
 
-def dial(name, r, h, right, up, mat, segments=24, out=0.013, chamfer=0.0008):
+def dial(name, r, h, right, up, mat, segments=24, out=0.014, chamfer=0.0008):
     """a round control on the face, out from it toward the driver"""
     add(name, lathe([(r, 0), (r, h - chamfer), (r - chamfer, h)], segments), mat, wheel_parts, at(-out, -right, up, ry=-90))
 
 
-# round the ring: MOZA, small, the way it's printed on the hub
-add("logo-ring", ring(0.0185, 0.0175, 0.0008, 48), "rig-white", wheel_parts, at(-0.0136, 0, 0.004, ry=90))
-text("logo", "MOZA", 0.0098, 0.0003, "rig-white", wheel_parts, Matrix.Translation((-0.0136, 0, 0.0042)) @ FACING)
+# crisp MOZA badge inside circular ring on center faceplate
+add("logo-ring", ring(0.0205, 0.0192, 0.0010, 48), "rig-white", wheel_parts, at(-0.0147, 0, 0.005, ry=90))
+text("logo", "MOZA", 0.0112, 0.0004, "rig-white", wheel_parts, Matrix.Translation((-0.0147, 0, 0.0052)) @ FACING)
 
 for side in (-1, 1):
-    # the pods in the upper corners: two lit buttons each and a dark one
-    pod = rounded([(side * 0.050, 0.060), (side * 0.068, 0.061), (side * 0.084, 0.049), (side * 0.085, 0.031), (side * 0.070, 0.026), (side * 0.054, 0.042)], 0.006)
-    panel("pod", pod, [], -0.0142, 0.0030, "rig-gloss", 0.0008)
-    for right, up in ((0.0625, 0.0515), (0.0760, 0.0395)):
-        dial("button-ring", 0.0072, 0.0036, side * right, up, "rig-rubber", 24, 0.0154)
-        dial("button-glow", 0.0056, 0.0040, side * right, up, "rig-blue", 24, 0.0154)
-        dial("button", 0.0046, 0.0052, side * right, up, "rig-white", 24, 0.0154, 0.0010)
-    # the rotary with its ridges, and the lit button under it
-    ridges = [((0.0100 + 0.0007 * math.cos(16 * a)) * math.cos(a), (0.0100 + 0.0007 * math.cos(16 * a)) * math.sin(a)) for a in (k * math.tau / 64 for k in range(64))]
-    dial("rotary-ring", 0.0122, 0.0012, side * 0.0640, -0.0100, "rig-gloss", 32)
-    panel("rotary", [(side * 0.0640 + a, -0.0100 + b) for a, b in ridges], [], -0.0195, 0.0120, "rig-rubber", 0.0010)
-    add("rotary-mark", box(0.0006, 0.0012, 0.0060), "rig-white", wheel_parts, at(-0.0258, -side * 0.0640, -0.0062))
-    for right, up, lit in ((0.0540, -0.0330, True), (0.0370, -0.0480, False)):
-        dial("button-ring", 0.0070, 0.0030, side * right, up, "rig-rubber", 24)
+    # upper button pods: iconic MOZA ES cool-blue/white lit cluster matching IMG_5530.jpg
+    pod = rounded([(side * 0.050, 0.062), (side * 0.070, 0.063), (side * 0.087, 0.050), (side * 0.088, 0.028), (side * 0.070, 0.023), (side * 0.054, 0.041)], 0.006)
+    panel("pod", pod, [], -0.0152, 0.0032, "rig-gloss", 0.0008)
+    for right, up in ((0.0625, 0.0525), (0.0775, 0.0410), (0.0705, 0.0295)):
+        dial("button-ring", 0.0068, 0.0036, side * right, up, "rig-rubber", 24, 0.0165)
+        dial("button-glow", 0.0056, 0.0042, side * right, up, "rig-blue", 24, 0.0165)
+        dial("button", 0.0040, 0.0054, side * right, up, "rig-white", 24, 0.0165, 0.0009)
+    # textured rotary thumb encoder with silver accent bezel + lower lit buttons
+    ridges = [((0.0104 + 0.0008 * math.cos(16 * a)) * math.cos(a), (0.0104 + 0.0008 * math.cos(16 * a)) * math.sin(a)) for a in (k * math.tau / 64 for k in range(64))]
+    dial("rotary-ring", 0.0128, 0.0016, side * 0.0655, -0.0105, "rig-silver", 32)
+    panel("rotary", [(side * 0.0655 + a, -0.0105 + b) for a, b in ridges], [], -0.0205, 0.0125, "rig-rubber", 0.0010)
+    add("rotary-mark", box(0.0006, 0.0012, 0.0062), "rig-white", wheel_parts, at(-0.0270, -side * 0.0655, -0.0065))
+    for right, up, lit in ((0.0550, -0.0345, True), (0.0380, -0.0495, True)):
+        dial("button-ring", 0.0070, 0.0032, side * right, up, "rig-rubber", 24)
         if lit:
-            dial("button-glow", 0.0054, 0.0034, side * right, up, "rig-blue", 24)
-        dial("button", 0.0044, 0.0046, side * right, up, "rig-white" if lit else "rig-bolt", 24, chamfer=0.0010)
-    for up in (0.0580, -0.0560):
-        bolt(at(-0.013, -side * 0.0350, up, ry=-90), 0.0026, wheel_parts)
-    # the shift paddles behind the spokes: a carbon blade on its hinge block
-    paddle = rounded([(side * 0.056, 0.030), (side * 0.082, 0.050), (side * 0.108, 0.056), (side * 0.114, 0.036), (side * 0.108, -0.014), (side * 0.092, -0.024), (side * 0.060, -0.012)], 0.007)
-    bend = Matrix.Translation((0.023, 0, 0)) @ Matrix.Rotation(math.radians(side * 5), 4, "Z") @ FACING
-    sheet("paddle", paddle, [slot(0.026, 0.006, side * 0.084, 0.012, True)], 0.0026, "rig-silver", wheel_parts, bend, 0.0006)
-    add("paddle-hinge", box(0.012, 0.018, 0.034, 0.002, 2), "rig-frame", wheel_parts, at(0.018, -side * 0.054, 0.006))
+            dial("button-glow", 0.0056, 0.0038, side * right, up, "rig-blue", 24)
+        dial("button", 0.0042, 0.0050, side * right, up, "rig-white" if lit else "rig-bolt", 24, chamfer=0.0010)
+    for up in (0.0595, -0.0575):
+        bolt(at(-0.014, -side * 0.0355, up, ry=-90), 0.0026, wheel_parts, "rig-silver")
+    # anodized aluminum magnetic paddle shifters mounted flush to hub back
+    paddle = rounded([(side * 0.056, 0.032), (side * 0.085, 0.053), (side * 0.112, 0.058), (side * 0.118, 0.037), (side * 0.112, -0.015), (side * 0.095, -0.026), (side * 0.060, -0.013)], 0.007)
+    bend = Matrix.Translation((0.024, 0, 0)) @ Matrix.Rotation(math.radians(side * 5), 4, "Z") @ FACING
+    sheet("paddle", paddle, [slot(0.028, 0.0065, side * 0.087, 0.013, True)], 0.0028, "rig-silver", wheel_parts, bend, 0.0006)
+    add("paddle-hinge", box(0.015, 0.020, 0.036, 0.002, 2), "rig-frame", wheel_parts, at(0.0185, -side * 0.055, 0.006))
     for up in (0.016, -0.004):
-        bolt(at(0.0245, -side * 0.066, up, ry=90), 0.0030, wheel_parts)
+        bolt(at(0.0265, -side * 0.068, up, ry=90), 0.0030, wheel_parts, "rig-silver")
 # the d-pad, a cross in a dish, low in the middle
-dial("dpad-dish", 0.0105, 0.0010, 0, -0.0315, "rig-rubber", 32)
-cross = [(0.0028, 0.0085), (-0.0028, 0.0085), (-0.0028, 0.0028), (-0.0085, 0.0028), (-0.0085, -0.0028), (-0.0028, -0.0028), (-0.0028, -0.0085), (0.0028, -0.0085), (0.0028, -0.0028), (0.0085, -0.0028), (0.0085, 0.0028), (0.0028, 0.0028)]
-panel("dpad", [(a, b - 0.0315) for a, b in rounded(cross, 0.0008, 2)], [], -0.0155, 0.0036, "rig-bolt", 0.0007)
-# the rev lights: ten in a curved black strip along the top edge
-strip = [(math.sin(a) * r, math.cos(a) * r - 0.050) for r, angles in ((0.1085, range(-25, 26, 5)), (0.0985, range(25, -26, -5))) for a in (math.radians(d) for d in angles)]
-panel("rev-strip", rounded(strip, 0.002, 2), [], -0.0138, 0.0022, "rig-gloss", 0.0005)
+dial("dpad-dish", 0.0108, 0.0012, 0, -0.0325, "rig-rubber", 32)
+cross = [(0.0029, 0.0088), (-0.0029, 0.0088), (-0.0029, 0.0029), (-0.0088, 0.0029), (-0.0088, -0.0029), (-0.0029, -0.0029), (-0.0029, -0.0088), (0.0029, -0.0088), (0.0029, -0.0029), (0.0088, -0.0029), (0.0088, 0.0029), (0.0029, 0.0029)]
+panel("dpad", [(a, b - 0.0325) for a, b in rounded(cross, 0.0008, 2)], [], -0.0165, 0.0038, "rig-bolt", 0.0007)
+# the rev lights: ten crisp segments in a curved black strip along the top edge
+strip = [(math.sin(a) * r, math.cos(a) * r - 0.050) for r, angles in ((0.1115, range(-25, 26, 5)), (0.1005, range(25, -26, -5))) for a in (math.radians(d) for d in angles)]
+panel("rev-strip", rounded(strip, 0.002, 2), [], -0.0148, 0.0024, "rig-gloss", 0.0005)
 for i in range(10):
     a = math.radians(-20.7 + i * 4.6)
-    right, up = math.sin(a) * 0.1035, math.cos(a) * 0.1035 - 0.050
-    lamp = rrect(0.0056, 0.0036, 0.0012, n=2)
-    sheet("rev", lamp, [], 0.0010, "rig-blue", wheel_parts, Matrix.Translation((-0.0151, 0, 0)) @ FACING @ Matrix.Translation((right, up, 0)) @ Matrix.Rotation(-a, 4, "Z"))
+    right, up = math.sin(a) * 0.1060, math.cos(a) * 0.1060 - 0.050
+    lamp = rrect(0.0058, 0.0038, 0.0012, n=2)
+    sheet("rev", lamp, [], 0.0012, "rig-blue", wheel_parts, Matrix.Translation((-0.0162, 0, 0)) @ FACING @ Matrix.Translation((right, up, 0)) @ Matrix.Rotation(-a, 4, "Z"))
 
 # ---- pedals: two slotted cross plates, the heel plate and two sr-p lites
 deck_z = RAIL_Z1 + 0.003
@@ -823,25 +852,26 @@ for y in (-0.115, 0.085):
 # the pedals' lead, back under the deck to the rail
 tube("pedal-lead", through([(0.500, -0.090, deck_z + 0.012), (0.470, -0.130, deck_z + 0.007), (0.500, -0.185, deck_z + 0.006), (0.545, -0.215, deck_z + 0.004), (0.560, -0.228, deck_z - 0.010)], 24), 0.0022, "rig-rubber", sides=6)
 
-# ---- seat: one closed section swept from the top of the head rest down the
-# back and out along the cushion. each station: x, z, half width, how far the
-# bolsters stand up, how thick the middle is
+# ---- seat: one closed section swept from the top of the winged halo head rest
+# down the back and out along the cushion. matching IMG_5530.jpg: deep forward-
+# wrapping halo head ears, bold shoulder flare, matte alcantara front + satin
+# composite rear shell. each station: x, z, half width, bolster height, thickness
 STATIONS = [
-    (-0.640, 1.214, 0.168, 0.030, 0.012),
-    (-0.634, 1.172, 0.204, 0.165, 0.046),
-    (-0.612, 1.090, 0.212, 0.225, 0.054),
-    (-0.586, 1.000, 0.182, 0.160, 0.052),
-    (-0.556, 0.905, 0.206, 0.118, 0.050),
-    (-0.514, 0.800, 0.236, 0.165, 0.050),
-    (-0.464, 0.680, 0.224, 0.185, 0.054),
-    (-0.406, 0.555, 0.200, 0.140, 0.056),
-    (-0.346, 0.440, 0.204, 0.125, 0.060),
-    (-0.268, 0.345, 0.216, 0.160, 0.066),
-    (-0.160, 0.296, 0.224, 0.212, 0.072),
-    (-0.045, 0.300, 0.230, 0.238, 0.080),
-    (0.060, 0.326, 0.232, 0.232, 0.085),
-    (0.128, 0.340, 0.228, 0.185, 0.082),
-    (0.168, 0.330, 0.216, 0.085, 0.064),
+    (-0.642, 1.224, 0.178, 0.042, 0.014),
+    (-0.635, 1.180, 0.218, 0.195, 0.048),
+    (-0.612, 1.095, 0.226, 0.248, 0.056),
+    (-0.586, 0.998, 0.186, 0.168, 0.054),
+    (-0.556, 0.902, 0.214, 0.128, 0.052),
+    (-0.514, 0.798, 0.244, 0.176, 0.052),
+    (-0.464, 0.678, 0.228, 0.192, 0.055),
+    (-0.406, 0.554, 0.202, 0.146, 0.057),
+    (-0.346, 0.440, 0.206, 0.132, 0.060),
+    (-0.268, 0.345, 0.218, 0.166, 0.066),
+    (-0.160, 0.296, 0.226, 0.216, 0.072),
+    (-0.045, 0.300, 0.232, 0.242, 0.080),
+    (0.060, 0.326, 0.234, 0.235, 0.085),
+    (0.128, 0.340, 0.228, 0.188, 0.082),
+    (0.168, 0.330, 0.216, 0.088, 0.064),
     (0.182, 0.302, 0.198, 0.008, 0.032),
 ]
 # half the section, from the middle of the seat round to the middle of the
@@ -930,7 +960,7 @@ for i, (a, b) in enumerate(zip(rows, rows[1:])):
 for row in (rows[0], rows[-1]):
     bm.faces.new(row)
 seat = add("seat", bm, "rig-fabric", rig_parts, None, 80)
-seat.data.materials.append(material("rig-gloss"))
+seat.data.materials.append(material("rig-shell"))
 for poly, is_shell in zip(seat.data.polygons, shell):
     poly.material_index = 1 if is_shell else 0
 
@@ -962,20 +992,20 @@ def sleeve(outline, levels, matrix):
         for k in range(len(outline)):
             j = (k + 1) % len(outline)
             bm.faces.new((a[k], a[j], b[j], b[k]))
-    trim = add("hole-trim", bm, "rig-gloss", rig_parts, matrix)
+    trim = add("hole-trim", bm, "rig-shell", rig_parts, matrix)
     centre = matrix @ Vector((middle.x, middle.y, (levels[0][1] + levels[1][1]) / 2))
     first = trim.data.polygons[0]
     if first.normal.dot(centre - first.center) < 0:
         trim.data.flip_normals()
 
 
-# the harness openings, cut through the back under the head wings, with trim
-HOLE_T = 3.42
+# the harness openings, tall bevelled trapezoids under the head wings matching IMG_5530.jpg
+HOLE_T = 3.40
 hole_origin, hole_out, _, _, hole_depth = seat_frame(HOLE_T)
 hole_turn = Matrix((Vector((0, 1, 0)), hole_out.cross(Vector((0, 1, 0))), hole_out)).transposed().to_4x4()
 for side in (-1, 1):
     # upright inside, slanted outside, like the real ones
-    outline = [(side * r, u) for r, u in ((0.036, -0.048), (0.108, -0.040), (0.112, -0.028), (0.082, 0.050), (0.070, 0.056), (0.046, 0.056), (0.036, 0.046))]
+    outline = [(side * r, u) for r, u in ((0.036, -0.056), (0.114, -0.046), (0.118, -0.032), (0.086, 0.058), (0.072, 0.064), (0.046, 0.064), (0.036, 0.052))]
     hole = Matrix.Translation(hole_origin) @ hole_turn
     if (hole.to_3x3() @ Vector((0, 1, 0))).z < 0:
         outline = [(r, -u) for r, u in outline]
@@ -1097,7 +1127,7 @@ badge_t = 4.7
 p, out, _, _, depth = seat_frame(badge_t)
 face = Matrix((Vector((0, 1, 0)), out.cross(Vector((0, 1, 0))), out)).transposed().to_4x4()
 oval = [(0.030 * math.cos(a), 0.021 * math.sin(a)) for a in (k * math.tau / 36 for k in range(36))]
-sheet("badge", oval, [], 0.004, "rig-gloss", rig_parts, Matrix.Translation(p - out * (depth + 0.0012)) @ face, 0.0012)
+sheet("badge", oval, [], 0.004, "rig-shell", rig_parts, Matrix.Translation(p - out * (depth + 0.0012)) @ face, 0.0012)
 
 # ---- slotted side brackets, the mounts on the rails and the slider bar
 for side in (-1, 1):
@@ -1195,14 +1225,11 @@ if preview:
     scene.cycles.samples = 32
     scene.render.resolution_x, scene.render.resolution_y = 960, 720
     for name, position, focal, fov in (
-        ("side", (-0.75, -2.3, 1.5), (-0.02, 0, 0.55), 38),
-        ("front", (2.0, -0.95, 1.55), (0, 0, 0.55), 38),
-        ("rear", (-1.75, -1.35, 1.6), (0, 0, 0.55), 38),
-        ("seated", (-0.36, 0, 1.08), (0.6, 0, 0.80), 75),
-        ("wheel", (-0.30, -0.12, 1.0), (0.2, 0, 0.80), 45),
-        ("pedals", (0.95, -0.55, 0.75), (0.5, 0, 0.2), 45),
-        ("base", (0.80, -0.45, 1.02), (0.26, 0, 0.74), 34),
-        ("seat", (0.75, -0.75, 1.15), (-0.28, 0, 0.62), 46),
+        ("side", (-0.15, -2.25, 1.05), (0.0, 0, 0.56), 36),
+        ("rear34", (-1.55, -1.45, 1.45), (-0.05, 0, 0.60), 38),
+        ("seated", (-0.33, 0, 1.08), (0.6, 0, 0.88), 62),
+        ("wheel-closeup", (0.02, -0.52, 0.94), (0.19, 0, 0.80), 36),
+        ("wheel-front", (-0.36, -0.14, 0.96), (0.18, 0, 0.80), 42),
     ):
         eye.location = position
         eye.rotation_euler = (Vector(focal) - Vector(position)).to_track_quat("-Z", "Y").to_euler()

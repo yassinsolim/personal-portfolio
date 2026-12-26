@@ -7,13 +7,14 @@ import { CameraKey } from '../Camera/Camera';
 import { getInviteLobbyCode } from '../Racing/Multiplayer/invite';
 import { readStartTrack } from '../Racing/Track/startTrack';
 import type RaceManager from '../Racing/RaceManager';
-import type { RevealPlate } from '../Racing/Visuals/RaceReveal';
+import { VR_REVEAL_SECONDS, type RevealPlate } from '../Racing/Visuals/RaceReveal';
 import { copyCarLook, finishOf, paintMaterialsOf } from '../Racing/Garage/carLook';
 import { dressRoomCarAtStart } from '../sources';
 import { reportStage } from '../Utils/loadStages';
 import { HYBRID } from '../UI/loaders/hybridConfig';
 import { prefersReducedMotion } from '../UI/loaders/variant';
 import { opensLobbyChoice } from './soloLaunch';
+import VrVisorOverlay from './VrVisorOverlay';
 
 // click the car in the room: it rocks on its springs and the camera swings
 // round behind it, landing exactly where the race camera will start, with its
@@ -25,14 +26,32 @@ import { opensLobbyChoice } from './soloLaunch';
 // from the tyres outward, exactly where the ring comes out of the haze under
 // it. any key or click skips, prefers-reduced-motion gets a short cross-fade
 //
-// click the sim rig instead and the camera sits down in it first (SitIn),
-// then swings from its seat into the car's, and the race starts in the cockpit
-// view. the handoff is the same one
+// click the sim rig instead and the camera sits down in the bucket seat
+// (0.00 -> 0.80 s), lifts the Meta Quest 3 onto the driver's face with a
+// binocular visor boot pulse (0.80 -> 1.50 s), and materializes the first-
+// person cockpit & Nordschleife around you behind an expanding cyan
+// holographic scan-grid dome & ground scan-ring (1.50 -> 2.75 s)
 const FLY_SECONDS = 1.9;
 const SIT_SECONDS = 0.95;
+const VR_SIT_SECONDS = 0.80;
+const VR_LIFT_SECONDS = 0.70;
+const VR_LIFT_NEAR = 25;
 const SIT_EASE = BezierEasing(0.4, 0, 0.15, 1);
 // slow to leave, long soft landing behind the car
 const FLY_EASE = BezierEasing(0.45, 0, 0.12, 1);
+
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+};
+
+export type VrTransitionPhase = 'idle' | 'sit' | 'quest3' | 'materialize';
+
+type VrLift = {
+    seconds: number;
+    started: number;
+    resolve: () => void;
+};
 // how long the camera waits behind the car for the race programs at most
 const COMPILE_WAIT_MS = 2500;
 const JOIN_WAIT_MS = 4000;
@@ -121,10 +140,15 @@ export default class RaceTransition {
     groundMaterial: THREE.ShaderMaterial;
     groundCarMaterial: THREE.ShaderMaterial;
     groundOutlineMaterial: THREE.ShaderMaterial;
+    vrVisor: VrVisorOverlay;
+    vrPhase: VrTransitionPhase = 'idle';
     private flight: Flight | null;
     private sitting: SitIn | null = null;
+    private vrLift: VrLift | null = null;
     // sat in the rig for this start
     private seated = false;
+    private vrMode = false;
+    private savedNear: number | null = null;
     private streaming = false;
     private joining = false;
     private tickActions: Array<() => void> = [];
@@ -163,6 +187,7 @@ export default class RaceTransition {
         this.hoverTarget = null;
         this.plate = null;
         this.flight = null;
+        this.vrVisor = new VrVisorOverlay();
         this.lookMatrix = new THREE.Matrix4();
         this.groundMaterial = this.createGroundMaterial();
         this.groundCarMaterial = this.createGroundMaterial(1);
@@ -187,10 +212,12 @@ export default class RaceTransition {
                 return;
             }
             if (!this.racing) {
+                this.resetVrEffects();
                 void this.dressRoomCar();
                 return;
             }
             this.racing = false;
+            this.resetVrEffects();
             const hold = this.returnHold;
             this.returnHold = 0;
             this.returning = this.returnHome(hold);
@@ -383,6 +410,11 @@ export default class RaceTransition {
         const baseY = car.position.y;
         const seat = options?.seat;
         this.seated = Boolean(seat);
+        this.vrMode = Boolean(seat && !this.toGarage);
+        if (this.vrMode && seat) {
+            await this.runVrSequence(seat, car, baseY, options?.view ?? 'cockpit', reduced);
+            return;
+        }
         if (seat) {
             // only the download runs next to the glide: the build holds up
             // frames, and a seated driver doesn't mind the wait
@@ -492,6 +524,7 @@ export default class RaceTransition {
     // the race world's uploads streamed while it flies, one-off actions
     tick() {
         this.sitStep();
+        this.vrLiftStep();
         this.flyStep();
         // from a few frames in, so the camera starts off clean
         const flight = this.flight;
@@ -501,6 +534,225 @@ export default class RaceTransition {
         const actions = this.tickActions;
         this.tickActions = [];
         actions.forEach((action) => action());
+    }
+
+    // 3-phase Ready Player One Meta Quest 3 VR race-entry sequence (~2.75 s):
+    // Phase 1 (0.00 -> 0.80 s): sit smoothly into the racing bucket seat
+    // Phase 2 (0.80 -> 1.50 s): lift Meta Quest 3 onto eyes + binocular boot pulse
+    // Phase 3 (1.50 -> 2.75 s): expanding holographic scan-grid dome & ground
+    //         scan-ring materialize the Nordschleife & first-person cockpit
+    async runVrSequence(
+        seat: Seat,
+        car: THREE.Object3D,
+        baseY: number,
+        view: string,
+        reduced: boolean
+    ) {
+        const camera = this.application.camera;
+        // Phase 1: sit smoothly into the bucket seat while race downloads in background
+        this.vrPhase = 'sit';
+        mark('vr-sit');
+        void this.application.world.loadRace().catch(() => undefined);
+        await this.sit(seat, reduced, VR_SIT_SECONDS);
+        if (!this.busy) return;
+
+        // Phase 2: lift Meta Quest 3 onto face + engage binocular VR boot visor
+        if (!reduced && !this.skipped) {
+            this.vrPhase = 'quest3';
+            mark('vr-quest3');
+            await this.runQuest3Lift();
+            if (!this.busy) return;
+        }
+
+        // build/fetch race manager while the glowing Quest 3 optical visor holds
+        let manager: RaceManager;
+        try {
+            manager = await this.application.world.ensureRaceManager();
+        } catch {
+            this.abort();
+            return;
+        }
+        await nextFrame();
+        if (!this.busy) return;
+
+        const invite = getInviteLobbyCode();
+        manager.startTrack = !invite && readStartTrack() === 'drift' ? 'drift' : null;
+        manager.chaseCamera.setEntryView(view);
+        camera.currentKeyframe = undefined;
+        camera.targetKeyframe = undefined;
+        camera.externalControl = () => this.tick();
+
+        if (this.skipped) {
+            this.resetVrEffects(manager);
+            await this.skipToRace(manager, invite);
+            return;
+        }
+
+        const software = manager.visuals.software;
+        const warm = software ? Promise.resolve() : manager.visuals.prewarm(camera.instance);
+        if (invite) await this.joinFirst(manager, invite);
+        else await manager.multiplayer.setSoloMode(this.playerName(), manager.vehicle.currentCarId);
+        const target = await this.raceStart(manager, car, baseY);
+        if (!this.busy) return;
+        if (!target || this.skipped) {
+            this.resetVrEffects(manager);
+            await this.skipToRace(manager, invite);
+            return;
+        }
+
+        await Promise.race([
+            warm.then(() => manager.visuals.prewarm(camera.instance)),
+            this.until(() => false, software ? 60000 : COMPILE_WAIT_MS),
+        ]);
+        if (!this.busy) return;
+        if (this.skipped) {
+            this.resetVrEffects(manager);
+            await this.skipToRace(manager, invite);
+            return;
+        }
+
+        // Phase 3 handoff: capture seated view snapshot, restore camera near before
+        // RaceChaseCamera records defaultNear, enter cockpit race mode under visor
+        const reveal = manager.visuals.reveal;
+        await this.inTick(() => {
+            this.vrPhase = 'materialize';
+            mark('handoff');
+            this.restoreNear();
+            this.application.renderer.matchScenePixelRatio(manager.visuals.maxPixelRatio());
+            const simRig = this.application.world.simRig;
+            if (simRig?.quest3) simRig.quest3.visible = false;
+            this.plate = this.captureVrPlate();
+            if (reduced) {
+                reveal.arm(target.center, target.base, this.plate, false);
+            } else {
+                reveal.armVr(target.center, target.base, this.plate);
+                manager.visuals.vrScanDome.start(
+                    target.center,
+                    target.base,
+                    target.race.position,
+                    target.race.look
+                );
+            }
+            manager.transitionHold = true;
+            this.keepRoomGrain(true);
+            manager.enterRaceMode();
+            // room is hidden now: put Quest 3 back on its tray for exit
+            simRig?.resetQuest3();
+        });
+        if (!this.busy) return;
+
+        await this.smoothFrames(true, software ? 20000 : 800);
+        if (this.skipped || !this.busy) {
+            this.finish(manager);
+            return;
+        }
+
+        mark('reveal');
+        reveal.start();
+        await this.until(() => reveal.done, 10000, () => {
+            this.keepRoomGrain(true, reveal.roomGrain);
+            if (reduced) return;
+            const p = Math.min(1, Math.max(0, reveal.time / VR_REVEAL_SECONDS));
+            manager.visuals.vrScanDome.update(p, reveal.time);
+            this.vrVisor.setState({
+                active: true,
+                bootPulse: 1 - smoothstep(0.0, 0.24, p),
+                widen: smoothstep(0.66, 1.0, p),
+                seal: 1 - smoothstep(0.68, 1.0, p),
+                hudOpacity: 0.92 * (1 - smoothstep(0.60, 0.90, p)),
+                progress: Math.min(1, 0.08 + p * 0.92),
+                status: p < 0.72 ? 'SPATIAL MESH SYNC' : 'NORDSCHLEIFE · LIVE',
+            });
+        });
+        this.finish(manager);
+    }
+
+    runQuest3Lift() {
+        const camera = this.application.camera;
+        const instance = camera.instance;
+        if (this.savedNear === null) {
+            this.savedNear = instance.near;
+            instance.near = VR_LIFT_NEAR;
+            instance.updateProjectionMatrix();
+        }
+        return new Promise<void>((resolve) => {
+            this.vrLift = {
+                seconds: VR_LIFT_SECONDS,
+                started: performance.now(),
+                resolve,
+            };
+            camera.externalControl = () => this.tick();
+        });
+    }
+
+    vrLiftStep() {
+        const lift = this.vrLift;
+        if (!lift) return;
+        const elapsed = (performance.now() - lift.started) / 1000;
+        const u = this.skipped || elapsed >= lift.seconds ? 1 : Math.max(0, elapsed / lift.seconds);
+        const instance = this.application.camera.instance;
+        this.application.world.simRig?.setQuest3Lift(u, instance);
+
+        // engage binocular Quest 3 lens rim + cyan-white optical boot pulse as
+        // the facial gasket reaches the viewport
+        if (!this.skipped && u >= 0.52) {
+            const seal = smoothstep(0.52, 0.94, u);
+            const bootPulse = smoothstep(0.66, 0.98, u);
+            const hudOpacity = smoothstep(0.74, 1.0, u) * 0.9;
+            this.vrVisor.setState({
+                active: true,
+                seal,
+                bootPulse,
+                hudOpacity,
+                widen: 0,
+                progress: 0.08 * smoothstep(0.70, 1.0, u),
+                status: 'VR LINK · CALIBRATING',
+            });
+        }
+        if (u < 1) return;
+        this.vrLift = null;
+        lift.resolve();
+    }
+
+    captureVrPlate() {
+        const renderer = this.application.renderer.instance;
+        const scene = this.application.scene;
+        const camera = this.application.camera.instance;
+        const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+        const color = new THREE.FramebufferTexture(size.x, size.y);
+        color.minFilter = THREE.LinearFilter;
+        color.magFilter = THREE.LinearFilter;
+        renderer.copyFramebufferToTexture(color);
+        return {
+            color,
+            ground: color,
+            dispose: () => {
+                color.dispose();
+            },
+        };
+    }
+
+    restoreNear() {
+        if (this.savedNear === null) return;
+        const instance = this.application?.camera?.instance;
+        if (instance) {
+            instance.near = this.savedNear;
+            instance.updateProjectionMatrix();
+        }
+        this.savedNear = null;
+    }
+
+    resetVrEffects(manager?: RaceManager | null) {
+        this.vrLift = null;
+        this.vrPhase = 'idle';
+        this.vrMode = false;
+        this.vrVisor?.hide();
+        this.restoreNear();
+        const mgr = manager ?? this.application?.world?.raceManager;
+        mgr?.visuals?.vrScanDome?.hide();
+        this.application?.world?.simRig?.resetQuest3?.();
     }
 
     // runs action inside the next frame, before it draws
@@ -552,7 +804,7 @@ export default class RaceTransition {
     // the camera glides into a seat with its eyes on where it will look. it
     // comes in over the back of it, level first and then down, so it never
     // cuts through the headrest
-    sit(seat: Seat, reduced: boolean) {
+    sit(seat: Seat, reduced: boolean, seconds = SIT_SECONDS) {
         const camera = this.application.camera;
         const instance = camera.instance;
         // a camera move still on its way would keep writing the pose
@@ -565,7 +817,7 @@ export default class RaceTransition {
                 position: instance.position.clone(),
                 from: instance.quaternion.clone(),
                 fov: instance.fov,
-                seconds: reduced ? 0 : SIT_SECONDS,
+                seconds: reduced ? 0 : seconds,
                 started: performance.now(),
                 resolve,
             };
@@ -1098,13 +1350,16 @@ export default class RaceTransition {
         TWEEN.removeAll();
         UIEventBus.dispatch('race:transitionSkip', {});
         this.sitStep();
+        this.vrLiftStep();
         this.flyStep();
+        this.resetVrEffects();
         this.application.world.raceManager?.visuals.reveal.finish();
     }
 
     // undoes start() when the race never loaded, before anything moved, or
     // gets back up out of the rig
     abort() {
+        this.resetVrEffects();
         if (this.seated) {
             this.seated = false;
             const camera = this.application.camera;
@@ -1224,6 +1479,7 @@ export default class RaceTransition {
         mark('done');
         this.flight = null;
         this.tickActions = [];
+        this.resetVrEffects(manager);
         // the room is hidden now, it gets its own car look back
         this.applyRespray(0);
         this.respray = null;

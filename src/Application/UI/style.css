@@ -5500,3 +5500,177 @@ body.race-transition #ui-app > :not(.race-lobby-choice):not(.garage-fade) {
         animation: none;
     }
 }
+
+/* Meta Quest 3 binocular VR visor overlay (Ready Player One sim-rig entry) */
+.vr-visor-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    contain: strict;
+}
+
+.vr-visor-rim {
+    position: absolute;
+    inset: -2%;
+    width: 104%;
+    height: 104%;
+    transform-origin: center center;
+    will-change: transform, opacity;
+}
+
+.vr-visor-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.vr-visor-pulse {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transform-origin: center center;
+    will-change: transform, opacity;
+    background:
+        radial-gradient(
+            ellipse 54% 38% at 50% 50%,
+            rgba(225, 250, 255, 0.92) 0%,
+            rgba(104, 218, 255, 0.56) 28%,
+            rgba(24, 128, 215, 0.16) 58%,
+            rgba(4, 10, 18, 0) 84%
+        ),
+        linear-gradient(
+            180deg,
+            rgba(8, 22, 38, 0) 44%,
+            rgba(165, 240, 255, 0.42) 50%,
+            rgba(8, 22, 38, 0) 56%
+        );
+}
+
+.vr-visor-hud {
+    position: absolute;
+    inset: clamp(22px, 4.4vh, 52px) clamp(28px, 5.2vw, 76px);
+    opacity: 0;
+    transform-origin: center center;
+    will-change: transform, opacity;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    color: rgba(186, 240, 255, 0.88);
+    text-shadow: 0 0 12px rgba(72, 206, 255, 0.55);
+}
+
+.vr-corner {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-color: rgba(142, 232, 255, 0.62);
+    border-style: solid;
+    border-width: 0;
+}
+
+.vr-tl {
+    top: 0;
+    left: 0;
+    border-top-width: 1.5px;
+    border-left-width: 1.5px;
+}
+
+.vr-tr {
+    top: 0;
+    right: 0;
+    border-top-width: 1.5px;
+    border-right-width: 1.5px;
+}
+
+.vr-bl {
+    bottom: 0;
+    left: 0;
+    border-bottom-width: 1.5px;
+    border-left-width: 1.5px;
+}
+
+.vr-br {
+    bottom: 0;
+    right: 0;
+    border-bottom-width: 1.5px;
+    border-right-width: 1.5px;
+}
+
+.vr-meta {
+    position: absolute;
+    top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+}
+
+.vr-meta-left {
+    left: 14px;
+}
+
+.vr-meta-right {
+    right: 14px;
+    color: rgba(178, 232, 255, 0.72);
+}
+
+.vr-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #80ebff;
+    box-shadow: 0 0 8px #54d8ff;
+}
+
+.vr-sync {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.vr-sync-label {
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    color: rgba(178, 236, 255, 0.78);
+    text-transform: uppercase;
+}
+
+.vr-sync-track {
+    width: min(210px, 42vw);
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(120, 220, 255, 0.18);
+    overflow: hidden;
+}
+
+.vr-sync-fill {
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    transform: scaleX(0.05);
+    background: linear-gradient(90deg, #3ac4ff 0%, #c8f6ff 100%);
+    box-shadow: 0 0 10px rgba(102, 225, 255, 0.85);
+    will-change: transform;
+}
+
+@media (max-width: 719px) {
+    .vr-visor-hud {
+        inset: 14px 16px;
+    }
+
+    .vr-meta {
+        font-size: 9px;
+        letter-spacing: 0.12em;
+    }
+}
+

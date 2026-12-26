@@ -29,6 +29,7 @@ import SkidMarks from '../Effects/SkidMarks';
 import { useCheapMaterials } from './cheapMaterials';
 import { applyRevealTo, applySkyReveal } from './reveal';
 import RaceReveal from './RaceReveal';
+import VrScanDome from './VrScanDome';
 import { afterFrame, drain, slice, type Steps } from '../slicing';
 import { readGraphicsOff, withGraphicsOff, type GraphicsOption } from './graphicsOptions';
 
@@ -135,6 +136,7 @@ export default class RaceVisuals {
     } | null;
     raceRoot: THREE.Object3D;
     reveal: RaceReveal;
+    vrScanDome: VrScanDome;
     prewarming: Promise<void> | null = null;
     private prewarmKey = '';
     // post chain and sun shadow states whose programs are compiled, and the
@@ -264,6 +266,7 @@ export default class RaceVisuals {
         // of uniforms in every race world material, so whatever else lands
         // in the race root joins in (prepareReveal catches late additions)
         this.reveal = new RaceReveal(this.atmosphere.fog.color, EXPOSURE);
+        this.vrScanDome = new VrScanDome(parent);
         this.revealBackground = new THREE.Color();
         applyRevealTo(parent, this.reveal.uniforms);
         applySkyReveal(this.atmosphere.sky.material, this.reveal.skyHaze, this.reveal.sky);
@@ -802,9 +805,12 @@ export default class RaceVisuals {
                 if (!inBatch) object.material = null;
             });
             let pending: Promise<unknown>;
+            const vrWasVisible = this.vrScanDome.root.visible;
+            this.vrScanDome.root.visible = true;
             try {
                 pending = this.inRaceState((stage) => gl.compileAsync(this.raceRoot, camera, stage), state);
             } finally {
+                this.vrScanDome.root.visible = vrWasVisible;
                 drawn.forEach((object, k) => (object.material = kept[k]));
             }
             await pending;
@@ -913,6 +919,7 @@ export default class RaceVisuals {
         if (!this.active) return;
         this.active = false;
         this.reveal.finish();
+        this.vrScanDome.hide();
         document.body.classList.remove('race-lite');
         const renderer = this.application.renderer;
         renderer.setSceneRenderer(null, null);

@@ -19,3 +19,12 @@ export const rigPoint = (x: number, y: number, z: number) =>
 export const RIG_EYE = rigPoint(-0.33, 1.08, 0);
 export const RIG_LOOK = rigPoint(0.6, 0.88, 0);
 export const RIG_FOV = 60;
+
+// Meta Quest 3 resting cleanly on the compact rubberized tray atop the right
+// wheel-deck upright (in rig metres: x forward, y up, z driver's right).
+// angled toward both the wide room view and the seated driver, clear of the
+// MOZA wheel, base and posts
+export const QUEST3_REST_LOCAL = new THREE.Vector3(0.312, 0.7625, 0.268);
+export const QUEST3_REST_YAW = -0.85;
+// eye-box center between the dual pancake lenses inside quest3.glb (metres)
+export const QUEST3_EYE_OFFSET = new THREE.Vector3(0, 0.050, -0.022);

@@ -92,6 +92,12 @@ const extraModels = [
         lengthMeters: 1.02,
         simplifyAll: false,
     },
+    {
+        id: 'quest3',
+        modelPath: 'models/Props/quest3.glb',
+        lengthMeters: 0.26,
+        simplifyAll: false,
+    },
 ];
 
 const args = process.argv.slice(2);
