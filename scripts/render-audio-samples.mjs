@@ -24,6 +24,7 @@ const ALL_CARS = [
     'bmw-e92-m3',
     'amg-c63-507',
     'amg-c63s-coupe',
+    'amg-c43-coupe',
     'bmw-f82-m4',
     'bmw-f90-m5-competition',
     'bmw-m8-competition-coupe',

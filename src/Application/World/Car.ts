@@ -26,6 +26,7 @@ const BMW_M8_COMPETITION_COUPE_ID = 'bmw-m8-competition-coupe';
 const MERCEDES_GT63S_EDITION_ONE_ID = 'mercedes-gt63s-edition-one';
 const KEEP_EXPORT_MATERIALS = new Set([
     'amg-one',
+    'amg-c43-coupe',
     MERCEDES_GT63S_EDITION_ONE_ID,
     'lamborghini-huracan',
     'lamborghini-aventador-s',

@@ -43,7 +43,7 @@ const specOf = (option, preset) => {
 };
 
 test('every car has the four presets, and each survives a save and a share', () => {
-    assert.equal(carOptions.length, 21);
+    assert.equal(carOptions.length, 22);
     for (const { id } of carOptions) {
         const presets = presetsFor(id);
         assert.deepEqual(presets.map((preset) => preset.id), ['stock', 'track', 'drift', 'street']);

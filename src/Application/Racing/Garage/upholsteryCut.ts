@@ -39,6 +39,7 @@ export const TRIMS: Record<string, Trim> = {
     'bmw-e92-m3': { front: 0.28, top: 0.9, sill: 0.55, door: 0.58, doorFront: 0.5, floor: 0.05 },
     'amg-c63-507': { front: 0.2, top: 0.9, sill: 0.64, door: 0.6, doorFront: 0.3, floor: 0.08, back: -1.5 },
     'amg-c63s-coupe': { front: 0.06, top: 0.92, sill: 0.69, door: 0.62, doorFront: 0.35, floor: 0.09, back: -1.45 },
+    'amg-c43-coupe': { front: 0.03, top: 0.92, sill: 0.69, door: 0.62, doorFront: 0.32, floor: 0.09, back: -1.48, leather: /Seat_Leather/ },
     'bmw-f82-m4': { front: 0.25, top: 0.97, sill: 0.7, door: 0.62, doorFront: 0.5, floor: 0.12, leather: /color_interior/ },
     'bmw-f90-m5-competition': { front: 0.2, top: 0.98, sill: 0.72, door: 0.66, doorFront: 0.45, floor: 0.16 },
     'bmw-m8-competition-coupe': { front: 0.15, top: 0.9, sill: 0.65, door: 0.64, doorFront: 0.4, floor: 0.12 },

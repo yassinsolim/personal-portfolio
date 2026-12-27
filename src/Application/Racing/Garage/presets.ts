@@ -35,6 +35,7 @@ const ROAD_CARS = [
     'bmw-e92-m3',
     'amg-c63-507',
     'amg-c63s-coupe',
+    'amg-c43-coupe',
     'bmw-f82-m4',
     'bmw-f90-m5-competition',
     'bmw-m8-competition-coupe',
@@ -44,6 +45,10 @@ const ROAD_CARS = [
 ];
 
 const LAYOUT = { RWD: 'rear-wheel drive', AWD: 'all-wheel drive', FWD: 'front-wheel drive' };
+// a car that came to the game modified: its stock is how its owner has it
+const TUNED: Record<string, string> = {
+    'amg-c43-coupe': 'As its owner drives it, lowered and tuned',
+};
 
 export const presetsFor = (carId: string): Preset[] => {
     const car = carOptionsById[carId];
@@ -57,7 +62,7 @@ export const presetsFor = (carId: string): Preset[] => {
         {
             id: 'stock',
             name: 'Stock',
-            summary: `As it left the factory: ${engine.label}, ${hp} hp, ${LAYOUT[drivetrain]}. Removes every upgrade.`,
+            summary: `${TUNED[carId] || 'As it left the factory'}: ${engine.label}, ${hp} hp, ${LAYOUT[drivetrain]}. Removes every upgrade.`,
             tune: STOCK_TUNE,
             look: STOCK_PARTS,
         },

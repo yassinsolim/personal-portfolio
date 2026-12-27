@@ -23,6 +23,12 @@
         "trackRear": 1.54,
         "modelWheelRadius": 0.3436
     },
+    "amg-c43-coupe": {
+        "wheelbase": 2.8437,
+        "trackFront": 1.5712,
+        "trackRear": 1.5402,
+        "modelWheelRadius": 0.3468
+    },
     "bmw-f82-m4": {
         "wheelbase": 2.7924,
         "trackFront": 1.5013,

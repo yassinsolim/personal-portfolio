@@ -41,6 +41,15 @@ export const JOIN_GROUPS = {
         { nodes: /^c63:ANC_Door_R_/ },
         { nodes: /^c63:ANC_SteeringWheel_\d/ },
     ],
+    'amg-c43-coupe': [
+        { nodes: /^c43:ANC_Door_L_(0\d|1[0-6])_/ },
+        { nodes: /^c43:ANC_Door_R_(0\d|1[0-7])_/ },
+        { nodes: /^c43:ANC_Door_L_(1[89]|2\d|3[01])_/ },
+        { nodes: /^c43:ANC_Door_R_(19|2\d|3[0-2])_/ },
+        { nodes: /^c43:ANC_Door_L_/ },
+        { nodes: /^c43:ANC_Door_R_/ },
+        { nodes: /^c43:ANC_SteeringWheel_\d/ },
+    ],
     'bmw-e92-m3': [
         { nodes: /^e92_(header|icpipe|intake|engine|radtube|engbaycrap)/ },
         { nodes: /^e92_lettering_trunk/ },

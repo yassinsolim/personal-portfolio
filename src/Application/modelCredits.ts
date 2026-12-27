@@ -97,6 +97,14 @@ export const MODEL_CREDITS: ModelCredit[] = [
         CC_BY_NC_SA,
     ),
     sketchfabCar(
+        'Mercedes-AMG C43 Coupe',
+        '2019 Mercedes-Benz C63 S AMG Coupe',
+        DDIAZ,
+        '2019-mercedes-benz-c63-s-amg-coupe-07f1e84892384aa08891b1f4cf266dd0',
+        CC_BY_NC_SA,
+        `reworked into a C43: new bumpers, lip, grille, smooth fenders, wheels, spoiler, mirror horns, skirts, badges and seat leather; ${carChanges(true)}`,
+    ),
+    sketchfabCar(
         'BMW F82 M4',
         'BMW M4 f82',
         BLACK_SNOW,

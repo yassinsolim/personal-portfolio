@@ -202,6 +202,7 @@ const WHEELS = [
     'bmw-m8-competition-coupe',
     'mercedes-gt63s-edition-one',
     'amg-c63s-coupe',
+    'amg-c43-coupe',
     'bmw-e92-m3',
     'toyota-crown-platinum',
     'lamborghini-huracan',

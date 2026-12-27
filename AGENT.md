@@ -1371,7 +1371,7 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   the headliner over half the screen before that. The view looks 0.09 rad down
   (`COCKPIT_PITCH`). Nothing is worked out from the body at load; a car missing from the table
   falls back to `eyeFrom` (the hood probe's profile), so give a new car an entry.
-- The steering wheel turns on all 21 cars. Where the model keeps it apart it's found by node or
+- The steering wheel turns on all 22 cars. Where the model keeps it apart it's found by node or
   material name; where it's baked into the cabin's meshes, `cutWheel` takes the parts wholly
   inside a cylinder round the column (`cut`: center on the column, axis toward the driver,
   radius, how far along it), so the dash and column mounted paddles that reach out of it stay.

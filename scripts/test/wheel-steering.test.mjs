@@ -1,4 +1,4 @@
-// which way the wheels of all 21 cars point and roll, measured on the shipped
+// which way the wheels of all 22 cars point and roll, measured on the shipped
 // models after the game has prepared them: a left turn (positive steer) points
 // the front tyres at the car's left, and driving forward rolls every wheel's
 // top forward
@@ -61,8 +61,8 @@ const near = (actual, expected, message) =>
         `${message}: ${actual.toFixed(3)} rad, expected ${expected}`
     );
 
-test('all 21 cars point their front wheels into the turn and roll them forward', async () => {
-    assert.equal(carOptions.length, 21);
+test('all 22 cars point their front wheels into the turn and roll them forward', async () => {
+    assert.equal(carOptions.length, 22);
     for (const option of carOptions) {
         const { vehicle } = await buildCar(option);
         const { root, wheelRig } = vehicle;

@@ -1,11 +1,11 @@
-// Configurator & room-dressing integrity across all 21 shipped cars:
+// Configurator & room-dressing integrity across all 22 shipped cars:
 // - Room grounding uses precise vertex bounds + tire columns (no rotated-door
 //   AABB float like McLaren P1's +20 cm or stray-vertex float like Huracán's)
 // - Wheel tire/rim splitting is rotation-invariant (no vertical slicing /
 //   white-painted tire crescents in the -90 deg rotated Room)
 // - Tire materials and badges are never painted by rim color; brake rotors
 //   never leak from donors or vanish on hosts; mesh-root donors stay visible
-// - Caliper support matches real caliper materials on all 21 cars
+// - Caliper support matches real caliper materials on all 22 cars
 // - copyCarLook isolates room materials, keeps brakes & external tires
 //   grounded across ride-height changes, guards roomCarId, and round-trips
 //   cleanly across repeated swaps (including Toyota Crown's split wheels)
@@ -202,6 +202,7 @@ test('pure tire materials (michelin_diff, Tyre, amgprojone_tire) stay tire; Tire
         ['amg-one', 'amgprojone_tire', false],
         ['amg-one', 'AMGMAT_Tire_Hub1', true],
         ['amg-c63s-coupe', 'c63MAT_Tire_Hub1', true],
+        ['amg-c43-coupe', 'c43MAT_Rim_Gunmetal', true],
         ['koenigsegg-jesko', 'jeskoVehicle_Exterior_mm_tyre1', false],
         ['toyota-supra-mk4', 'Tire1A', false],
         ['aston-martin-valkyrie', '4k_tire', false],
@@ -352,7 +353,7 @@ test('copyCarLook guards roomCarId, keeps brakes & external tires grounded, appl
     assert.ok(Math.abs(target.body.position.y - bodyBaseY) < 1e-6, 'body returns to stock height');
 });
 
-test('all 21 shipped car GLBs ground within 0.5 cm of CAR_GROUND_Y in Room and match carHasCalipers', async () => {
+test('all 22 shipped car GLBs ground within 0.5 cm of CAR_GROUND_Y in Room and match carHasCalipers', async () => {
     const fakeCar = {
         getCarScaleFactor: Car.prototype.getCarScaleFactor,
         getCarRotation: Car.prototype.getCarRotation,

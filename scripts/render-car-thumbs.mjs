@@ -41,10 +41,11 @@ const findChromium = () => {
     return undefined;
 };
 
+const windows = process.platform === 'win32';
 const browser = await chromium.launch({
-    headless: false,
+    headless: windows,
     executablePath: findChromium(),
-    args: ['--use-angle=metal', '--ignore-gpu-blocklist'],
+    args: [`--use-angle=${windows ? 'd3d11' : 'metal'}`, '--ignore-gpu-blocklist'],
 });
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
 await context.addInitScript((first) => {

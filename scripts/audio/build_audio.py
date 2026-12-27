@@ -332,6 +332,12 @@ def car_jesko():
                      idle_rpm=950, muffle=0.25, turbo=True, seed=170)
 
 
+def car_c43():
+    sp = specs.mercedes_m276()
+    return synth_car(sp, [1400, 2200, 3000, 3800, 4600, 5400, 6200], off_rpms=[1400, 2800, 4300, 5800],
+                     idle_rpm=700, muffle=0.25, turbo=True, seed=276)
+
+
 def car_huayra():
     sp = specs.amg_m158()
     return synth_car(sp, [1300, 2100, 2900, 3700, 4500, 5300, 6100], off_rpms=[1300, 2800, 4300, 5800],
@@ -509,6 +515,7 @@ CARS = {
     "bmw-e92-m3": car_e92,
     "amg-c63-507": car_c63_507,
     "amg-c63s-coupe": lambda: car_gtr_based("c63s"),
+    "amg-c43-coupe": car_c43,
     "bmw-f82-m4": car_m4,
     "bmw-f90-m5-competition": lambda: car_s63("m5"),
     "bmw-m8-competition-coupe": lambda: car_s63("m8"),

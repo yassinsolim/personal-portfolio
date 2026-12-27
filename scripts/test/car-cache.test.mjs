@@ -51,7 +51,7 @@ const garage = ({ wheels = 'stock', inUse = [], room = null } = {}) => {
     return { vehicle, show, live, freed };
 };
 
-test('cycling all 21 cars twice keeps three of them on the gpu', () => {
+test('cycling all 22 cars twice keeps three of them on the gpu', () => {
     const { vehicle, show, live, freed } = garage();
     for (const id of [...ids, ...ids]) {
         show(id);

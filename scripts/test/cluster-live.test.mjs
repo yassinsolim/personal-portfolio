@@ -52,7 +52,7 @@ const visibleShare = (vehicle, model, screen, eye) => {
 };
 
 test('every car has a screen with its own brand on it', () => {
-    assert.equal(carOptions.length, 21);
+    assert.equal(carOptions.length, 22);
     for (const { id } of carOptions) {
         assert.ok(SCREENS[id], `${id} has no screen`);
         assert.notEqual(clusterTheme(id).id, 'default', `${id} has no brand theme`);

@@ -86,6 +86,21 @@ export const REFERENCE = {
             { kph: 150 * MPH, s: cd(18.7), kind: 'test' },
         ],
     },
+    // a tuned car: nobody has published its times. docs/cars-drivetrain.md has
+    // the same model on the factory's curve against the C 43's own
+    'amg-c43-coupe': {
+        variant: 'Mercedes-AMG C 43 4MATIC Coupe (C205 facelift, 2019), ECU tune',
+        engine: 'M276 3.0 twin turbo V6',
+        transmission: 'AMG SPEEDSHIFT TCT 9G',
+        idleRpm: null,
+        redlineRpm: 6550,
+        gearRatios: [5.35, 3.24, 2.25, 1.64, 1.21, 1.0, 0.86, 0.72, 0.6],
+        finalDrive: 3.07,
+        tyreRear: '255/35 R19',
+        topSpeedKph: 250,
+        speedLimitKph: 250,
+        times: [],
+    },
     'bmw-f82-m4': {
         variant: 'BMW M4 Coupe F82 (2014-2016)',
         engine: 'S55B30 3.0 twin turbo inline 6',

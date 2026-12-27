@@ -17,6 +17,8 @@ type Region = {
 // is bodywork and stays
 export const FACTORY_WINGS: Record<string, Region[]> = {
     'toyota-supra-mk4': [{ material: /^paint$/i, x: [0, 0.7], y: [0.56, 0.93], z: [-2.32, -1.68] }],
+    // the trunk spoiler. the race merges it with the other gloss black parts
+    'amg-c43-coupe': [{ material: /^c43MAT_(Spoiler|Gloss)_Black$/, x: [0, 0.68], y: [0.55, 0.77], z: [-2.56, -2.17] }],
     'koenigsegg-jesko': [
         { material: /./, x: [0, 1], y: [0.58, 0.95], z: [-2.05, -1.18] },
         // its stays, down to and along the engine cover

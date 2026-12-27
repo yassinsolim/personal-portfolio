@@ -1,4 +1,4 @@
-// the garage's rear wings on all 21 cars: each stands in the car's lid with no
+// the garage's rear wings on all 22 cars: each stands in the car's lid with no
 // gap under it, stays on the lid and clear of the glass, and nothing of it is
 // buried in the body. measured against the body's own triangles, not the
 // height map the wings are shaped from

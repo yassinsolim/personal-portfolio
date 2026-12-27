@@ -64,6 +64,15 @@ const CABINS: Record<string, Upholstery[]> = {
             accent: { cell: [0.27, 0.315, 0.35, 0.385], tone: 143 },
         },
     ],
+    'amg-c43-coupe': [
+        {
+            material: /^c43MAT_Details_MAT1$/,
+            mesh: /SM_Interior|D_Body_\d|ANC_SteeringWheel|ANC_Door_L_(1[89]|2\d|3[01])|ANC_Door_R_(19|2\d|3[0-2])/,
+            greys: DARK,
+        },
+        // the brown leather of the front seats
+        { material: /^c43MAT_Seat_Leather$/ },
+    ],
     'bmw-f82-m4': [
         { material: /^ARm4_(color_interior|INTER_tcz|alcnt)$/ },
     ],

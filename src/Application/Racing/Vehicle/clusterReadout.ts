@@ -31,6 +31,7 @@ export const SCREENS: Record<string, Screen> = {
     'bmw-e92-m3': { center: [0.354, 0.529, 0.431], size: [0.225, 0.086], lean: 0.31 },
     'amg-c63-507': { center: [0.349, 0.571, 0.385], size: [0.31, 0.112], lean: 0.05 },
     'amg-c63s-coupe': { center: [0.344, 0.591, 0.39], size: [0.284, 0.092], lean: 0.28 },
+    'amg-c43-coupe': { center: [0.344, 0.591, 0.362], size: [0.284, 0.092], lean: 0.28 },
     'bmw-f82-m4': { center: [0.349, 0.63, 0.441], size: [0.288, 0.107], lean: 0.24 },
     'bmw-f90-m5-competition': { center: [0.391, 0.632, 0.409], size: [0.304, 0.099], lean: 0.36 },
     'mercedes-gt63s-edition-one': { center: [0.376, 0.58, 0.423], size: [0.325, 0.151], lean: 0.23 },

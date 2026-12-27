@@ -135,6 +135,10 @@ const COCKPITS: Record<
         eye: [0.346, 0.816, -0.22],
         node: /SteeringWheel_\d+$/,
     },
+    'amg-c43-coupe': {
+        eye: [0.346, 0.816, -0.248],
+        node: /SteeringWheel_\d+$/,
+    },
     'aston-martin-valkyrie': {
         eye: [0.225, 0.455, 0.56],
         pitch: 0.1,
