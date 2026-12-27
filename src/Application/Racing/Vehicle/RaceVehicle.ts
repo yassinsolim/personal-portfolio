@@ -978,7 +978,8 @@ export default class RaceVehicle {
                 const cheap = toCheapCarMaterial(mesh.material, sky);
                 if (
                     cheap instanceof THREE.MeshPhongMaterial &&
-                    upholsteryOf(carId, cheap.name, mesh.name)
+                    (upholsteryOf(carId, cheap.name, mesh.name) ||
+                        option?.raceFinish?.matte?.includes(cheap.name))
                 )
                     matte(cheap);
                 mesh.material = cheap;
@@ -3628,19 +3629,32 @@ export default class RaceVehicle {
         applyCarFinish(model, carOptionsById[carId]);
         // a mirror sharp clearcoat turns the sun into a white blowout across
         // the roof. a slightly softer coat still reads as fresh paint
+        const finish = carOptionsById[carId]?.raceFinish;
+        const coat = finish?.coatRoughness ?? 0.22;
+        const base = finish?.coatRoughness ?? 0.26;
         model.traverse((child) => {
             if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) return;
             const material = child.material;
             if (material instanceof THREE.MeshPhysicalMaterial && material.clearcoat > 0) {
-                material.clearcoatRoughness = Math.max(material.clearcoatRoughness, 0.22);
-                material.roughness = Math.max(material.roughness, 0.26);
+                material.clearcoatRoughness = Math.max(material.clearcoatRoughness, coat);
+                material.roughness = Math.max(material.roughness, base);
             }
             if (material instanceof THREE.MeshStandardMaterial) {
-                material.envMapIntensity = RACE_ENV_INTENSITY;
+                const share = finish?.reflect?.[material.name] ?? 1;
+                material.envMapIntensity = RACE_ENV_INTENSITY * share;
+                // three only listens to a material's own intensity when the
+                // map is its own too
+                if (share !== 1) {
+                    material.onBeforeRender = (_renderer, scene) => {
+                        material.envMap = scene.environment;
+                        material.envMapIntensity = scene.environmentIntensity * share;
+                    };
+                }
                 // lights and badges are tuned for the unlit room, through
                 // the race bloom they flare into a white haze over the body
                 if (material.emissive && material.emissive.getHex() !== 0) {
-                    material.emissiveIntensity = Math.min(material.emissiveIntensity, RACE_EMISSIVE_MAX);
+                    const most = finish?.glow?.[material.name] ?? RACE_EMISSIVE_MAX;
+                    material.emissiveIntensity = Math.min(material.emissiveIntensity, most);
                 }
             }
         });
@@ -3864,7 +3878,9 @@ export default class RaceVehicle {
             this.cluster.fit(this.currentCarId, redlineRpm, tachMaxRpm || redlineRpm + 500);
         }
         this.updateCluster();
-        if (model === this.closeCar?.model) showCheapCube(this.closeCar.sky, this.cockpitView);
+        // the close model is only drawn from the seat and in the garage
+        if (model === this.closeCar?.model)
+            showCheapCube(this.closeCar.sky, this.cockpitView ? 'cabin' : 'garage');
         model.traverse((child) => {
             const material = (child as THREE.Mesh).material;
             if (!material || Array.isArray(material)) return;

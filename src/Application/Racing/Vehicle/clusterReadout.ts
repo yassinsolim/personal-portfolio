@@ -62,6 +62,10 @@ export type ClusterTheme = {
     bezel: string;
     stripes?: readonly [string, string, string];
     hexBadge?: boolean;
+    // a lit ring around a full round dial, in this color
+    ring?: string;
+    // brighter, larger small print
+    label?: string;
 };
 
 export const CLUSTER_THEMES: Record<string, ClusterTheme> = {
@@ -86,6 +90,20 @@ export const CLUSTER_THEMES: Record<string, ClusterTheme> = {
         bgCenter: '#15181d',
         bgEdge: '#07080a',
         bezel: '#30353c',
+    },
+    // the facelift's screen in its supersport style, all electric blue
+    supersport: {
+        id: 'supersport',
+        brand: 'MERCEDES-AMG',
+        accent: '#21c8ff',
+        accentSoft: 'rgba(33, 160, 255, 0.34)',
+        mid: '#ffb020',
+        redline: '#ff2b3a',
+        bgCenter: '#08193c',
+        bgEdge: '#01030a',
+        bezel: '#12305e',
+        ring: '#1794ff',
+        label: '#d5ecff',
     },
     bugatti: {
         id: 'bugatti',
@@ -215,6 +233,7 @@ export const CLUSTER_THEMES: Record<string, ClusterTheme> = {
 export const clusterTheme = (carId = ''): ClusterTheme => {
     const id = carId.toLowerCase();
     if (id.includes('amg-one')) return CLUSTER_THEMES.amg;
+    if (id.includes('amg-c43')) return CLUSTER_THEMES.supersport;
     if (id.includes('amg') || id.includes('mercedes')) return CLUSTER_THEMES.mercedes;
     if (id.includes('bugatti')) return CLUSTER_THEMES.bugatti;
     if (id.includes('koenigsegg')) return CLUSTER_THEMES.koenigsegg;
@@ -268,6 +287,12 @@ const podWidth = (width: number, height: number) => {
     const free = width * 0.5 - height * 0.425 - 38;
     return free < 138 ? 0 : free;
 };
+
+// most dials are a wide half arc, a ringed one goes most of the way around
+const dialShape = (width: number, height: number, theme: ClusterTheme) =>
+    theme.ring
+        ? { cx: width * 0.5, cy: height * 0.57, r: height * 0.33, startA: Math.PI * 0.78, endA: Math.PI * 2.22 }
+        : { cx: width * 0.5, cy: height * 0.65, r: height * 0.425, startA: Math.PI * 0.96, endA: Math.PI * 2.04 };
 
 // what the screen shows, so an unchanged one is not drawn or uploaded again
 export const clusterText = ({ speedKph, gear, rpm, redlineRpm, maxRpm }: ClusterState) => {
@@ -624,11 +649,7 @@ export default class ClusterReadout {
         redlineRpm: number,
         top: number
     ) {
-        const cx = width * 0.5;
-        const cy = height * 0.65;
-        const r = height * 0.425;
-        const startA = Math.PI * 0.96;
-        const endA = Math.PI * 2.04;
+        const { cx, cy, r, startA, endA } = dialShape(width, height, theme);
         const sweep = endA - startA;
         const redA = startA + sweep * THREE.MathUtils.clamp(redlineRpm / top, 0.5, 1);
 
@@ -648,6 +669,33 @@ export default class ClusterReadout {
             // corner accent ticks
             ctx.fillStyle = theme.accent;
             ctx.fillRect(px + 10, podY, 24, 2);
+        }
+
+        // the supersport dial: a dark blue face inside a ring of light
+        if (theme.ring) {
+            const rim = r + 17;
+            const face = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, rim);
+            face.addColorStop(0, '#01040b');
+            face.addColorStop(0.72, '#041029');
+            face.addColorStop(1, '#0b3a86');
+            ctx.beginPath();
+            ctx.arc(cx, cy, rim, 0, Math.PI * 2);
+            ctx.fillStyle = face;
+            ctx.fill();
+            for (const [lineWidth, alpha, color] of [
+                [24, 0.14, theme.ring],
+                [15, 0.26, theme.ring],
+                [8, 1, theme.ring],
+                [2.5, 1, '#c9f4ff'],
+            ] as const) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, rim, 0, Math.PI * 2);
+                ctx.strokeStyle = color;
+                ctx.globalAlpha = alpha;
+                ctx.lineWidth = lineWidth;
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
         }
 
         // inner faint motorsport concentric ring
@@ -691,15 +739,18 @@ export default class ClusterReadout {
             ctx.strokeStyle = hot
                 ? 'rgba(255, 65, 72, 0.9)'
                 : major
-                  ? 'rgba(236, 243, 252, 0.78)'
+                  ? theme.ring
+                      ? '#ffffff'
+                      : 'rgba(236, 243, 252, 0.78)'
                   : 'rgba(236, 243, 252, 0.28)';
             ctx.lineWidth = major ? 2.2 : 1.2;
             ctx.stroke();
 
             if (major && (maxK <= 10 || (half / 2) % 2 === 0 || rpmVal >= redlineRpm)) {
                 const rl = r - 29;
-                ctx.font = font(700, maxK > 10 ? 13 : 14);
-                ctx.fillStyle = hot ? '#ff4d57' : 'rgba(218, 228, 240, 0.75)';
+                const size = maxK > 10 ? 13 : 14;
+                ctx.font = font(700, theme.ring ? 18 : size);
+                ctx.fillStyle = hot ? '#ff4d57' : theme.ring ? '#ffffff' : 'rgba(218, 228, 240, 0.75)';
                 ctx.fillText(String(half / 2), cx + Math.cos(a) * rl, cy + Math.sin(a) * rl);
             }
         }
@@ -723,6 +774,11 @@ export default class ClusterReadout {
             ctx.font = font(700, 12);
             ctx.fillStyle = 'rgba(220, 232, 248, 0.65)';
             ctx.fillText(theme.brand, cx + 10, height - 24);
+        } else if (theme.ring) {
+            // in the gap under the dial's scale, like the real one
+            ctx.font = `italic ${font(800, 19)}`;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText('AMG', cx, cy + 89);
         } else {
             ctx.font = font(700, 11);
             ctx.fillStyle = 'rgba(220, 232, 248, 0.56)';
@@ -843,13 +899,13 @@ export default class ClusterReadout {
         // throttle & brake bar graphs
         const barH = 11;
         const drawBar = (label: string, pct: number, color: string, by: number) => {
-            ctx.font = font(700, 11);
-            ctx.fillStyle = 'rgba(205, 218, 234, 0.68)';
+            ctx.font = font(700, theme.label ? 13 : 11);
+            ctx.fillStyle = theme.label ?? 'rgba(205, 218, 234, 0.68)';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'alphabetic';
             ctx.fillText(label, x + pad, by - 4);
             ctx.textAlign = 'right';
-            ctx.fillStyle = pct > 2 ? '#ffffff' : 'rgba(205, 218, 234, 0.5)';
+            ctx.fillStyle = pct > 2 ? '#ffffff' : (theme.label ?? 'rgba(205, 218, 234, 0.5)');
             ctx.fillText(`${pct}%`, x + w - pad, by - 4);
 
             roundedRect(ctx, x + pad, by, innerW, barH, 4);
@@ -882,7 +938,7 @@ export default class ClusterReadout {
             theme.accentSoft,
             theme.accent,
             '#ffffff',
-            13
+            theme.label ? 15 : 13
         );
 
         // TC & ABS indicator pills
@@ -934,22 +990,23 @@ export default class ClusterReadout {
     ) {
         const pad = 12;
         const innerW = w - pad * 2;
+        const small = theme.label ? 13 : 11;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
-        ctx.font = font(700, 11);
+        ctx.font = font(700, small);
         ctx.fillStyle = theme.accent;
         ctx.fillText(t.rightTitle, x + pad, y + 24);
 
-        ctx.font = font(700, w > 180 ? 24 : 20);
+        ctx.font = font(700, w > 180 ? (theme.label ? 27 : 24) : 20);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(t.rightPrimary, x + pad, y + 52);
 
-        ctx.font = font(600, 11);
-        ctx.fillStyle = 'rgba(200, 214, 232, 0.58)';
+        ctx.font = font(600, small);
+        ctx.fillStyle = theme.label ?? 'rgba(200, 214, 232, 0.58)';
         ctx.fillText(t.rightSubLabel, x + pad, y + 76);
         ctx.textAlign = 'right';
-        ctx.fillStyle = 'rgba(235, 242, 252, 0.88)';
-        ctx.font = font(700, 13);
+        ctx.fillStyle = theme.label ? '#ffffff' : 'rgba(235, 242, 252, 0.88)';
+        ctx.font = font(700, theme.label ? 15 : 13);
         ctx.fillText(t.rightSecondary, x + w - pad, y + 76);
 
         // divider hairline
@@ -959,8 +1016,8 @@ export default class ClusterReadout {
         // ERS / Boost power bar
         const ersY = y + 116;
         ctx.textAlign = 'left';
-        ctx.font = font(700, 11);
-        ctx.fillStyle = 'rgba(205, 218, 234, 0.68)';
+        ctx.font = font(700, small);
+        ctx.fillStyle = theme.label ?? 'rgba(205, 218, 234, 0.68)';
         ctx.fillText('POWER', x + pad, ersY - 5);
         ctx.textAlign = 'right';
         ctx.fillStyle = theme.accent;
@@ -987,11 +1044,11 @@ export default class ClusterReadout {
 
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.font = font(700, 11);
-        ctx.fillStyle = 'rgba(200, 214, 232, 0.65)';
+        ctx.font = font(700, small);
+        ctx.fillStyle = theme.label ?? 'rgba(200, 214, 232, 0.65)';
         ctx.fillText('TEMP', x + pad + 8, tempY + 13.5);
         ctx.textAlign = 'right';
-        ctx.font = font(700, 13);
+        ctx.font = font(700, theme.label ? 15 : 13);
         ctx.fillStyle = hot ? '#ffb020' : '#d8f3ee';
         ctx.fillText(`${t.tempC}°C`, x + w - pad - 8, tempY + 13.5);
     }
@@ -1038,11 +1095,7 @@ export default class ClusterReadout {
         theme: ClusterTheme,
         t: ClusterTelemetry
     ) {
-        const cx = width * 0.5;
-        const cy = height * 0.65;
-        const r = height * 0.425;
-        const startA = Math.PI * 0.96;
-        const endA = Math.PI * 2.04;
+        const { cx, cy, r, startA, endA } = dialShape(width, height, theme);
         const sweep = endA - startA;
         const curA = startA + sweep * t.rpmNorm;
         const midA = startA + sweep * Math.min(t.redNorm, 0.78);
@@ -1080,10 +1133,12 @@ export default class ClusterReadout {
         }
 
         // central motorsport gear badge
-        const badgeY = cy - 42;
+        const badgeY = cy - (theme.ring ? 38 : 42);
         const hot = t.rpmNorm >= t.redNorm * 0.96;
         if (theme.hexBadge) {
             hexBadgePath(ctx, cx, badgeY, 34, 30, 10);
+        } else if (theme.ring) {
+            roundedRect(ctx, cx - 23, badgeY - 21, 46, 42, 9);
         } else {
             roundedRect(ctx, cx - 32, badgeY - 29, 64, 58, 10);
         }
@@ -1095,19 +1150,25 @@ export default class ClusterReadout {
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = font(800, 44);
+        ctx.font = font(800, theme.ring ? 34 : 44);
         ctx.fillStyle = hot ? theme.redline : '#ffffff';
         ctx.fillText(t.gear, cx, badgeY + 2);
 
         // large crisp digital speed + KM/H unit
         ctx.textBaseline = 'alphabetic';
-        ctx.font = font(800, 64);
+        ctx.font = font(800, theme.ring ? 54 : 64);
         ctx.fillStyle = '#ffffff';
-        ctx.fillText(t.speed, cx, cy + 52);
+        ctx.fillText(t.speed, cx, cy + (theme.ring ? 32 : 52));
 
-        ctx.font = font(700, 15);
-        ctx.fillStyle = 'rgba(202, 218, 236, 0.86)';
-        ctx.fillText(`KM/H · ${t.rpm.toLocaleString('en-US')} RPM`, cx, cy + 74);
+        ctx.fillStyle = theme.label ?? 'rgba(202, 218, 236, 0.86)';
+        if (theme.ring) {
+            ctx.font = font(700, 14);
+            ctx.fillText('KM/H', cx, cy + 49);
+            ctx.fillText(t.rpm.toLocaleString('en-US'), cx, cy + 66);
+        } else {
+            ctx.font = font(700, 15);
+            ctx.fillText(`KM/H · ${t.rpm.toLocaleString('en-US')} RPM`, cx, cy + 74);
+        }
 
         // live left & right telemetry pods
         const podW = podWidth(width, height);

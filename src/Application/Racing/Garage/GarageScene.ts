@@ -348,7 +348,8 @@ export default class GarageScene {
             scene.add(strip);
         });
         const pmrem = new THREE.PMREMGenerator(renderer);
-        this.environment = pmrem.fromScene(scene, 0.02).texture;
+        // barely softened, or the lamps come out as blotches in a sharp coat
+        this.environment = pmrem.fromScene(scene, 0.004).texture;
         pmrem.dispose();
         scene.traverse((child) => {
             const mesh = child as THREE.Mesh;

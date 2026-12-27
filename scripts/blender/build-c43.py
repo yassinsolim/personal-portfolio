@@ -3,15 +3,16 @@
 #        [--src c63.glb] [--out c43.glb]
 #
 # the two cars share a body, a cabin and headlamps. this swaps what differs: the
-# front bumper with its mesh and slats, a three piece lip, black grille bars, mirror
-# horns, skirt extensions, split spoke wheels in thin tires, silver calipers, the
-# high kick trunk spoiler, the rear bumper's plate pods, round quad tips, a finned
-# diffuser with corner blades, the badges, a plate and red leather front seats.
-# measured on photos of the car.
+# front bumper with its mesh and slats, a three piece lip, the black grille and trim,
+# skirt extensions, split spoke wheels in thin tires, silver calipers, the trunk's
+# spoiler, the rear bumper's plate pods, round black tips, a low ribbed diffuser, the
+# lines of light in the lamps, the badges and a plate. inside: red leather, piano
+# black, brushed metal, turbine vents and blue light. measured on photos of the car.
 #
 # everything here is in meters in blender's frame: -y is the nose, +x the car's left,
 # z = 0 the road. the source is a hundred times smaller, S takes it there and back.
 import math
+import re
 import sys
 
 import bpy
@@ -151,7 +152,6 @@ def write(obj, soup):
 
 
 def place(name, soup, material, parent=ROOT):
-    obj = bpy.data.objects.new(name, None)
     obj = bpy.data.objects.new(name, to_mesh(name, soup, MATS[material], parent.matrix_world))
     bpy.context.scene.collection.objects.link(obj)
     obj.parent = parent
@@ -368,7 +368,7 @@ def slab(polygon, axis, at, thickness, taper=0.0):
     return Soup(outward(np.concatenate([rows([bottom, top], True), faces[0][:, ::-1], faces[1]])))
 
 
-def words(text, height, font=None, stretch=1.0, slant=0.0, depth=.001, spacing=1.0):
+def words(text, height, font=None, stretch=1.0, slant=0.0, depth=.001, spacing=1.0, bold=0.0):
     # flat letters in x, y with their base at 0, centered, rising along z
     curve = bpy.data.curves.new("words", "FONT")
     curve.body = text
@@ -376,6 +376,7 @@ def words(text, height, font=None, stretch=1.0, slant=0.0, depth=.001, spacing=1
     curve.resolution_u = 2
     curve.space_character = spacing
     curve.shear = slant
+    curve.offset = bold
     obj = bpy.data.objects.new("words", curve)
     bpy.context.scene.collection.objects.link(obj)
     mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
@@ -431,22 +432,40 @@ def ease(x, xs, ys):
 # the small parts share one: cells of a palette, picked with the uv
 PALETTE = {
     # name: color (srgb), roughness, metalness
-    "chrome": ((.80, .81, .83), .12, 1.0),
-    "satin": ((.52, .53, .55), .30, 1.0),
+    "chrome": ((.86, .87, .89), .10, 1.0),
+    "satin": ((.56, .57, .59), .30, 1.0),
     "dark": ((.045, .045, .05), .62, 0.0),
-    "mesh": ((.075, .075, .08), .42, .2),
+    "mesh": ((.047, .051, .063), .30, 0.0),
     "smoke": ((.26, .26, .28), .20, 1.0),
-    "white": ((.90, .90, .89), .38, 0.0),
-    "red": ((.72, .06, .08), .40, 0.0),
+    "white": ((.965, .965, .955), .30, 0.0),
+    "red": ((.80, .02, .04), .35, 0.0),
     "blue": ((.10, .20, .45), .40, 0.0),
     "amber": ((1.0, .42, .03), .22, 0.0),
-    "cap": ((.36, .37, .39), .16, 1.0),
+    "cap": ((.33, .34, .36), .28, .55),
     "sensor": ((.12, .12, .13), .35, .3),
-    "tailbar": ((.95, .06, .06), .25, 0.0),
     "void": ((.018, .018, .02), .95, 0.0),
     "barrel": ((.20, .20, .21), .55, .85),
+    "lip": ((.847, .871, .894), .06, 1.0),
+    "tip": ((.071, .071, .086), .18, .85),
+    "brushed": ((.72, .73, .75), .36, .60),
+    "leather": ((.150, .150, .157), .56, 0.0),
+    "suede": ((.185, .185, .195), 1.0, 0.0),
+    "shell": ((.115, .115, .125), .66, 0.0),
+    "stitch": ((.66, .67, .69), .70, 0.0),
+    "lamp": ((.165, .176, .20), .18, 1.0),
+    "badge": ((.88, .89, .91), .24, .60),      # chrome that stays bright in a dark room
 }
-CELL, ACROSS = 32, 4
+CELL, ACROSS, DOWN = 32, 8, 4
+# the light sources: a row of brightness for each color
+GLOW = {
+    "blue": (.231, .267, 1.0),
+    "violet": (.294, .239, 1.0),
+    "white": (.93, .96, 1.0),
+    "red": (1.0, .035, .02),
+    "amber": (1.0, .42, .03),
+    "ice": (.62, .88, 1.0),
+}
+LINE = .62      # how bright the thin blue lines are
 MATS = {}
 
 
@@ -458,52 +477,155 @@ def shader(name, color, rough, metal, coat=0.0):
     bsdf.inputs["Roughness"].default_value = rough
     bsdf.inputs["Metallic"].default_value = metal
     bsdf.inputs["Coat Weight"].default_value = coat
-    bsdf.inputs["Coat Roughness"].default_value = .04
+    bsdf.inputs["Coat Roughness"].default_value = .03
     material.use_backface_culling = False
     return material, bsdf
 
 
+def texture(material, name, pixels, space="sRGB"):
+    # an image node. pixels: rows from the bottom up, rgb
+    high, wide = pixels.shape[:2]
+    image = bpy.data.images.new(name, wide, high)
+    image.colorspace_settings.name = space
+    image.pixels.foreach_set(np.concatenate([pixels, np.ones((high, wide, 1))], 2).astype(np.float32).ravel())
+    image.pack()
+    node = material.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    return node
+
+
 def palette():
-    size = CELL * ACROSS
-    color, orm = np.ones((size, size, 4), np.float32), np.ones((size, size, 4), np.float32)
+    color, orm = np.ones((CELL * DOWN, CELL * ACROSS, 3)), np.ones((CELL * DOWN, CELL * ACROSS, 3))
     for i, (rgb, rough, metal) in enumerate(PALETTE.values()):
         x, y = i % ACROSS * CELL, i // ACROSS * CELL
-        color[y:y + CELL, x:x + CELL, :3] = rgb
-        orm[y:y + CELL, x:x + CELL, :3] = (1, rough, metal)
-    images = []
-    for name, data, space in (("c43_trim_color", color, "sRGB"), ("c43_trim_orm", orm, "Non-Color")):
-        image = bpy.data.images.new(name, size, size)
-        image.colorspace_settings.name = space
-        image.pixels.foreach_set(data.ravel())
-        image.pack()
-        images.append(image)
+        color[y:y + CELL, x:x + CELL] = rgb
+        orm[y:y + CELL, x:x + CELL] = (1, rough, metal)
+    # the brushed cell has fine lines across it
+    i = list(PALETTE).index("brushed")
+    x, y = i % ACROSS * CELL, i // ACROSS * CELL
+    color[y:y + CELL, x:x + CELL] *= 1 + np.random.default_rng(4).uniform(-.09, .09, (CELL, 1, 1))
     material, bsdf = shader("c43MAT_Trim", (1, 1, 1), 1, 1)
     tree = material.node_tree
-    nodes = []
-    for image in images:
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node.image = image
-        nodes.append(node)
-    tree.links.new(nodes[0].outputs[0], bsdf.inputs["Base Color"])
+    tree.links.new(texture(material, "c43_trim_color", color).outputs[0], bsdf.inputs["Base Color"])
     parted = tree.nodes.new("ShaderNodeSeparateColor")
-    tree.links.new(nodes[1].outputs[0], parted.inputs[0])
+    tree.links.new(texture(material, "c43_trim_orm", orm, "Non-Color").outputs[0], parted.inputs[0])
     tree.links.new(parted.outputs[1], bsdf.inputs["Roughness"])
     tree.links.new(parted.outputs[2], bsdf.inputs["Metallic"])
+    # a little light of its own keeps the polished lip silver where there is nothing bright to mirror
+    glow = np.zeros_like(color)
+    i = list(PALETTE).index("lip")
+    x, y = i % ACROSS * CELL, i // ACROSS * CELL
+    glow[y:y + CELL, x:x + CELL] = (.31, .32, .335)
+    tree.links.new(texture(material, "c43_trim_glow", glow).outputs[0], bsdf.inputs["Emission Color"])
+    bsdf.inputs["Emission Strength"].default_value = 1
     return material
 
 
 def cell(soup, name):
     i = list(PALETTE).index(name)
-    soup.uv[:] = ((i % ACROSS + .5) / ACROSS, (i // ACROSS + .5) / ACROSS)
+    soup.uv[:] = ((i % ACROSS + .5) / ACROSS, (i // ACROSS + .5) / DOWN)
     return soup
 
 
+def brush(soup, axis=2):
+    # brushed metal, its lines running square to an axis
+    cell(soup, "brushed")
+    at = soup.p[..., axis]
+    soup.uv[..., 1] += ((at - at.min()) / max(np.ptp(at), 1e-6) - .5) * .8 / DOWN
+    return soup
+
+
+def lights():
+    image = np.zeros((64, 64, 3))
+    level = np.linspace(0, 1, 64) ** (1 / 2.2)
+    for i, rgb in enumerate(GLOW.values()):
+        image[i * 8:i * 8 + 8] = level[None, :, None] * np.array(rgb)
+    material, bsdf = shader("c43MAT_Ambient", (.012, .012, .014), .70, 0.0)
+    material.node_tree.links.new(texture(material, "c43_glow", image).outputs[0], bsdf.inputs["Emission Color"])
+    bsdf.inputs["Emission Strength"].default_value = 1.6
+    return material
+
+
+def lit(soup, name, level=1.0):
+    # level: how bright, or a function of the points that says so
+    soup.uv[..., 0] = .01 + .98 * np.clip(level(soup.p) if callable(level) else level, 0, 1)
+    soup.uv[..., 1] = (list(GLOW).index(name) + .5) / 8
+    return soup
+
+
+PORE = .013     # the leather's holes repeat this often
+
+
+def red_leather():
+    # its texture is white with two small holes, so the color stays one value
+    y, x = np.mgrid[:32, :32] / 32
+    holes = np.min([np.hypot((x - u + .5) % 1 - .5, (y - v + .5) % 1 - .5) for u, v in ((.25, .25), (.75, .75))], 0)
+    image = np.repeat(np.clip(.34 + (holes - .085) / .05, .34, 1)[..., None], 3, 2)
+    material, bsdf = shader("c43MAT_Seat_Leather", (1, 1, 1), .46, 0.0)
+    tree = material.node_tree
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+    color = lambda sockets, name: next(s for s in sockets if s.name == name and s.type == "RGBA")
+    mix.inputs[0].default_value = 1
+    tree.links.new(texture(material, "c43_leather", image).outputs[0], color(mix.inputs, "A"))
+    color(mix.inputs, "B").default_value = (.159, .016, .018, 1)
+    tree.links.new(color(mix.outputs, "Result"), bsdf.inputs["Base Color"])
+    return material
+
+
+def find_material(name):
+    return next(m for m in bpy.data.materials if name in m.name)
+
+
+def picture(material):
+    return next(n for n in material.node_tree.nodes if n.type == "TEX_IMAGE" and any(l.to_socket.name == "Base Color" for l in n.outputs[0].links))
+
+
+def pixels_of(image):
+    data = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(data)
+    return data.reshape(image.size[1], image.size[0], -1)
+
+
+def face_color(soup, material):
+    # each face's color in its material's picture
+    image = pixels_of(picture(material).image)
+    at = (soup.uv.mean(1) % 1 * [image.shape[1], image.shape[0]]).astype(int)
+    return image[at[:, 1], at[:, 0], :3]
+
+
+def repaint(material, name, change, size=None):
+    # a changed copy of the base color picture
+    node = picture(material)
+    old = node.image
+    if size:
+        old.scale(size, size)
+    data = pixels_of(old)
+    change(data)
+    image = bpy.data.images.new(name, *old.size, alpha=True)
+    image.pixels.foreach_set(data.ravel())
+    image.pack()
+    node.image = image
+
+
+def plain(material, rough, metal=0.0):
+    # one roughness and metalness in place of their picture
+    tree = material.node_tree
+    bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+    for socket, value in (("Roughness", rough), ("Metallic", metal)):
+        for link in list(bsdf.inputs[socket].links):
+            tree.links.remove(link)
+        bsdf.inputs[socket].default_value = value
+
+
 MATS["trim"] = palette()
-MATS["black"] = shader("c43MAT_Gloss_Black", (.006, .006, .007), .10, 0.0, 1.0)[0]
-MATS["spoiler"] = shader("c43MAT_Spoiler_Black", (.006, .006, .007), .10, 0.0, 1.0)[0]
-MATS["rim"] = shader("c43MAT_Rim_Silver", (.74, .75, .77), .16, 1.0, .6)[0]
-MATS["seat"] = shader("c43MAT_Seat_Leather", (.205, .032, .024), .50, 0.0)[0]
-trim, black = [], []
+MATS["glow"] = lights()
+MATS["black"] = shader("c43MAT_Gloss_Black", (.0027, .0030, .0037), .09, 0.0, 1.0)[0]
+MATS["spoiler"] = shader("c43MAT_Spoiler_Black", (.0024, .0027, .0033), .08, 0.0, 1.0)[0]
+MATS["piano"] = shader("c43MAT_Piano_Black", (.0018, .0021, .0030), .06, 0.0, 1.0)[0]
+MATS["rim"] = shader("c43MAT_Rim_Silver", (.262, .287, .323), .22, .92)[0]
+MATS["seat"] = red_leather()
+trim, black, splitter, glow, beams = [], [], [], [], []
 
 
 def mesh(kit, material):
@@ -735,7 +857,13 @@ def lip(loop, depth, turn, steps=4):
     return Soup(t, l)
 
 
-paint = paint.add(panel, lip(mouth, .030, .006), *(lip(l, .066, rolls(l), 8) for l in vents))
+paint = paint.add(panel, lip(mouth, .030, .006))
+for loop in vents:
+    # the skin's first turn is paint, then the opening is black
+    rolled = lip(loop, .066, rolls(loop), 8)
+    painted = np.arange(len(rolled.p)) % (len(rolled.p) // 2) < 3 * len(loop)
+    paint = paint.add(rolled.pick(painted))
+    black.append(rolled.pick(~painted))
 fresh = Skin(paint)
 
 
@@ -773,7 +901,7 @@ def scales(polygon, wide=.037, tall=.0148, wall=.0034, out=-.018, deep=.016):
 trim.append(cell(scales(mouth), "mesh"))
 trim.append(cell(sheet(grown(mouth, .015), -.055), "void"))
 for loop in vents:
-    trim.append(cell(sheet(grown(loop, .012), -.062), "void"))
+    black.append(sheet(grown(loop, .012), -.062))
 
 
 def on_front(x, z, side=1):
@@ -834,43 +962,54 @@ def along_lip(angle, cut):
 
 
 def center_piece():
-    # a shelf falling forward from the mouth, and pockets in its face between two struts
-    e = .0008
-    stations = [*np.linspace(0, .16, 6), .167 - e, .167 + e, .183 - e, .183 + e, *np.linspace(.20, .33, 6), .345, .36, .375, .39, .405, .42, .435, .45, SEAM - .001]
+    # a shelf over deep slots, and under them a thin blade that stands out in front
+    stations = [*np.linspace(0, .32, 12), .335, .345, .36, .375, .39, .405, .42, .435, .45, SEAM - .001]
     sections = []
     for x in sorted({*stations, *(-x for x in stations)}):
         ax = abs(x)
-        # past the pockets the shelf's edge drops to the blade's, at a slant
+        # past the slots the shelf's edge drops to the blade's, at a slant
         fall = ease(ax, [.335, .43], [0, 1])
-        edge_out, edge = .050 + .018 * fall, .238 - .052 * fall
-        blade = .075 - .003 * ease(ax, [.3, SEAM], [0, 1])
+        edge_out, edge = .046 + .022 * fall, .240 - .046 * fall
         root = .276 - .008 * ease(ax, [.40, SEAM], [0, 1])
-        deep = 0 if .167 < ax < .183 else ease(ax, [.335, .41], [.017, 0])
-        slot = edge - .007
-        at = lambda z: edge_out + (blade - edge_out) * np.clip((edge - z) / max(edge - .180, .004), 0, 1)
-        cut = [(-.014, root + .003), (-.002, root), (.010, root - .006), (edge_out - .004, edge + .003), (edge_out, edge), (at(slot), slot), (at(slot) - deep, slot - .003 * (deep > .001) - .0005),
-               (blade - .002, .1795), (blade + .002, .177), (blade + .003, .171), (blade - .002, .165), (-.03, .165)]
+        deep = ease(ax, [.335, .41], [.040, 0])
+        slot = edge - .006 + .003 * fall
+        top = min(.1925, slot - .002)
+        cut = [(-.014, root + .003), (-.002, root), (.010, root - .006), (edge_out - .004, edge + .003), (edge_out, edge), (edge_out - .001, slot),
+               (edge_out - .001 - deep, slot - .0005), (edge_out - .001 - deep, min(.196, slot - .001)), (.077, top), (.080, top - .003), (.080, .170), (.076, .165), (-.03, .165)]
         sections.append(along_lip(angle_of(np.array([ax]), np.array([.215]))[0], cut) * [np.sign(x) or 1, 1, 1])
     return loft(sections)
 
 
+def strut():
+    # stands in the slot, leaning outward on its way down to the blade
+    sections = []
+    for x, z, front_out in ((.156, .236, .047), (.178, .212, .058), (.200, .190, .071)):
+        inner, outer = (along_lip(angle_of(np.array([x + side]), np.array([.215]))[0], [(0, z), (front_out - .002, z), (front_out, z)]) for side in (-.006, .006))
+        sections.append([inner[0], inner[1], inner[2] * .75 + outer[2] * .25, inner[2] * .25 + outer[2] * .75, outer[1], outer[0]])
+    return loft(sections)
+
+
 def corner_piece():
-    # a low wide shelf under the vent that turns up into a thin plate at the wheel arch
+    # a low wide shelf under the vent, whose end climbs the bumper as a sharp triangle ahead of the wheel arch
     first = angle_of(np.array([SEAM + .001]), np.array([.215]))[0]
     last = END * 1.012
     sections = []
     for k in np.concatenate([[0, .02, .05], np.linspace(.09, .60, 9), np.linspace(.65, 1, 13)]):
+        angle = first + (last - first) * k
         root = ease(k, [0, .10, .25, .6, 1], [.267, .262, .252, .247, .247])
-        nose_out = ease(k, [0, .05, .5, 1], [.080, .084, .082, .066])
+        nose_out = ease(k, [0, .05, .5, 1], [.080, .084, .082, .070])
         low = [(-.012, root + .003), (0, root), (.010, root - .006), (.028, root - .4 * (root - .194) - .003), (nose_out - .016, .199), (nose_out - .005, .190), (nose_out, .181), (nose_out - .001, .171), (nose_out - .008, .160), (-.03, .159)]
-        plate = [(-.012, .304), (.004, .304), (.0085, .301), (.0105, .286), (.012, .262), (.0135, .235), (.0145, .215), (.0135, .200), (.008, .190), (-.03, .190)]
-        up = ease(k, [.62, .74, .88, 1], [0, .16, .84, 1])
-        sections.append(along_lip(first + (last - first) * k, np.array(low) * (1 - up) + np.array(plate) * up))
+        # the bumper bulges over its lower edge: the plate follows it
+        p, n = bumper(np.full(6, angle), np.array([.215, .338, .315, .285, .250, .222]))
+        ahead = n[0] * [1, 1, 0] / np.linalg.norm(n[0, :2])
+        bulge = np.maximum((p - p[0]) @ ahead, 0)
+        plate = [(bulge[1] - .012, .338), (bulge[1] + .004, .338), (bulge[1] + .007, .335), (bulge[2] + .008, .315), (bulge[3] + .009, .285), (bulge[4] + .012, .250), (bulge[5] + .017, .222), (.018, .200), (.010, .190), (-.03, .190)]
+        up = np.clip((k - .68) / .32, 0, 1) ** 1.15
+        sections.append(along_lip(angle, np.array(low) * (1 - up) + np.array(plate) * up))
     return loft(sections)
 
 
-black.append(center_piece())
-black.append(corner_piece().both())
+splitter += [center_piece(), strut().both(), corner_piece().both()]
 
 # ---- the rest of the old front ----
 
@@ -882,13 +1021,27 @@ _, soup = split(
     ((-1, -2.36, .14), (1, -2.05, .22)),
     ((.85, -1.15, .69), (.87, -.92, .725)),             # the v8 badges
 )
-# the grille turns black: the bars and the disc, not the star on it
+# the grille turns black: the frame, the bars and the disc, not the star on it
 star_black, soup = split(soup, ((-.101, -2.37, .48), (.101, -2.29, .71), False))
 star, star_black = split(star_black, ((-.073, -2.37, .54), (.073, -2.34, .68), False))
-bars, soup = split(soup, ((.05, -2.36, .47), (.47, -2.18, .73)))
+bars, soup = split(soup, ((-.47, -2.37, .46), (.47, -2.15, .74), False), ((.05, -2.36, .47), (.47, -2.18, .73)))
 write(front_trim, soup)
-black += [bars, star_black]
-trim.append(cell(star, "chrome"))
+# what lies behind the bars faces the garage's lights: matte, or it shines through them
+behind = (bars.n.mean(1)[:, 2] > .45) & (bars.center()[:, 1] > -2.32)
+trim.append(cell(bars.pick(behind), "void"))
+black += [bars.pick(~behind), star_black]
+trim.append(cell(star, "badge"))
+# the small badge across three bars, low on the car's left
+face = Skin(bars)
+hits = [(x, hit[0][1]) for x in np.arange(.268, .345, .004) if (hit := face.cast((x, -4, .548), (0, 1, 0)))]
+near = {}
+for x, y in hits:
+    near[round(x / .026)] = min(near.get(round(x / .026), (9, 9)), (y, x))
+lean, level = np.polyfit([x for _, x in near.values()], [y for y, _ in near.values()], 1)
+spot = np.array([.306, level + lean * .306 - .003, .548])
+frame = basis(spot, (1, lean, 0), (0, 0, 1))
+black.append(slab(np.array([(-.036, -.009), (.036, -.009), (.036, .009), (-.036, .009)]), 2, 0, .003).moved(frame))
+beams.append(lit(words("AMG", .0135, stretch=1.75, slant=.2, depth=.002, bold=.0006).moved(frame @ np.array(Matrix.Translation((0, 0, .0032)))), "white", .4))
 lens = mesh("SM_FrontKit", "light_glass")
 _, soup = split(read(lens), ((-.09, -2.37, .50), (.09, -2.35, .68), False))
 write(lens, soup)
@@ -897,7 +1050,7 @@ _, soup = split(read(badges), ((.52, -2.15, .28), (.74, -2.03, .41)))
 write(badges, soup)
 bpy.data.objects.remove(mesh("SM_FrontKit", "Chassis_0000_002"))
 
-# a thin bright line around the grille, on the paint's edge
+# a thin black line around the grille, on the paint's edge
 border = resample(rounded(np.array([(0, .7055), (.30, .700), (.405, .694), (.452, .684), (.460, .650), (.440, .585), (.385, .530), (.285, .497), (.14, .480), (0, .4745)]), 1, False), .02, False)
 ring = np.concatenate([border, (border * [-1, 1])[::-1][1:-1]])
 line = []
@@ -908,13 +1061,32 @@ line = np.array(line)
 good = ~np.isnan(line)
 spots = np.arange(len(line))
 line[~good] = np.interp(spots[~good], spots[good], line[good])
-trim.append(cell(tube(np.stack([ring[:, 0], line, ring[:, 1]], 1), .0022, 6, True), "satin"))
+black.append(tube(np.stack([ring[:, 0], line, ring[:, 1]], 1), .0022, 6, True))
 
-# the lamps: an amber reflector in the outer corner
+# the lamps: dark inside, a white line of light around them and an amber one in the outer corner
 lamps = mesh("SM_FrontKit", "Lights1")
-amber, soup = split(read(lamps), ((.76, -2.01, .62), (.82, -1.81, .76)))
-write(lamps, soup)
-trim.append(cell(amber, "amber"))
+soup = read(lamps)
+color = face_color(soup, lamps.data.materials[0])
+x, y, z = soup.center().T
+amber = (np.abs(x) > .76) & (y > -2.01) & (y < -1.81) & (z > .62) & (z < .76) & (color[:, 0] - color[:, 2] > .3)
+beams.append(lit(soup.pick(amber), "amber", .8))
+soup, color = soup.pick(~amber), color[~amber]
+label, boxes = parts(soup)
+brow = np.isin(label, [l for l, b in boxes.items() if within(b, (.48, -2.21, .56), (.77, -1.92, .76)) and b[3] - b[0] > .25 and b[5] - b[2] > .17]) & (color.mean(1) > .85)
+brow |= np.isin(label, [l for l in boxes if (label == l).sum() == 2]) & (np.abs(color - .408).max(1) < .02)
+bright = ~brow & (color.mean(1) > .37) & (np.ptp(color, axis=1) < .05)
+# the light is on the glass, which is too dark to shine through
+line = soup.pick(brow)
+glass = Skin(read(lens))
+for point in line.p.reshape(-1, 3):
+    hit = glass.cast((point[0], -5, point[2]), (0, 1, 0))
+    if hit:
+        point[:] = hit[0] + hit[1] * .0022
+beams.append(lit(Soup(line.p), "white"))
+marker = [hit for at in ((.790, .736), (.801, .729), (.811, .717), (.818, .702)) if (hit := glass.cast((at[0], -5, at[1]), (0, 1, 0)))]
+beams.append(lit(tube([p + n * .0006 for p, n in marker], .0055, 6, False, [n for _, n in marker], .4), "amber", .9).both())
+trim.append(cell(soup.pick(bright), "lamp"))
+write(lamps, soup.pick(~brow & ~bright))
 
 # ---- sides ----
 
@@ -965,7 +1137,7 @@ for s in SIDES:
         n = spot[1]
         right = np.cross([0, 0, 1], n)
         letters = words(text, height, stretch=stretch, slant=.1, depth=.0022, spacing=1.05).moved(basis(spot[0] + n * .0006, right, np.cross(n, right)))
-        trim.append(cell(letters, "chrome"))
+        trim.append(cell(letters, "badge"))
 
 rear_trim = mesh("SM_RearKit", "Details_MAT1")
 rear_soup = read(rear_trim)
@@ -988,22 +1160,19 @@ def skirt():
 black.append(skirt().both())
 
 
-def horn():
-    # the mirror's back corner drawn up to a point, by the window
-    base = np.array([(.905, -.545, 1.0905), (.880, -.470, 1.0885), (.825, -.452, 1.055), (.787, -.470, 1.000), (.786, -.560, .990), (.800, -.625, 1.030), (.845, -.610, 1.076)])
-    base = resample(rounded(base, 1), .024)
-    middle = base.mean(0)
-    tip = np.array([.764, -.452, 1.128])
-    sections = []
-    for k in np.linspace(0, 1, 9):
-        # the sides are hollow: they shrink early and arrive late
-        shrink = (1 - k) ** 1.55
-        spine = middle + (tip - middle) * k + np.array([.012, 0, .004]) * math.sin(math.pi * k)
-        sections.append(spine + (base - middle) * max(shrink, .015))
-    return loft(sections)
-
-
-black.append(horn().both())
+# the doors' black parts turn glossy, and the mirror's cap rises to a point by the window
+for obj in [o for o in bpy.data.objects if o.type == "MESH" and re.search(r"ANC_Door_(L_(0\d|1[0-6])|R_(0\d|1[0-7]))_", o.name) and "Details_MAT1" in o.data.materials[0].name]:
+    soup = read(obj)
+    dark = np.abs(face_color(soup, obj.data.materials[0]) - .13).max(1) < .03
+    if dark.any():
+        write(obj, soup.pick(~dark))
+        piece = soup.pick(dark)
+        far = np.hypot(np.abs(piece.p[..., 0]) - .832, piece.p[..., 1] + .475)
+        rise = .024 * np.maximum(0, 1 - far / .085) ** 1.6 * (piece.p[..., 2] > 1.05)
+        if rise.any():
+            piece.p[..., 2] += rise
+            piece = Soup(piece.p)
+        black.append(piece)
 
 # ---- the tail ----
 
@@ -1013,13 +1182,14 @@ def deck(x, y):
 
 
 def spoiler():
-    # the whole trunk's width: a raised middle, a step down on each side, then thin flat ends
-    across, along = np.linspace(-.630, .630, 55), np.linspace(0, 1, 11)
+    # the trunk lid's width: a raised middle with a slight dip, falling to rounded ends that melt into the lid
+    across, along = .606 * np.sin(np.linspace(-1, 1, 61) * 1.45) / math.sin(1.45), np.linspace(0, 1, 11)
     ax = abs(across)
-    lip_y = ease(ax, [-.1, 0, .1, .2, .3, .4, .5, .55, .6, .656], [2.207, 2.212, 2.207, 2.190, 2.160, 2.117, 2.066, 2.042, 2.012, 1.974])
-    height = ease(ax, [-.3, 0, .30, .37, .43, .49, .54, .60, .656], [.071, .075, .071, .064, .044, .026, .019, .016, .014])
-    reach = ease(ax, [-.3, 0, .3, .45, .6, .656], [.158, .165, .158, .128, .095, .080])
-    over = ease(ax, [-.3, 0, .3, .43, .54, .656], [.033, .034, .033, .022, .012, .008])
+    # ahead of where the lid drops off, also at the ends
+    lip_y = ease(ax, [-.1, 0, .1, .2, .3, .4, .5, .55, .606], [2.207, 2.212, 2.207, 2.190, 2.160, 2.117, 2.062, 2.030, 1.984])
+    height = ease(ax, [-.22, 0, .22, .35, .45, .53, .58, .606], [.052, .046, .052, .048, .039, .026, .011, -.004])
+    reach = ease(ax, [-.3, 0, .3, .45, .53, .58, .606], [.158, .165, .158, .130, .104, .062, .012])
+    over = ease(ax, [-.3, 0, .3, .43, .54, .606], [.030, .031, .030, .021, .009, 0])
     # the trunk's height under it, evened out: the skin there is a coarse mesh
     even = lambda y: np.polyval(np.polyfit(across, [deck(*at) for at in zip(across, y)], 8), across)
     edge = even(lip_y - .006)
@@ -1042,12 +1212,17 @@ tips = mesh("SM_RearKit", "Details_EXT1")
 _, soup = split(read(tips), ((.38, 2.05, .28), (.67, 2.32, .39)), ((.27, 2.21, .72), (.40, 2.27, .78)))
 write(tips, soup)
 _, rear_soup = split(rear_soup, ((.46, 1.93, .27), (.63, 2.10, .39)), ((-.36, 2.22, .73), (-.284, 2.26, .775), False))
+corner, rear_soup = split(rear_soup, ((.76, 1.94, .39), (.83, 2.06, .60)))
 label, boxes = parts(rear_soup)
 low = max((l for l, b in boxes.items() if b[2] < .29 and b[5] < .46 and b[4] > 2.29), key=lambda l: (label == l).sum())
-under = np.isin(label, [l for l, b in boxes.items() if l == low or (b[2] > .28 and b[5] < .295)])
+under = np.isin(label, [l for l, b in boxes.items() if l == low or (b[2] > .27 and b[5] < .295)])
 old = rear_soup.pick(under)
 WALL = .352
-write(rear_trim, rear_soup.pick(~under).add(clip(clip(old, 0, WALL, False), 0, -WALL, True)))
+rear_soup = rear_soup.pick(~under)
+metal = np.abs(face_color(rear_soup, rear_trim.data.materials[0]) - .784).max(1) < .03
+trim.append(cell(rear_soup.pick(metal), "badge"))
+write(rear_trim, rear_soup.pick(~metal))
+black += [corner, clip(clip(old, 0, WALL, False), 0, -WALL, True)]
 
 
 def housing(x, z):
@@ -1086,35 +1261,77 @@ for x, z in PIPES:
     for r, d in profile:
         loop = round_loop(0, 0, r)
         rings.append(np.stack([x + loop[:, 0], np.full(len(loop), y) + d - loop[:, 0] * math.tan(slope), z + loop[:, 1]], 1))
-    black.append(Soup(rows(rings[:3], True)).both())
-    trim.append(cell(Soup(rows(rings[2:5], True)).both(), "satin"))
-    trim.append(cell(Soup(np.concatenate([rows(rings[4:], True), fan(rings[-1])])).both(), "dark"))
+    trim.append(cell(Soup(rows(rings[:3], True)).both(), "tip"))
+    trim.append(cell(Soup(rows(rings[2:5], True)).both(), "tip"))
+    trim.append(cell(Soup(np.concatenate([rows(rings[4:], True), fan(rings[-1])])).both(), "void"))
 
-# four fins under the bumper
+# four short rounded ribs, tucked in under the bumper
+under_skin = Skin(old)
 for x in (.105, .262):
-    fin = rounded([(2.13, .296), (2.20, .350), (2.300, .405), (2.352, .402), (2.352, .372), (2.350, .300), (2.338, .236), (2.325, .232), (2.29, .262), (2.22, .285)], 1)
-    black.append(slab(fin, 0, x, .013).both())
+    face = []
+    for z in np.linspace(.276, .372, 9):
+        hit = under_skin.cast((x, 5, z), (0, -1, 0))
+        if hit:
+            face.append((hit[0][1], z))
+    face = np.array(face)
+    face[:, 0] = np.polyval(np.polyfit(face[:, 1], face[:, 0], 1), face[:, 1])
+    k = np.linspace(0, 1, len(face))
+    sections = []
+    for across, height in ((-.0085, .15), (-.0060, .72), (-.0020, 1), (.0020, 1), (.0060, .72), (.0085, .15)):
+        front = face + np.stack([.030 * np.sin(math.pi * np.clip(k * .92 + .04, 0, 1)) ** .7 * height, 0 * k], 1)
+        sections.append([(x + across, y, z) for y, z in [*front, *(face[::-1] - [.02, 0])]])
+    black.append(loft(sections).both())
 
 
-def blade():
-    # the corner behind the rear wheel: a flat edge sweeping back to the tips
-    path = np.array([(.878, 1.655), (.874, 1.70), (.864, 1.78), (.846, 1.86), (.815, 1.94), (.772, 2.01), (.72, 2.065)])
-    path = resample(path, .035, False)
+def apron():
+    # the lower corner behind the rear wheel: a low edge, flush with the bumper, back to the tips
+    path = resample(np.array([(.878, 1.655), (.874, 1.70), (.864, 1.78), (.846, 1.86), (.815, 1.94), (.772, 2.01), (.72, 2.065)]), .035, False)
     ahead = np.gradient(path, axis=0)
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
     side = np.stack([ahead[:, 1], -ahead[:, 0]], 1)
     sections = []
     for i, (p, n) in enumerate(zip(path, side)):
-        k = i / (len(path) - 1)
-        out = .058 * (1 - k) ** .8 + .010
-        z = .232 + .020 * k
-        sections.append([(*(p + n * o), z + h) for o, h in ((-.05, .012), (0, .012), (out - .004, .006), (out, .002), (out - .004, -.003), (-.05, -.004))])
+        z = .232 + .020 * i / (len(path) - 1)
+        sections.append([(*(p + n * o), z + h) for o, h in ((-.05, .014), (.001, .016), (.006, .008), (.006, -.004), (.001, -.010), (-.05, -.010))])
     return loft(sections)
 
 
-black.append(blade().both())
-fin = rounded([(1.652, .226), (1.652, .325), (1.668, .332), (1.745, .285), (1.80, .238), (1.80, .226)], 1)
-black.append(slab(fin, 0, .930, .009).both())
+black.append(apron().both())
+
+# the tail lamps: three lines of light in each, joined at the inner end
+lens = Skin(read(mesh("SM_RearKit", "light_glass")))
+HEART = np.array([.30, 1.75])       # they bend around this point
+
+
+def on_lens(a, z):
+    way = np.array([math.cos(a), math.sin(a), 0])
+    return lens.cast((*HEART + way[:2] * 1.5, z), -way)
+
+
+angles, low_z, high_z = [], [], []
+for a in np.radians(np.arange(4, 84, 2)):
+    hits = [z for z in np.arange(.75, .906, .004) if (hit := on_lens(a, z)) and np.linalg.norm(hit[0][:2] - HEART) > .3]
+    if hits and hits[-1] - hits[0] > .060:
+        angles.append(a)
+        low_z.append(hits[0])
+        high_z.append(hits[-1])
+angles = np.array(angles)
+low_z, high_z = (np.polyval(np.polyfit(angles, v, 4), angles) for v in (low_z, high_z))
+high_z, low_z = high_z - .017, low_z + .017
+loop = np.concatenate([np.stack([angles, high_z], 1), np.stack([angles, low_z], 1)[::-1]])
+for line in (rounded(loop, 2, False), np.stack([angles, (high_z + low_z) / 2], 1)[:-1]):
+    # meters both ways, so the points come evenly
+    line = resample(line * [.48, 1], .016, False) / [.48, 1]
+    hits = [hit for hit in (on_lens(a, z) for a, z in line) if hit]
+    beams.append(lit(tube([p + n * .0004 for p, n in hits], .0036, 6, False, [n for _, n in hits], .5), "red", .27).both())
+
+# the housing around them glows a dim ruby
+lamps = mesh("SM_RearKit", "Lights1")
+soup = read(lamps)
+color = face_color(soup, lamps.data.materials[0])
+pale = (np.ptp(color, axis=1) < .08) & (color.mean(1) > .15)
+beams.append(lit(soup.pick(pale), "red", .06))
+write(lamps, soup.pick(~pale))
 
 
 def back(x, z, out=0.0):
@@ -1135,7 +1352,7 @@ def relief(polygon, height, soft):
     return Soup(tris, smooth(tris, 45))
 
 
-pods = relief([(.184, .478), (.184, .596), (.292, .594), (.330, .578), (.392, .515), (.386, .482)], .022, .010).both()
+pods = relief([(.184, .478), (.184, .596), (.292, .594), (.330, .578), (.392, .515), (.386, .482)], .020, .022).both()
 write(body_obj, body.add(pods))
 
 # the plate: a made up one in alberta's colors
@@ -1155,9 +1372,10 @@ def card(w, h, z0, z1, r=.008):
 
 
 trim.append(cell(card(.316, .164, -.012, .001).moved(frame), "dark"))
-trim.append(cell(card(.304, .152, 0, .003).moved(frame), "white"))
-for text, x, y, height, stretch in (("Alberta", -.030, .045, .019, 1.05), ("Wild Rose Country", 0, -.064, .010, 1.1)):
-    trim.append(cell(words(text, height, stretch=stretch, depth=0, slant=.22).moved(frame @ np.array(Matrix.Translation((x, y, .0048)))), "blue"))
+# white, and lit by the lamps over it
+beams.append(lit(card(.304, .152, 0, .003).moved(frame), "white", .42))
+for text, x, y, height, stretch, bold in (("Alberta", -.026, .043, .0235, 1.08, .018), ("Wild Rose Country", 0, -.064, .0105, 1.12, .010)):
+    trim.append(cell(words(text, height, stretch=stretch, depth=0, slant=.22, bold=bold).moved(frame @ np.array(Matrix.Translation((x, y, .0048)))), "blue"))
 
 
 def stroke(path, wide):
@@ -1183,7 +1401,7 @@ LETTERS = {
     "G": [[(1, .76), (.95, .91), (.76, 1), (.24, 1), (.05, .91), (0, .76), (0, .24), (.05, .09), (.24, 0), (.76, 0), (.95, .09), (1, .24), (1, .48), (.58, .48)]],
 }
 PLATE = "FAKEAMG"
-wide, tall, line, pitch = .0280, .0600, .0064, .0360
+wide, tall, line, pitch = .0280, .0600, .0082, .0360
 for i, letter in enumerate(PLATE):
     lines = Soup(np.concatenate([stroke(np.array(path) * [wide - line, tall - line] + line / 2, line) for path in LETTERS[letter]]))
     lines = clip(clip(lines, 1, 0, True), 1, tall, False)
@@ -1211,7 +1429,7 @@ for shape, x, hole in ((four, -.279, [(.0055, .0095), (.0105, .0095), (.0105, .0
     loops = [letter] + ([np.array(hole)] if hole else [])
     walls = [rows([np.insert(l, 2, 0, 1), np.insert(l, 2, .004, 1)], True) for l in loops]
     number = Soup(np.concatenate([np.insert(v[f], 2, .004, 2), *walls]))
-    trim.append(cell(number.moved(basis(back(x, .7435) + n * .0005, (-1, 0, 0), back(x, .762) - back(x, .7435))), "chrome"))
+    trim.append(cell(number.moved(basis(back(x, .7435) + n * .0005, (-1, 0, 0), back(x, .762) - back(x, .7435))), "badge"))
 
 # two parking sensors over the diffuser
 for x in (.185, .43):
@@ -1223,7 +1441,7 @@ for x in (.185, .43):
 # ---- the wheels ----
 
 BEAD = .283     # where the rim starts: a taller wheel in a thinner tire
-RING = -.045    # the flat riveted ring, this far in from the rim's edge
+RING = -.052    # the flat bolted ring, this far in from the rim's edge
 
 
 def lathe(profile, n=72):
@@ -1278,26 +1496,29 @@ def arms(hub):
 
 def wheel(width, hub):
     # facing +x, its outer edge at 0. hub: how deep the middle sits
-    # a rolled edge, a polished lip falling to the ring, the ring, and its inner edge
-    lip_line = [(.283, -.016), (.283, -.004), (.2815, -.0008), (.2785, 0), (.2755, -.0010), (.2735, -.0040), (.2700, -.0095), (.2650, -.0170), (.2600, -.0250), (.2555, -.0340), (.2525, RING + .0005),
-                (.2505, RING), (.2495, RING), (.2215, RING), (.2200, RING - .0015), (.2195, RING - .016)]
-    face = rows(lathe(lip_line, 84), True)
-    out = np.cross(face[:, 1] - face[:, 0], face[:, 2] - face[:, 0])
+    # a rolled edge, a polished lip stepping down to the ring, the ring, and its inner edge
+    polished = [(.283, -.016), (.283, -.004), (.2815, -.0008), (.2785, 0), (.2755, -.0010), (.2740, -.0035), (.2725, -.0080), (.2655, -.0105), (.2640, -.0130), (.2560, -.0280), (.2500, -.0420), (.2475, RING)]
+    flat = [(.2475, RING), (.2465, RING), (.2215, RING), (.2200, RING - .0015), (.2195, RING - .016)]
+
+    def turned(line):
+        t = rows(lathe(line, 84), True)
+        return Soup(t if np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])[:, 0].sum() > 0 else t[:, ::-1])
+
     spokes, seat = arms(hub)
-    rim = [Soup(face if out[:, 0].sum() > 0 else face[:, ::-1]), spokes]
+    rim = [turned(flat), spokes]
     barrel = rows(lathe([(.2195, RING - .016), (.246, RING - .024), (.258, -width + .03), (.270, -width), (.283, -width), (.283, -.016)], 48), True)
-    detail = [cell(Soup(barrel).add(Soup(barrel[:, ::-1])), "barrel")]
+    detail = [cell(Soup(barrel).add(Soup(barrel[:, ::-1])), "barrel"), cell(turned(polished[:7]), "badge"), cell(turned(polished[6:]), "lip")]
 
     def ring(y, z, r, d, n):
         turn = np.arange(n) / n * 2 * math.pi
         return np.stack([np.full(n, d), y + r * np.cos(turn), z + r * np.sin(turn)], 1)
 
-    # rivets: two inside each pair of arms, three between the pairs
+    # twenty small bolts on the ring: one inside each pair of arms, three between the pairs
     for i in range(5):
-        for off in (-5.2, 5.2, 26, 36, 46):
+        for off in (0, 26, 36, 46):
             a = math.radians(72 * i + 90 + off)
-            y, z = .2365 * math.cos(a), .2365 * math.sin(a)
-            detail.append(cell(Soup(outward(np.concatenate([rows([ring(y, z, r, RING + d, 8) for r, d in ((.0050, -.001), (.0050, .0014), (.0036, .0038))], True), fan(ring(y, z, .0036, RING + .0038, 8))]))), "chrome"))
+            y, z = .2345 * math.cos(a), .2345 * math.sin(a)
+            detail.append(cell(Soup(outward(np.concatenate([rows([ring(y, z, r, RING + d, 8) for r, d in ((.0048, -.001), (.0048, .0016), (.0034, .0036))], True), fan(ring(y, z, .0034, RING + .0036, 8))]))), "badge"))
     # a round hole at each bolt, with a soft edge
     for i in range(5):
         a = math.radians(72 * i + 90)
@@ -1308,14 +1529,16 @@ def wheel(width, hub):
     a = math.radians(90 + 31)
     stem = np.array([(RING - .010, .212), (RING + .001, .219), (RING + .006, .231)])
     detail.append(cell(tube([(d, r * math.cos(a), r * math.sin(a)) for d, r in stem], .0032, 7, normal=(1, 0, 0)), "dark"))
-    # the cap and its star, polished like the rest
+    # the cap: a dark dish in a polished ring, with a raised star
     top = hub + .008
-    cup = [ring(0, 0, r, top + d, 36) for r, d in ((.0345, -.026), (.0345, -.002), (.0335, .0003), (.0315, .0005), (.0300, -.0012))]
-    detail.append(cell(Soup(outward(np.concatenate([rows(cup, True), fan(cup[-1])]))), "cap"))
+    cup = [ring(0, 0, r, top + d, 36) for r, d in ((.0345, -.026), (.0345, -.0010), (.0338, .0008), (.0322, .0010), (.0310, -.0006), (.0290, -.0016))]
+    cup = Soup(outward(np.concatenate([rows(cup, True), fan(cup[-1])])))
+    inner = np.hypot(*cup.center()[:, 1:].T) < .0308
+    detail += [cell(cup.pick(~inner), "badge"), cell(cup.pick(inner), "cap")]
     a = np.radians(90 + 60 * np.arange(6))
-    r = np.where(np.arange(6) % 2, .0062, .0292)
-    points = np.stack([np.full(6, top - .0010), r * np.cos(a), r * np.sin(a)], 1)
-    detail.append(cell(Soup(np.stack([np.broadcast_to([top + .0045, 0, 0], points.shape), points, np.roll(points, -1, 0)], 1)), "chrome"))
+    r = np.where(np.arange(6) % 2, .0060, .0298)
+    points = np.stack([np.full(6, top - .0012), r * np.cos(a), r * np.sin(a)], 1)
+    detail.append(cell(Soup(np.stack([np.broadcast_to([top + .0050, 0, 0], points.shape), points, np.roll(points, -1, 0)], 1)), "badge"))
     return rim[0].add(*rim[1:]), detail[0].add(*detail[1:])
 
 
@@ -1345,7 +1568,7 @@ for hub in hubs:
     name, (center, width) = min(middle.items(), key=lambda kv: np.linalg.norm(kv[1][0] - mid))
     s = np.sign(center[0])
     # the front wheels are the deeper ones
-    rim, detail = wheel(width - .012, -.060 if center[1] < 0 else -.050)
+    rim, detail = wheel(width - .012, -.070 if center[1] < 0 else -.060)
     move = np.eye(4)
     move[0, 0] = s
     move[:3, 3] = center + [s * (width / 2 - .004), 0, 0]
@@ -1355,61 +1578,386 @@ for hub in hubs:
     place(base, rim.moved(move), "rim", parent)
     place(base.replace("Rim", "Rim_Detail"), detail.moved(move), "trim", parent)
 
-# the front calipers move in a little, clear of the deeper wheels
+# the calipers move in a little, clear of the deeper wheels
 for obj in [o for o in bpy.data.objects if o.type == "MESH" and "Tire_Brake1" in o.data.materials[0].name]:
     soup = read(obj)
-    if soup.p[..., 1].mean() < 0:
-        soup.p[..., 0] -= np.sign(soup.p[..., 0].mean()) * .018
-        write(obj, soup)
+    soup.p[..., 0] -= np.sign(soup.p[..., 0].mean()) * (.026 if soup.p[..., 1].mean() < 0 else .008)
+    write(obj, soup)
+
 
 # silver calipers: the orange becomes a light grey, the letters stay dark
-caliper = next(m for m in bpy.data.materials if "Tire_Brake1" in m.name)
-for node in caliper.node_tree.nodes:
-    if node.type == "TEX_IMAGE" and any(l.to_socket.name == "Base Color" for l in node.outputs[0].links):
-        image = node.image
-        pixels = np.empty(len(image.pixels), np.float32)
-        image.pixels.foreach_get(pixels)
-        pixels = pixels.reshape(-1, 4)
-        warm = np.clip((pixels[:, 0] - pixels[:, 2]) / .42, 0, 1)
-        # what isn't orange here is the black print over it
-        grey = .055 + .66 * warm
-        region = pixels[:, 0] - pixels[:, 2] > .02
-        pixels[region, :3] = grey[region, None]
-        silver = bpy.data.images.new("c43_caliper", *image.size)
-        silver.pixels.foreach_set(pixels.ravel())
-        silver.pack()
-        node.image = silver
+def silver(pixels):
+    warm = np.clip((pixels[..., 0] - pixels[..., 2]) / .42, 0, 1)
+    # what isn't orange here is the black print over it
+    region = pixels[..., 0] - pixels[..., 2] > .02
+    pixels[region, :3] = (.05 + .70 * warm)[region, None]
+    # the front ones say just AMG, straight, in place of their ceramic brakes' print. the rear ones say nothing
+    rows_down = pixels[::-1]
+    letters = rows_down[86:113, 36:222, :3].copy()
+    rows_down[84:182, 14:242, :3] = .75
+    rows_down[138:165, 36:222, :3] = letters
+
+
+caliper = find_material("Tire_Brake1")
+repaint(caliper, "c43_caliper", silver)
 for node in caliper.node_tree.nodes:
     if node.type == "BSDF_PRINCIPLED" and not node.inputs["Metallic"].links:
-        node.inputs["Metallic"].default_value = .35
-        node.inputs["Roughness"].default_value = .38
+        node.inputs["Metallic"].default_value = .60
+        node.inputs["Roughness"].default_value = .34
 
-# ---- the front seats ----
 
-seats = []
-for obj in [o for o in bpy.data.objects if o.type == "MESH" and ("D_Body_" in o.name or "SM_Interior" in o.name)]:
-    if not any(k in obj.data.materials[0].name for k in ("Details_MAT1", "Details_INT1")):
-        continue
-    soup = read(obj)
-    leather, rest = split(soup, ((.112, -.262, .395), (.592, .50, 1.245)))
-    if len(leather.p):
-        seats.append(leather)
-        write(obj, rest)
+# matte black rubber
+def rubber(pixels):
+    grey = np.clip(pixels[..., :3].mean(-1) * .54, .035, .17)
+    pixels[..., :3] = grey[..., None] * (.97, 1.02, 1.17)
+
+
+tread = tires[0].data.materials[0]
+repaint(tread, "c43_tire", rubber, 256)
+plain(tread, .92)
+
+# ---- the cabin ----
+
+DARK, SILVER, ORANGE = (np.array(c) / 255 for c in ((54, 54, 54), (200, 200, 200), (249, 89, 71)))
+
+
+def around(low, high, mirrored=True):
+    # the parts inside a box
+    return lambda box: within(box, low, high, mirrored)
+
+
+def same(*boxes, both=False):
+    # the parts that fill exactly these boxes, on both sides of the car if asked
+    want = [*boxes, *((-b[3], b[1], b[2], -b[0], b[4], b[5]) for b in boxes if both)]
+    return lambda box: any(np.abs(np.subtract(box, w)).max() < .004 for w in want)
+
+
+class Stock:
+    # the cabin's loose parts. what is taken gets a new material, the rest goes back
+    def __init__(self):
+        self.items = []
+        for obj in [o for o in bpy.data.objects if o.type == "MESH" and any(k in o.name for k in ("D_Body_", "SM_Interior", "ANC_Door_", "ANC_SteeringWheel"))]:
+            material = obj.data.materials[0]
+            if not any(k in material.name for k in ("Details_MAT1", "Details_INT1")):
+                continue
+            soup = read(obj)
+            label, boxes = parts(soup)
+            self.items.append((obj, soup, label, boxes, face_color(soup, material), np.zeros(len(soup.p), bool)))
+
+    def take(self, test, tint=None, where=None):
+        # test: which parts. tint: only their faces in this color. where: only faces centered there
+        out = [Soup(np.zeros((0, 3, 3)))]
+        for _, soup, label, boxes, color, gone in self.items:
+            mask = np.isin(label, [l for l, b in boxes.items() if test(b)]) & ~gone
+            if tint is not None:
+                mask &= np.abs(color - tint).max(1) < .05
+            if where is not None and mask.any():
+                mask &= where(*soup.center().T)
+            gone |= mask
+            out.append(soup.pick(mask))
+        return out[0].add(*out[1:])
+
+    def left(self):
+        soups = [soup.pick(~gone) for _, soup, _, _, _, gone in self.items]
+        return soups[0].add(*soups[1:])
+
+    def close(self):
+        for obj, soup, _, _, _, gone in self.items:
+            if gone.any():
+                write(obj, soup.pick(~gone))
+
+
+def refine(soup, size):
+    # splits long edges, so light that is stored on the corners can fade across a big face
+    while True:
+        edge = np.linalg.norm(np.roll(soup.p, -1, 1) - soup.p, axis=2)
+        long = edge.max(1) > size
+        if not long.any():
+            return soup
+        i, first = np.arange(long.sum()), edge.argmax(1)[long]
+        halves = []
+        for channel in (soup.p[long], soup.n[long], soup.uv[long]):
+            a, b, c = (channel[i, (first + k) % 3] for k in range(3))
+            halves.append(np.concatenate([np.stack([a, (a + b) / 2, c], 1), np.stack([(a + b) / 2, b, c], 1)]))
+        soup = soup.pick(~long).add(Soup(*halves))
+
+
+def flipped(points):
+    return np.array(points) * [-1, 1, 1]
+
+
+stock = Stock()
+fit, seats, gloss, wheel_trim, wheel_glow = [], [], [], [], []
+
+# the front seats: red leather with small holes in the middle panels, matte black shells
+seat = stock.take(around((.112, -.262, .395), (.592, .50, 1.245)))
+mid, way = seat.center(), seat.n.mean(1)
+back = (way[:, 1] > .35) & (mid[:, 1] > .28)
+fit.append(cell(seat.pick(back), "shell"))
+seat = seat.pick(~back)
+mid, way = seat.center(), seat.n.mean(1)
+panel = np.abs(np.abs(mid[:, 0]) - .349) < .125
+cushion = panel & (way[:, 2] > .5) & (mid[:, 2] < .72)
+backrest = panel & (way[:, 1] < -.4) & (mid[:, 2] > .6) & (mid[:, 2] < .99)
+seat.uv[:] = 0
+seat.uv[cushion] = seat.p[cushion][..., :2] / PORE
+seat.uv[backrest] = seat.p[backrest][..., ::2] / PORE
+seats.append(seat)
+fit.append(cell(stock.take(same((.134, .368, .84, .534, .507, 1.214), (.151, .422, .871, .537, .502, 1.03), (.1, -.252, .368, .185, .357, .534), (.112, -.253, .368, .587, .357, .593), (.119, .081, .368, .155, .357, .534), both=True)), "shell"))
+# the rear seats
+bench = stock.take(lambda box: True, None, lambda x, y, z: (np.abs(x) < .53) & (y > .49) & (y < 1.30) & (z > .38) & (z < 1.16))
+bench.uv[:] = 0
+seats.append(bench)
+
+# the console: piano black where the carbon was, without the clock's knob, outlined in silver and light
+fascia = mesh("SM_Interior", "Carbon1")
+gloss.append(read(fascia))
+bpy.data.objects.remove(fascia)
+stock.take(same((-.018, -.449, .719, .018, -.43, .749)))
+edge = np.array([(.110, -.579, .902), (.134, -.577, .895), (.149, -.571, .887), (.159, -.563, .876), (.163, -.553, .862), (.162, -.540, .846), (.147, -.488, .778), (.126, -.426, .692), (.120, -.405, .674), (.115, -.382, .664), (.110, -.354, .661), (.100, -.278, .663), (.086, -.106, .672)])
+for side in (np.array, flipped):
+    fit.append(cell(tube(side(edge + [0, .001, .001]), .0022, 6), "satin"))
+    glow.append(lit(tube(side(edge[3:] + [.0045, 0, -.001]), .0021, 5), "blue", LINE))
+    # and a line along the armrest's foot
+    glow.append(lit(tube(side([(.1015, -.095, .692), (.1015, .07, .690), (.1015, .235, .688)]), .0018, 5), "blue", LINE))
+
+
+# the doors: black above, brushed metal around the speaker, red leather below
+def off_speaker(x, y, z):
+    return np.hypot(y + .44, z - .858) > .072
+
+
+def door_middle(x, y, z):
+    return (z > .56) & (z < .875) & (np.abs(x) < .72) & (y > -.70) & (y < .36) & off_speaker(x, y, z)
+
+
+R_CARD = (-.755, -.644, .466, -.631, .377, .966)    # one loose part on this side
+fit.append(brush(stock.take(same((.666, -.635, .818, .684, -.214, .95), both=True))))
+gloss.append(stock.take(same((.623, -.44, .695, .687, -.317, .799), both=True)))
+# the armrest's top holds the window switches
+arms = stock.take(around((.60, -.66, .42), (.76, .42, 1.03)), DARK, lambda x, y, z: (np.abs(x) < .688) & (y > -.445) & (y < -.31) & (z > .69) & (z < .80))
+level = np.abs(arms.n.mean(1)[:, 2]) > .4
+gloss.append(arms.pick(level))
+bowls = refine(stock.take(same((.688, -.348, .737, .726, -.166, .798), both=True)), .03)
+glow.append(lit(bowls, "blue", lambda p: .03 + .22 * np.clip((p[..., 2] - .735) / .063, 0, 1) ** 1.8))
+pockets = stock.take(same((.722, -.554, .466, .739, -.114, .611))).add(stock.take(same(R_CARD), None, lambda x, y, z: (x < -.718) & (z < .615) & (y > -.56) & (y < -.10)))
+glow.append(lit(refine(pockets, .05), "blue", lambda p: .02 + .26 * np.clip((p[..., 2] - .47) / .14, 0, 1) ** 2.2))
+for side in (np.array, flipped):
+    glow.append(lit(tube(side([(.692, -.335, .797), (.693, -.255, .799), (.692, -.180, .797)]), .0020, 5), "blue", LINE))
+    glow.append(lit(tube(side([(.720, -.545, .610), (.720, -.33, .612), (.720, -.12, .610)]), .0024, 5), "blue", LINE))
+card = arms.pick(~level).add(stock.take(around((.60, -.66, .42), (.76, .42, 1.03)), DARK, door_middle))
+# straight edges: black ahead of the pull, behind the speaker and under the armrest
+card, black_card = clip(card, 1, -.47, True), clip(card, 1, -.47, False)
+card, under = clip(card, 2, .66, True), clip(card, 2, .66, False)
+front, card = clip(card, 1, -.36, False), clip(card, 1, -.36, True)
+front, behind = clip(front, 2, .80, False), clip(front, 2, .80, True)
+card = card.add(front)
+card.uv[:] = 0
+seats.append(card)
+fit.append(cell(black_card.add(under, behind), "leather"))
+fit.append(cell(stock.take(around((.60, -.68, .46), (.76, .39, .97)), ORANGE, off_speaker), "leather"))
+fit.append(cell(stock.take(same(R_CARD), ORANGE), "leather"))
+
+# the passenger's dash: a brushed strip
+fit.append(brush(stock.take(same((-.507, -.676, .639, .549, -.104, 1.046)), SILVER, lambda x, y, z: x < -.1)))
+
+
+def turbine(center, normal, radius, depth, stands=False, housed=True):
+    # a round vent. looking along its axis: a glowing well, twelve slanted blades and an oval hub
+    normal = np.array(normal, float) / np.linalg.norm(normal)
+    at = basis(np.array(center) + normal * (depth if stands else 0), np.cross((0, 0, 1), normal), (0, 0, 1))
+    circle = np.arange(24) / 24 * 2 * math.pi
+    ring = lambda r, d, squash=1.0: np.stack([r * np.cos(circle), r * squash * np.sin(circle), np.full(24, d)], 1)
+    facing = lambda t: Soup(np.where((np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])[:, 2] < 0)[:, None, None], t[:, ::-1], t))
+    well = facing(np.concatenate([rows([ring(radius, -.001), ring(radius * .97, -depth * .9), ring(radius * .55, -depth)], True), fan(ring(radius * .55, -depth))]))
+    glow.append(lit(well, "blue", lambda p: np.where(p[..., 2] > -depth * .5, .16, .08 + .40 * np.clip(np.hypot(p[..., 0], p[..., 1]) / radius, 0, 1) ** 2)).moved(at))
+    blades, tips = [], []
+    near, far, thin, front, rear = radius * .24, radius * .975, .0011, -.0025, -depth * .75
+    for i in range(12):
+        spot = lambda r, turn, d: (r * math.cos(i * math.pi / 6 + turn), r * math.sin(i * math.pi / 6 + turn), d)
+        blades += [[spot(near, 0, front), spot(far, 0, front), spot(far, .27, rear)], [spot(near, 0, front), spot(far, .27, rear), spot(near, .27, rear)]]
+        a, b, c, d = (spot(r, w / r, front + .0003) for r, w in ((near, -thin), (far, -thin), (far, thin), (near, thin)))
+        tips += [[a, b, c], [a, c, d]]
+    fit.append(cell(facing(np.array(blades)), "leather").moved(at))
+    fit.append(cell(facing(np.array(tips)), "smoke").moved(at))
+    fit.append(cell(facing(rows([ring(radius * .40, -.004, .74), ring(radius * .40, .0004, .74), ring(radius * .33, .0010, .70)], True)), "chrome").moved(at))
+    fit.append(cell(facing(np.concatenate([rows([ring(radius * .33, .0010, .70), ring(radius * .22, .0016, .70)], True), fan(ring(radius * .22, .0016, .70))])), "leather").moved(at))
+    if stands:
+        fit.append(cell(facing(rows([ring(radius * 1.13, -depth - .004), ring(radius * 1.12, -.0006), ring(radius * 1.06, .0008), ring(radius, -.0005)], True)), "chrome").moved(at))
+    if not housed:
+        fit.append(cell(Soup(outward(rows([ring(radius * 1.03, -.002), ring(radius * 1.02, -depth), ring(radius * .4, -depth - .001)], True))), "leather").moved(at))
+
+
+# the old vents' fins go, their chrome rings stay
+rings = same((-.044, -.551, .828, .044, -.503, .888), (-.042, -.567, .833, .041, -.499, .906), (-.036, -.535, .84, .036, -.499, .904), (-.038, -.535, .839, .038, -.499, .906),
+             (.06, -.552, .827, .146, -.512, .887), (.064, -.572, .83, .146, -.508, .903), (.069, -.544, .838, .141, -.508, .902), (.067, -.545, .836, .143, -.508, .903),
+             (.541, -.571, .905, .624, -.558, .945), (.544, -.565, .873, .621, -.552, .943), (-.624, -.571, .864, -.541, -.551, .945), both=True)
+places = [around((-.05, -.63, .815), (.05, -.49, .915), False), around((.055, -.63, .815), (.152, -.49, .915)), around((.538, -.63, .86), (.628, -.52, .95))]
+stock.take(lambda box: not rings(box) and any(place_(box) for place_ in places))
+turbine((0, -.5175, .8720), (0, .88, .47), .0365, .026)
+for s in SIDES:
+    turbine((s * .105, -.5270, .8690), (s * .08, .874, .478), .0365, .026)
+    turbine((s * .5825, -.5580, .9070), (0, .985, .17), .0365, .026, housed=False)
+
+# the rear console: black, two more vents, a small silver socket between them and a line of light
+tail_end = stock.take(same((-.097, .251, .423, .097, .318, .65), (0, .254, .65, .097, .318, .717), (-.097, .254, .65, 0, .318, .717)))
+gloss.append(tail_end)
+tail_skin = Skin(tail_end)
+for s in SIDES:
+    turbine(*tail_skin.cast((s * .0475, .8, .597), (0, -1, 0)), .034, .013, True)
+spot = tail_skin.cast((0, .8, .553), (0, -1, 0))[0]
+turn = np.arange(16) / 16 * 2 * math.pi
+fit.append(cell(tube(np.stack([spot[0] + .011 * np.cos(turn), np.full(16, spot[1] + .002), spot[2] + .011 * np.sin(turn)], 1), .0022, 5, True, (0, 1, 0)), "satin"))
+line = [tail_skin.cast((x, .8, .528), (0, -1, 0)) for x in np.linspace(-.075, .075, 5)]
+glow.append(lit(tube([p + n * .001 for p, n in line], .0020, 5), "blue", LINE))
+
+# the front footwells, lit from under the dash
+LAMPS = np.array([(.36, -.66, .66), (-.36, -.66, .66)])
+
+
+def footlight(p):
+    far = np.linalg.norm(p[..., None, :] - LAMPS, axis=-1).min(-1)
+    return .36 / (1 + (far / .18) ** 2.5)
+
+
+floor = refine(stock.take(same((.091, -.748, .374, .609, .428, .374), both=True)), .08)
+ahead = floor.center()[:, 1] < -.2
+fit.append(cell(floor.pick(~ahead), "suede"))
+wells = refine(stock.take(same((-.735, -.927, .374, .695, 1.304, 1.37), (.146, -.927, .374, .626, -.547, .705), (.09, -.927, .374, .19, .578, .705), both=True), None,
+                          lambda x, y, z: (np.abs(x) > .09) & (np.abs(x) < .68) & (y > -.93) & (y < -.32) & (z > .36) & (z < .70)), .08)
+glow.append(lit(floor.pick(ahead).add(wells), "blue", footlight))
+# mats with a light grey border, and the footrest left of the brake: brushed steel with rubber studs
+outline = rounded([(.170, -.25), (.600, -.25), (.595, -.70), (.175, -.70)], 2)
+v, f = fill(outline, [], .08)
+carpet = Soup(np.insert(v[f], 2, .3795, 2))
+carpet = carpet if carpet.n[..., 2].mean() > 0 else Soup(carpet.p[:, ::-1])
+fit.append(cell(carpet.both(), "void"))
+fit.append(cell(tube(np.insert(outline, 2, .3800, 1), .0045, 5, True).both(), "stitch"))
+rest = basis((.548, -.790, .505), (-1, 0, 0), (0, -.080, .155))
+fit.append(brush(slab(rounded([(-.036, -.082), (.036, -.082), (.036, .082), (-.036, .082)], 2), 2, 0, .008), 0).moved(rest))
+for y in np.linspace(-.060, .036, 5):
+    for x in (-.0165, .0165):
+        fit.append(cell(slab(rounded([(x - .012, y - .004), (x + .012, y - .004), (x + .012, y + .004), (x - .012, y + .004)], 1), 2, .005, .005), "dark").moved(rest))
+fit.append(cell(words("AMG", .011, stretch=1.7, slant=.2, depth=.0008), "dark").moved(rest @ np.array(Matrix.Translation((0, .058, .004)))))
+
+# the steering wheel: black leather above and below, suede where the hands go, brushed metal spokes
+grip = stock.take(same((.156, -.486, .774, .337, -.36, 1.059), (.351, -.486, .774, .532, -.36, 1.059), (.158, -.402, .726, .295, -.344, .866), (.393, -.399, .726, .526, -.344, .866)))
+wheel_trim.append(cell(clip(grip, 2, .965, True).add(clip(grip, 2, .805, False)), "leather"))
+wheel_trim.append(cell(clip(clip(grip, 2, .805, True), 2, .965, False), "suede"))
+# the red mark at the top becomes plain leather
+wheel_trim.append(cell(stock.take(around((.335, -.50, 1.02), (.355, -.44, 1.065), False)), "leather"))
+wheel_trim.append(cell(stock.take(around((.18, -.46, .72), (.51, -.34, .95), False), SILVER), "satin"))
+fit.append(cell(stock.take(same((.159, -.524, .839, .294, -.45, .918), (.394, -.524, .839, .529, -.45, .918), (.159, -.524, .839, .289, -.45, .911), (.399, -.524, .839, .529, -.45, .911))), "satin"))
+# the amg drive unit: a round dial on the right, two small screens on the left
+AWAY, UP = np.array([0, .957, .29]), np.array([0, -.29, .957])
+dial = basis(np.array([.2630, -.3795, .8265]) + AWAY * .003, (-1, 0, 0), UP)
+turn = np.arange(24) / 24 * 2 * math.pi
+disc = lambda r, d: np.stack([r * np.cos(turn), r * np.sin(turn), np.full(24, d)], 1)
+wheel_trim.append(cell(Soup(outward(rows([disc(.0185, -.010), disc(.0185, .002), disc(.0172, .0032), disc(.0158, .0024), disc(.0158, -.010)], True))), "satin").moved(dial))
+wheel_trim.append(cell(Soup(fan(disc(.0159, .0020))), "void").moved(dial))
+wheel_glow.append(lit(words("S+", .0125, stretch=.95, depth=0), "red", .9).moved(dial @ np.array(Matrix.Translation((0, -.0062, .0026)))))
+wheel_glow.append(lit(tube(disc(.0146, .0024), .0005, 4, True), "ice", .55).moved(dial))
+for lift, sign in ((.0095, "M"), (-.0095, "ESP")):
+    key = basis(np.array([.4310, -.3835, .8230]) + AWAY * .004 + UP * lift, (-1, 0, 0), UP)
+    frame = rounded([(-.0155, -.0085), (.0155, -.0085), (.0155, .0085), (-.0155, .0085)], 2)
+    wheel_trim.append(cell(slab(frame, 2, -.003, .010), "satin").moved(key))
+    wheel_trim.append(cell(slab(frame * [.90, .82], 2, .0018, .0012), "void").moved(key))
+    wheel_glow.append(lit(words(sign, .0062, stretch=1.2, depth=0), "ice", .8).moved(key @ np.array(Matrix.Translation((0, -.0010, .0028)))))
+    wheel_glow.append(lit(slab([(-.009, -.0046), (.009, -.0046), (.009, -.0038), (-.009, -.0038)], 2, .0026, .0004), "ice", .5).moved(key))
+
+# light grey seams: along the dash's edge, the tops of the doors and the armrest's two lids
+cabin = Skin(stock.left())
+
+
+def seam(path, toward):
+    # a row of stitches on what lies beyond a path
+    hits = [cabin.cast(p, toward) for p in resample(path, .012, False)]
+    tris = []
+    for start, end in zip(hits, hits[1:]):
+        if start is None or end is None or np.linalg.norm(end[0] - start[0]) > .02:
+            continue
+        along = end[0] - start[0]
+        wide = np.cross(start[1], along)
+        wide *= .0007 / np.linalg.norm(wide)
+        a, b = start[0] + along * .15 + start[1] * .0007, end[0] - along * .15 + end[1] * .0007
+        tris += [[a - wide, b - wide, b + wide], [a - wide, b + wide, a + wide]]
+    return cell(Soup(np.array(tris)), "stitch")
+
+
+BELOW = (0, 0, -1)
+for start, end in ((-.572, -.19), (.19, .572)):
+    edge = []
+    for x in np.linspace(start, end, 30):
+        # the first flat spot, coming from the seats
+        tops = (cabin.cast((x, y, 1.15), BELOW) for y in np.arange(-.45, -.80, -.004))
+        edge += [top[0] for top in tops if top and top[1][2] > .8 and top[0][2] > .93][:1]
+    fit.append(seam([(x, y - .014, 1.15) for x, y, _ in edge], BELOW))
+for s in SIDES:
+    fit.append(seam([(s * .5, -.44, .966), (s * .5, -.1, .976), (s * .5, .34, .986)], (s, 0, 0)))
+    fit.append(seam([(s * .078, -.09, .85), (s * .078, .27, .85)], BELOW))
+
+stock.close()
+place("c43:SM_Cabin_0000_MAT_Trim_0", fit[0].add(*fit[1:]), "trim")
+place("c43:SM_Cabin_0000_MAT_Piano_0", gloss[0].add(*gloss[1:]), "piano")
+place("c43:SM_Cabin_0000_MAT_Ambient_0", glow[0].add(*glow[1:]), "glow")
 place("c43:SM_Interior_0000_MAT_Seat_Leather_0", seats[0].add(*seats[1:]), "seat")
+hub = next(o for o in bpy.data.objects if o.type == "EMPTY" and "ANC_SteeringWheel_05" in o.name)
+place("c43:ANC_SteeringWheel_05_MAT_Trim_0", wheel_trim[0].add(*wheel_trim[1:]), "trim", hub)
+place("c43:ANC_SteeringWheel_05_MAT_Ambient_0", wheel_glow[0].add(*wheel_glow[1:]), "glow", hub)
+
+
+def stitching(pixels):
+    # light grey where it was red: the seams are the picture's top rows
+    top = pixels[-32:]
+    warm = (top[..., 0] > .25) & (top[..., 0] > 1.5 * top[..., 1])
+    top[~warm, :3] *= .5
+    top[warm, :3] = np.clip(top[warm, 0] * .72 + .15, 0, .80)[:, None]
+
+
+repaint(find_material("Details_INT1"), "c43_cabin", stitching)
+
+
+def cabin_surface(material, name):
+    # the pictures' greys are silver, the rest black leather and plastic. as mirrors both would only show the dark room
+    node = picture(material)
+    color = pixels_of(node.image)[::4, ::4, :3]
+    silver = (color.min(-1) > .42) & (np.ptp(color, -1) < .12)
+    orm = np.where(silver[..., None], (1, .30, .5), (1, .58, 0))
+    plain(material, 1, 1)
+    tree = material.node_tree
+    bsdf = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+    parted = tree.nodes.new("ShaderNodeSeparateColor")
+    tree.links.new(texture(material, name, orm, "Non-Color").outputs[0], parted.inputs[0])
+    tree.links.new(parted.outputs[1], bsdf.inputs["Roughness"])
+    tree.links.new(parted.outputs[2], bsdf.inputs["Metallic"])
+
+
+def darker(pixels):
+    # the leather's dark grey, a shade blacker
+    grey = np.abs(pixels[..., :3] - DARK).max(-1) < .05
+    pixels[grey, :3] *= .55
+
+
+repaint(find_material("Details_MAT1"), "c43_black", darker)
+cabin_surface(find_material("Details_MAT1"), "c43_black_orm")
+cabin_surface(find_material("Details_INT1"), "c43_cabin_orm")
 
 # ---- finish ----
 
 paint_material = next(m for m in bpy.data.materials if "C63_Base_004" in m.name)
 bsdf = paint_material.node_tree.nodes["Principled BSDF"]
-bsdf.inputs["Base Color"].default_value = (.024, .0252, .029, 1)
-bsdf.inputs["Metallic"].default_value = .8
-bsdf.inputs["Roughness"].default_value = .30
+# graphite: nearly black, with just enough metal in it to catch the light
+bsdf.inputs["Base Color"].default_value = (.0194, .0222, .0273, 1)
+bsdf.inputs["Metallic"].default_value = .78
+bsdf.inputs["Roughness"].default_value = .28
 bsdf.inputs["Coat Weight"].default_value = 1.0
 bsdf.inputs["Coat Roughness"].default_value = .03
 paint_material.name = "c43MAT_Paint_Graphite"
 
 place("c43:SM_Trim_0000_MAT_Trim_0", trim[0].add(*trim[1:]), "trim")
 place("c43:SM_BlackKit_0000_MAT_Gloss_Black_0", black[0].add(*black[1:]), "black")
+place("c43:SM_FrontLip_0000_MAT_Spoiler_0", splitter[0].add(*splitter[1:]), "spoiler")
+place("c43:SM_Lamps_0000_MAT_Ambient_0", beams[0].add(*beams[1:]), "glow")
 
 for data in (bpy.data.objects, bpy.data.materials, bpy.data.meshes):
     for item in data:

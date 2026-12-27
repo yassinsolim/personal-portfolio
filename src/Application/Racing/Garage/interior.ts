@@ -65,13 +65,9 @@ const CABINS: Record<string, Upholstery[]> = {
         },
     ],
     'amg-c43-coupe': [
-        {
-            material: /^c43MAT_Details_MAT1$/,
-            mesh: /SM_Interior|D_Body_\d|ANC_SteeringWheel|ANC_Door_L_(1[89]|2\d|3[01])|ANC_Door_R_(19|2\d|3[0-2])/,
-            greys: DARK,
-        },
-        // the brown leather of the front seats
-        { material: /^c43MAT_Seat_Leather$/ },
+        // the red leather: the front seats and the lower door cards. the dash
+        // and the upper doors are black in every C43
+        { material: /^c43MAT_Seat_Leather$/, tone: 250 },
     ],
     'bmw-f82-m4': [
         { material: /^ARm4_(color_interior|INTER_tcz|alcnt)$/ },

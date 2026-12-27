@@ -10,6 +10,7 @@ export type CarOption = {
     race: CarRaceConfig;
     windowTint?: CarWindowTint;
     paint?: CarPaint;
+    raceFinish?: CarRaceFinish;
     preload?: boolean;
 };
 
@@ -27,6 +28,21 @@ export type CarPaint = {
     metalness: number;
     roughness: number;
     clearcoatRoughness?: number;
+};
+
+// what the race and the garage would otherwise soften (RaceVehicle.ts)
+export type CarRaceFinish = {
+    // how sharp the clearcoats may stay. dark paint takes a sharp one: it has
+    // no white blowout in the sun to soften, and a soft one turns black grey
+    coatRoughness: number;
+    // lights that stay brighter than the usual cap, by material name
+    glow?: Record<string, number>;
+    // how much of the surroundings a material mirrors, by name. black gloss
+    // turns grey under a ceiling of lamps with all of it
+    reflect?: Record<string, number>;
+    // cabin parts a weak gpu shouldn't shine: ones whose metal is only in
+    // their picture, which it can't read, and ones the cabin lamp washes grey
+    matte?: string[];
 };
 
 export type DrivetrainType = 'RWD' | 'AWD' | 'FWD';
@@ -494,8 +510,22 @@ export const carOptions: CarOption[] = [
         lengthMeters: 4.787,
         windowTint: {
             materials: ['c43mat_glass1'],
-            opacity: 0.82,
+            opacity: 0.93,
             windshieldOpacity: 0.4,
+            color: 0x010102,
+        },
+        raceFinish: {
+            coatRoughness: 0.05,
+            glow: { c43MAT_Ambient: 1.6, c43MAT_Lights1: 1 },
+            reflect: {
+                c43MAT_Spoiler_Black: 0.4,
+                c43MAT_Gloss_Black: 0.5,
+                c43MAT_Piano_Black: 0.28,
+                c43MAT_Glass1: 0.42,
+                light_glass: 0.4,
+                c43MAT_Rim_Silver: 1.35,
+            },
+            matte: ['c43MAT_Trim', 'c43MAT_Details_MAT1', 'c43MAT_Details_INT1', 'c43MAT_Piano_Black', 'c43MAT_Ambient'],
         },
         race: {
             visualForwardAxis: 'positiveZ',

@@ -50,6 +50,10 @@ export const toCheapCarMaterial = (
     if (!m.isMeshStandardMaterial) return source;
     const metal = m.metalness ?? 0;
     const rough = m.roughness ?? 1;
+    // paint this dark has almost no reflection of its own, and phong has no
+    // fresnel: a mixed in sky would turn a black car pale blue
+    const { r, g, b } = m.color;
+    const depth = m.map ? 1 : Math.min(1, Math.max(r, g, b) / 0.12);
     const phong = new THREE.MeshPhongMaterial({
         name: m.name,
         color: m.color,
@@ -61,7 +65,7 @@ export const toCheapCarMaterial = (
         alphaMap: m.alphaMap,
         envMap,
         reflectivity:
-            Math.min(0.45, 0.05 + metal * 0.25 + (m.clearcoat ?? 0) * 0.12) *
+            Math.min(0.45, 0.05 + (metal * 0.25 + (m.clearcoat ?? 0) * 0.12) * depth) *
             (1 - rough * 0.6),
         combine: THREE.MixOperation,
         specular: new THREE.Color().setScalar(0.25 + metal * 0.35),
@@ -107,10 +111,17 @@ const cubeFaces = (above: string, below: string) => {
     return [side, side, face(above, above), face(below, below), side, side];
 };
 
-// outside it's the sky over dark green, from the driver's seat a dim grey
-// cabin, or the sky turns the dash and the carpet blue
-export const showCheapCube = (cube: THREE.CubeTexture, indoors: boolean) => {
-    cube.images = indoors ? cubeFaces('#666c73', '#303336') : cubeFaces('#6f9bd1', '#3f4a33');
+// outside it's the sky over dark green. from the driver's seat it's a dim grey
+// cabin, or the sky turns the dash and the carpet blue, and in the garage a
+// dark room under its lit ceiling
+const CUBES = {
+    sky: ['#6f9bd1', '#3f4a33'],
+    cabin: ['#666c73', '#303336'],
+    garage: ['#8b8f96', '#0b0c0e'],
+} as const;
+export const showCheapCube = (cube: THREE.CubeTexture, place: keyof typeof CUBES) => {
+    const [above, below] = CUBES[place];
+    cube.images = cubeFaces(above, below);
     cube.needsUpdate = true;
 };
 
@@ -144,7 +155,7 @@ export const setCabinLight = (material: THREE.Material, on: boolean) => {
 export const createCheapCube = () => {
     const cube = new THREE.CubeTexture();
     cube.colorSpace = THREE.SRGBColorSpace;
-    showCheapCube(cube, false);
+    showCheapCube(cube, 'sky');
     return cube;
 };
 
