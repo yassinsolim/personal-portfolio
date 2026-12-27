@@ -43,6 +43,8 @@ export type CarRaceFinish = {
     // cabin parts a weak gpu shouldn't shine: ones whose metal is only in
     // their picture, which it can't read, and ones the cabin lamp washes grey
     matte?: string[];
+    // bare metal, by name: it mirrors a studio's lamps, not the place it's in
+    metal?: string[];
 };
 
 export type DrivetrainType = 'RWD' | 'AWD' | 'FWD';
@@ -523,9 +525,9 @@ export const carOptions: CarOption[] = [
                 c43MAT_Piano_Black: 0.28,
                 c43MAT_Glass1: 0.42,
                 light_glass: 0.4,
-                c43MAT_Rim_Silver: 1.35,
             },
             matte: ['c43MAT_Trim', 'c43MAT_Details_MAT1', 'c43MAT_Details_INT1', 'c43MAT_Piano_Black', 'c43MAT_Ambient'],
+            metal: ['c43MAT_Rim_Silver', 'c43MAT_Rim_Lip'],
         },
         race: {
             visualForwardAxis: 'positiveZ',

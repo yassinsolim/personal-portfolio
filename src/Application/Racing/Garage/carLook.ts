@@ -146,6 +146,7 @@ type Stock = {
     clearcoat?: number;
     clearcoatRoughness?: number;
     iridescence?: number;
+    envMapIntensity?: number;
     map: THREE.Texture | null;
     vertexColors?: boolean;
     shininess?: number;
@@ -197,6 +198,7 @@ const ownMaterial = (model: THREE.Object3D, mesh: THREE.Mesh) => {
             clearcoat: current.clearcoat,
             clearcoatRoughness: current.clearcoatRoughness,
             iridescence: current.iridescence,
+            envMapIntensity: current.envMapIntensity,
             map: current.map,
             vertexColors: current.vertexColors,
             shininess: (current as unknown as THREE.MeshPhongMaterial)
@@ -261,6 +263,9 @@ const restore = (material: THREE.MeshPhysicalMaterial) => {
     material.color.copy(stock.color);
     if (stock.metalness !== undefined) material.metalness = stock.metalness;
     if (stock.roughness !== undefined) material.roughness = stock.roughness;
+    if (stock.envMapIntensity !== undefined) {
+        material.envMapIntensity = stock.envMapIntensity;
+    }
     if (material.isMeshPhysicalMaterial) {
         material.clearcoat = stock.clearcoat ?? 0;
         material.clearcoatRoughness = stock.clearcoatRoughness ?? 0;
@@ -1288,6 +1293,8 @@ export const applyCarLook = (
                 if (material.isMeshStandardMaterial) {
                     material.metalness = RIM_PAINT.metalness;
                     material.roughness = RIM_PAINT.roughness;
+                    // bare metal mirrors more than paint does
+                    material.envMapIntensity = Math.min(material.envMapIntensity, 1.35);
                 }
                 if (material.isMeshPhysicalMaterial) {
                     material.clearcoat = RIM_PAINT.clearcoat;

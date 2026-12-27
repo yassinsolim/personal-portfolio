@@ -10,6 +10,7 @@ import {
     addCabinLight,
     createCheapCube,
     getCheapSkyCube,
+    polish,
     setCabinLight,
     showCheapCube,
     toCheapCarMaterial,
@@ -976,12 +977,14 @@ export default class RaceVehicle {
                 const mesh = child as THREE.Mesh;
                 if (!mesh.isMesh || Array.isArray(mesh.material)) return;
                 const cheap = toCheapCarMaterial(mesh.material, sky);
-                if (
-                    cheap instanceof THREE.MeshPhongMaterial &&
-                    (upholsteryOf(carId, cheap.name, mesh.name) ||
-                        option?.raceFinish?.matte?.includes(cheap.name))
-                )
-                    matte(cheap);
+                if (cheap instanceof THREE.MeshPhongMaterial) {
+                    if (option?.raceFinish?.metal?.includes(cheap.name)) polish(cheap);
+                    else if (
+                        upholsteryOf(carId, cheap.name, mesh.name) ||
+                        option?.raceFinish?.matte?.includes(cheap.name)
+                    )
+                        matte(cheap);
+                }
                 mesh.material = cheap;
             });
         }
@@ -3650,6 +3653,7 @@ export default class RaceVehicle {
                         material.envMapIntensity = scene.environmentIntensity * share;
                     };
                 }
+                if (finish?.metal?.includes(material.name)) polish(material);
                 // lights and badges are tuned for the unlit room, through
                 // the race bloom they flare into a white haze over the body
                 if (material.emissive && material.emissive.getHex() !== 0) {

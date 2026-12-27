@@ -1227,6 +1227,10 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   garage by `node scripts/render-wheel-thumbs.mjs --url <served build>` (rerun it for a new car).
 - Kits are always carbon now (no paint match). Painted rims on Phong (low tier) set low
   reflectivity or they read as silver.
+- Bare metal wheels: `raceFinish.metal` in `carOptions.ts` names the materials that mirror the
+  small studio cube in `cheapMaterials.ts` (`polish`) on both tiers. The weak GPU materials ignore
+  metalness maps, so a bright metal without it turns into flat white, and in the dark garage's own
+  environment a dark metal turns black.
 - Wheels: `groupHubParts` puts tires, rim parts sharing the wheel material, and caps on the
   wheel, and front brakes inside the wheel on a steering hub (`race-hub-steer-*`), so nothing
   pops out under steering. `axleOffset` moves each model so its drawn axles sit on the physics

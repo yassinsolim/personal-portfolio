@@ -161,3 +161,61 @@ export const createCheapCube = () => {
 
 let skyCube: THREE.CubeTexture | null = null;
 export const getCheapSkyCube = () => (skyCube ??= createCheapCube());
+
+// what bare metal mirrors: a photo studio's lamp bands over a dark floor,
+// brighter on the sun's side. the two color cube and the dark garage are too
+// even for it, and metal without light and dark in it reads as grey plastic
+let studio: THREE.CubeTexture | null = null;
+const getStudioCube = () => {
+    if (studio) return studio;
+    const size = 64;
+    // grey levels from the top down: where each one is reached
+    const face = (levels: [number, number][], share = 1) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return canvas;
+        const gradient = ctx.createLinearGradient(0, 0, 0, size);
+        for (const [at, level] of levels) {
+            const grey = level * share;
+            gradient.addColorStop(at, `rgb(${grey * 0.97}, ${grey * 0.98}, ${grey})`);
+        }
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, size, size);
+        return canvas;
+    };
+    const wall: [number, number][] = [
+        [0, 120], [0.12, 130], [0.16, 255], [0.3, 255], [0.35, 24], [0.43, 20],
+        [0.49, 150], [0.62, 165], [0.68, 30], [0.8, 14], [0.86, 90], [1, 60],
+    ];
+    // three mirrors a cube left to right, so the first side is the west one
+    studio = new THREE.CubeTexture([
+        face(wall),
+        face(wall, 0.55),
+        face([[0, 120], [0.2, 40], [0.34, 30], [0.4, 255], [0.6, 255], [0.66, 30], [0.8, 40], [1, 120]]),
+        face([[0, 60], [0.3, 16], [0.42, 110], [0.58, 110], [0.7, 16], [1, 60]]),
+        face(wall, 0.6),
+        face(wall, 0.95),
+    ]);
+    studio.colorSpace = THREE.SRGBColorSpace;
+    studio.needsUpdate = true;
+    return studio;
+};
+
+// metal shows its color in what it mirrors and has hardly any of its own.
+// the same share of the studio comes back on both kinds of material
+export const polish = (material: THREE.MeshPhongMaterial | THREE.MeshStandardMaterial) => {
+    const { r, g, b } = material.color;
+    const albedo = Math.max(r, g, b);
+    const share = Math.sqrt(albedo);
+    material.envMap = getStudioCube();
+    if (material instanceof THREE.MeshStandardMaterial) {
+        material.envMapIntensity = share / albedo;
+        return;
+    }
+    material.combine = THREE.AddOperation;
+    material.reflectivity = share;
+    material.color.multiplyScalar(0.6 * (1 - share));
+    material.specular.setScalar(0.9);
+    material.shininess = 110;
+};

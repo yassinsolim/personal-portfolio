@@ -445,7 +445,6 @@ PALETTE = {
     "sensor": ((.12, .12, .13), .35, .3),
     "void": ((.018, .018, .02), .95, 0.0),
     "barrel": ((.20, .20, .21), .55, .85),
-    "lip": ((.847, .871, .894), .06, 1.0),
     "tip": ((.071, .071, .086), .18, .85),
     "brushed": ((.72, .73, .75), .36, .60),
     "leather": ((.150, .150, .157), .56, 0.0),
@@ -465,6 +464,7 @@ GLOW = {
     "amber": (1.0, .42, .03),
     "ice": (.62, .88, 1.0),
 }
+POOL = (.38, .25, 1.0)      # the middle of a pool of light
 LINE = .62      # how bright the thin blue lines are
 MATS = {}
 
@@ -511,13 +511,6 @@ def palette():
     tree.links.new(texture(material, "c43_trim_orm", orm, "Non-Color").outputs[0], parted.inputs[0])
     tree.links.new(parted.outputs[1], bsdf.inputs["Roughness"])
     tree.links.new(parted.outputs[2], bsdf.inputs["Metallic"])
-    # a little light of its own keeps the polished lip silver where there is nothing bright to mirror
-    glow = np.zeros_like(color)
-    i = list(PALETTE).index("lip")
-    x, y = i % ACROSS * CELL, i // ACROSS * CELL
-    glow[y:y + CELL, x:x + CELL] = (.31, .32, .335)
-    tree.links.new(texture(material, "c43_trim_glow", glow).outputs[0], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 1
     return material
 
 
@@ -540,6 +533,10 @@ def lights():
     level = np.linspace(0, 1, 64) ** (1 / 2.2)
     for i, rgb in enumerate(GLOW.values()):
         image[i * 8:i * 8 + 8] = level[None, :, None] * np.array(rgb)
+    # the last row is what a hidden lamp throws on the trim: violet beside it, then blue, then nothing.
+    # across it goes the distance and not the brightness, so big faces fade as smoothly as small ones
+    near = np.linspace(0, 1, 64)[:, None]
+    image[-8:] = .84 * near ** 2 * (3 - 2 * near) * (np.array(GLOW["blue"]) * (1 - near) + np.array(POOL) * near)
     material, bsdf = shader("c43MAT_Ambient", (.012, .012, .014), .70, 0.0)
     material.node_tree.links.new(texture(material, "c43_glow", image).outputs[0], bsdf.inputs["Emission Color"])
     bsdf.inputs["Emission Strength"].default_value = 1.6
@@ -550,6 +547,17 @@ def lit(soup, name, level=1.0):
     # level: how bright, or a function of the points that says so
     soup.uv[..., 0] = .01 + .98 * np.clip(level(soup.p) if callable(level) else level, 0, 1)
     soup.uv[..., 1] = (list(GLOW).index(name) + .5) / 8
+    return soup
+
+
+def pool(soup, *lamps, reach):
+    # lamps: the two ends of each. reach: where their light ends
+    far = []
+    for a, b in np.array(lamps, float):
+        t = np.clip((soup.p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+        far.append(np.linalg.norm(soup.p - a - t[..., None] * (b - a), axis=-1))
+    soup.uv[..., 0] = .008 + .984 * np.clip(1 - np.min(far, 0) / reach, 0, 1)
+    soup.uv[..., 1] = 7.5 / 8
     return soup
 
 
@@ -623,7 +631,9 @@ MATS["glow"] = lights()
 MATS["black"] = shader("c43MAT_Gloss_Black", (.0027, .0030, .0037), .09, 0.0, 1.0)[0]
 MATS["spoiler"] = shader("c43MAT_Spoiler_Black", (.0024, .0027, .0033), .08, 0.0, 1.0)[0]
 MATS["piano"] = shader("c43MAT_Piano_Black", (.0018, .0021, .0030), .06, 0.0, 1.0)[0]
-MATS["rim"] = shader("c43MAT_Rim_Silver", (.262, .287, .323), .22, .92)[0]
+# the wheels: dark silver arms, a chrome lip. their light and dark comes from what they mirror
+MATS["rim"] = shader("c43MAT_Rim_Silver", (.133, .147, .178), .18, .92)[0]
+MATS["lip"] = shader("c43MAT_Rim_Lip", (.687, .730, .776), .06, 1.0)[0]
 MATS["seat"] = red_leather()
 trim, black, splitter, glow, beams = [], [], [], [], []
 
@@ -1507,7 +1517,8 @@ def wheel(width, hub):
     spokes, seat = arms(hub)
     rim = [turned(flat), spokes]
     barrel = rows(lathe([(.2195, RING - .016), (.246, RING - .024), (.258, -width + .03), (.270, -width), (.283, -width), (.283, -.016)], 48), True)
-    detail = [cell(Soup(barrel).add(Soup(barrel[:, ::-1])), "barrel"), cell(turned(polished[:7]), "badge"), cell(turned(polished[6:]), "lip")]
+    detail = [cell(Soup(barrel).add(Soup(barrel[:, ::-1])), "barrel")]
+    chrome = [turned(polished)]
 
     def ring(y, z, r, d, n):
         turn = np.arange(n) / n * 2 * math.pi
@@ -1518,7 +1529,7 @@ def wheel(width, hub):
         for off in (0, 26, 36, 46):
             a = math.radians(72 * i + 90 + off)
             y, z = .2345 * math.cos(a), .2345 * math.sin(a)
-            detail.append(cell(Soup(outward(np.concatenate([rows([ring(y, z, r, RING + d, 8) for r, d in ((.0048, -.001), (.0048, .0016), (.0034, .0036))], True), fan(ring(y, z, .0034, RING + .0036, 8))]))), "badge"))
+            chrome.append(Soup(outward(np.concatenate([rows([ring(y, z, r, RING + d, 8) for r, d in ((.0048, -.001), (.0048, .0016), (.0034, .0036))], True), fan(ring(y, z, .0034, RING + .0036, 8))]))))
     # a round hole at each bolt, with a soft edge
     for i in range(5):
         a = math.radians(72 * i + 90)
@@ -1534,12 +1545,13 @@ def wheel(width, hub):
     cup = [ring(0, 0, r, top + d, 36) for r, d in ((.0345, -.026), (.0345, -.0010), (.0338, .0008), (.0322, .0010), (.0310, -.0006), (.0290, -.0016))]
     cup = Soup(outward(np.concatenate([rows(cup, True), fan(cup[-1])])))
     inner = np.hypot(*cup.center()[:, 1:].T) < .0308
-    detail += [cell(cup.pick(~inner), "badge"), cell(cup.pick(inner), "cap")]
+    chrome.append(cup.pick(~inner))
+    detail.append(cell(cup.pick(inner), "cap"))
     a = np.radians(90 + 60 * np.arange(6))
     r = np.where(np.arange(6) % 2, .0060, .0298)
     points = np.stack([np.full(6, top - .0012), r * np.cos(a), r * np.sin(a)], 1)
-    detail.append(cell(Soup(np.stack([np.broadcast_to([top + .0050, 0, 0], points.shape), points, np.roll(points, -1, 0)], 1)), "badge"))
-    return rim[0].add(*rim[1:]), detail[0].add(*detail[1:])
+    chrome.append(Soup(np.stack([np.broadcast_to([top + .0050, 0, 0], points.shape), points, np.roll(points, -1, 0)], 1)))
+    return [part[0].add(*part[1:]) for part in (rim, chrome, detail)]
 
 
 tires = [o for o in bpy.data.objects if o.type == "MESH" and "Wheel1A_3D" in o.data.materials[0].name]
@@ -1568,7 +1580,7 @@ for hub in hubs:
     name, (center, width) = min(middle.items(), key=lambda kv: np.linalg.norm(kv[1][0] - mid))
     s = np.sign(center[0])
     # the front wheels are the deeper ones
-    rim, detail = wheel(width - .012, -.070 if center[1] < 0 else -.060)
+    rim, chrome, detail = wheel(width - .012, -.070 if center[1] < 0 else -.060)
     move = np.eye(4)
     move[0, 0] = s
     move[:3, 3] = center + [s * (width / 2 - .004), 0, 0]
@@ -1576,6 +1588,7 @@ for hub in hubs:
     parent = hub.parent
     bpy.data.objects.remove(hub)
     place(base, rim.moved(move), "rim", parent)
+    place(base.replace("Rim", "Rim_Lip"), chrome.moved(move), "lip", parent)
     place(base.replace("Rim", "Rim_Detail"), detail.moved(move), "trim", parent)
 
 # the calipers move in a little, clear of the deeper wheels
@@ -1709,11 +1722,12 @@ bench = stock.take(lambda box: True, None, lambda x, y, z: (np.abs(x) < .53) & (
 bench.uv[:] = 0
 seats.append(bench)
 
-# the console: piano black where the carbon was, without the clock's knob, outlined in silver and light
+# the console: piano black where the carbon was, without the clock (its knob, then its ring and the
+# frame's two bows around it), outlined in silver and light
 fascia = mesh("SM_Interior", "Carbon1")
 gloss.append(read(fascia))
 bpy.data.objects.remove(fascia)
-stock.take(same((-.018, -.449, .719, .018, -.43, .749)))
+stock.take(same((-.018, -.449, .719, .018, -.43, .749), (-.0214, -.4542, .719, .0214, -.4279, .7502), (-.0185, -.437, .7141, .0185, -.4279, .7267), (-.016, -.4492, .741, .016, -.4436, .7502)))
 edge = np.array([(.110, -.579, .902), (.134, -.577, .895), (.149, -.571, .887), (.159, -.563, .876), (.163, -.553, .862), (.162, -.540, .846), (.147, -.488, .778), (.126, -.426, .692), (.120, -.405, .674), (.115, -.382, .664), (.110, -.354, .661), (.100, -.278, .663), (.086, -.106, .672)])
 for side in (np.array, flipped):
     fit.append(cell(tube(side(edge + [0, .001, .001]), .0022, 6), "satin"))
@@ -1739,9 +1753,9 @@ arms = stock.take(around((.60, -.66, .42), (.76, .42, 1.03)), DARK, lambda x, y,
 level = np.abs(arms.n.mean(1)[:, 2]) > .4
 gloss.append(arms.pick(level))
 bowls = refine(stock.take(same((.688, -.348, .737, .726, -.166, .798), both=True)), .03)
-glow.append(lit(bowls, "blue", lambda p: .03 + .22 * np.clip((p[..., 2] - .735) / .063, 0, 1) ** 1.8))
+glow.append(pool(bowls, *(((s * .702, -.262, .800), (s * .702, -.248, .800)) for s in SIDES), reach=.072))
 pockets = stock.take(same((.722, -.554, .466, .739, -.114, .611))).add(stock.take(same(R_CARD), None, lambda x, y, z: (x < -.718) & (z < .615) & (y > -.56) & (y < -.10)))
-glow.append(lit(refine(pockets, .05), "blue", lambda p: .02 + .26 * np.clip((p[..., 2] - .47) / .14, 0, 1) ** 2.2))
+glow.append(pool(refine(pockets, .06), *(((s * .724, -.36, .613), (s * .724, -.29, .613)) for s in SIDES), reach=.17))
 for side in (np.array, flipped):
     glow.append(lit(tube(side([(.692, -.335, .797), (.693, -.255, .799), (.692, -.180, .797)]), .0020, 5), "blue", LINE))
     glow.append(lit(tube(side([(.720, -.545, .610), (.720, -.33, .612), (.720, -.12, .610)]), .0024, 5), "blue", LINE))
@@ -1812,26 +1826,21 @@ line = [tail_skin.cast((x, .8, .528), (0, -1, 0)) for x in np.linspace(-.075, .0
 glow.append(lit(tube([p + n * .001 for p, n in line], .0020, 5), "blue", LINE))
 
 # the front footwells, lit from under the dash
-LAMPS = np.array([(.36, -.66, .66), (-.36, -.66, .66)])
+FOOTLIGHTS = [((s * .34, -.68, .66), (s * .42, -.68, .66)) for s in SIDES]
 
 
-def footlight(p):
-    far = np.linalg.norm(p[..., None, :] - LAMPS, axis=-1).min(-1)
-    return .36 / (1 + (far / .18) ** 2.5)
-
-
-floor = refine(stock.take(same((.091, -.748, .374, .609, .428, .374), both=True)), .08)
+floor = refine(stock.take(same((.091, -.748, .374, .609, .428, .374), both=True)), .10)
 ahead = floor.center()[:, 1] < -.2
 fit.append(cell(floor.pick(~ahead), "suede"))
 wells = refine(stock.take(same((-.735, -.927, .374, .695, 1.304, 1.37), (.146, -.927, .374, .626, -.547, .705), (.09, -.927, .374, .19, .578, .705), both=True), None,
-                          lambda x, y, z: (np.abs(x) > .09) & (np.abs(x) < .68) & (y > -.93) & (y < -.32) & (z > .36) & (z < .70)), .08)
-glow.append(lit(floor.pick(ahead).add(wells), "blue", footlight))
+                          lambda x, y, z: (np.abs(x) > .09) & (np.abs(x) < .68) & (y > -.93) & (y < -.32) & (z > .36) & (z < .70)), .10)
+glow.append(pool(floor.pick(ahead).add(wells), *FOOTLIGHTS, reach=.40))
 # mats with a light grey border, and the footrest left of the brake: brushed steel with rubber studs
 outline = rounded([(.170, -.25), (.600, -.25), (.595, -.70), (.175, -.70)], 2)
 v, f = fill(outline, [], .08)
 carpet = Soup(np.insert(v[f], 2, .3795, 2))
 carpet = carpet if carpet.n[..., 2].mean() > 0 else Soup(carpet.p[:, ::-1])
-fit.append(cell(carpet.both(), "void"))
+glow.append(pool(carpet.both(), *FOOTLIGHTS, reach=.40))
 fit.append(cell(tube(np.insert(outline, 2, .3800, 1), .0045, 5, True).both(), "stitch"))
 rest = basis((.548, -.790, .505), (-1, 0, 0), (0, -.080, .155))
 fit.append(brush(slab(rounded([(-.036, -.082), (.036, -.082), (.036, .082), (-.036, .082)], 2), 2, 0, .008), 0).moved(rest))
