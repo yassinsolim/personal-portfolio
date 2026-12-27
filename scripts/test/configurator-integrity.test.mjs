@@ -202,7 +202,7 @@ test('pure tire materials (michelin_diff, Tyre, amgprojone_tire) stay tire; Tire
         ['amg-one', 'amgprojone_tire', false],
         ['amg-one', 'AMGMAT_Tire_Hub1', true],
         ['amg-c63s-coupe', 'c63MAT_Tire_Hub1', true],
-        ['amg-c43-coupe', 'c43MAT_Rim_Gunmetal', true],
+        ['amg-c43-coupe', 'c43MAT_Rim_Silver', true],
         ['koenigsegg-jesko', 'jeskoVehicle_Exterior_mm_tyre1', false],
         ['toyota-supra-mk4', 'Tire1A', false],
         ['aston-martin-valkyrie', '4k_tire', false],

@@ -409,6 +409,23 @@ def basis(origin, right, up):
     return m
 
 
+def ease(x, xs, ys):
+    # a smooth line through some points that never overshoots them
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    steps = np.diff(xs)
+    slopes = np.diff(ys) / steps
+    tilt = np.concatenate([slopes[:1], np.zeros(len(xs) - 2), slopes[-1:]])
+    for i in range(1, len(xs) - 1):
+        a, b = slopes[i - 1], slopes[i]
+        if a * b > 0:
+            tilt[i] = 2 * a * b / (a + b)
+    x = np.clip(x, xs[0], xs[-1])
+    i = np.clip(np.searchsorted(xs, x, "right") - 1, 0, len(xs) - 2)
+    h, t = steps[i], (x - xs[i]) / steps[i]
+    return ((1 + 2 * t) * (1 - t) ** 2 * ys[i] + t * (1 - t) ** 2 * h * tilt[i]
+            + t * t * (3 - 2 * t) * ys[i + 1] + t * t * (t - 1) * h * tilt[i + 1])
+
+
 # ---- materials ----
 
 # the small parts share one: cells of a palette, picked with the uv
@@ -423,9 +440,11 @@ PALETTE = {
     "red": ((.72, .06, .08), .40, 0.0),
     "blue": ((.10, .20, .45), .40, 0.0),
     "amber": ((1.0, .42, .03), .22, 0.0),
-    "cap": ((.70, .71, .73), .24, .9),
+    "cap": ((.36, .37, .39), .16, 1.0),
     "sensor": ((.12, .12, .13), .35, .3),
     "tailbar": ((.95, .06, .06), .25, 0.0),
+    "void": ((.018, .018, .02), .95, 0.0),
+    "barrel": ((.20, .20, .21), .55, .85),
 }
 CELL, ACROSS = 32, 4
 MATS = {}
@@ -482,7 +501,7 @@ def cell(soup, name):
 MATS["trim"] = palette()
 MATS["black"] = shader("c43MAT_Gloss_Black", (.006, .006, .007), .10, 0.0, 1.0)[0]
 MATS["spoiler"] = shader("c43MAT_Spoiler_Black", (.006, .006, .007), .10, 0.0, 1.0)[0]
-MATS["rim"] = shader("c43MAT_Rim_Gunmetal", (.125, .128, .138), .32, .92)[0]
+MATS["rim"] = shader("c43MAT_Rim_Silver", (.74, .75, .77), .16, 1.0, .6)[0]
 MATS["seat"] = shader("c43MAT_Seat_Leather", (.205, .032, .024), .50, 0.0)[0]
 trim, black = [], []
 
@@ -617,14 +636,32 @@ def flat(points):
     return np.stack([np.sign(p[:, 0]) * angle_of(np.abs(p[:, 0]), p[:, 1]) * SCALE, p[:, 1]], 1)
 
 
-# the openings, on the car's left. x across, z up
-VENT = [(.888, .425), (.868, .462), (.80, .472), (.71, .455), (.62, .428), (.535, .400), (.615, .402), (.652, .385),
-        (.672, .285), (.70, .262), (.855, .262), (.885, .295)]
-MOUTH = [(0, .398), (.33, .398), (.415, .390), (.47, .345), (.535, .268), (.52, .252), (0, .248)]
-vent = resample(rounded(flat(VENT), 2), .013)
+# the openings, on the car's left. x across, z up, and how far the vent's edge rolls in:
+# the paint runs down into it on the inside, and just folds under the trim elsewhere
+VENT = [(.505, .428, .080), (.56, .445, .025), (.635, .459, .007), (.71, .466, .005), (.765, .463, .005), (.81, .446, .005), (.838, .412, .005), (.848, .365, .005),
+        (.848, .31, .005), (.838, .272, .006), (.815, .251, .012), (.775, .243, .020), (.70, .244, .030), (.62, .248, .042), (.55, .262, .070), (.505, .30, .105),
+        (.488, .355, .115), (.492, .40, .105)]
+MOUTH = [(0, .404), (.24, .404), (.325, .399), (.365, .384), (.425, .330), (.472, .290), (.466, .280), (0, .278)]
+VENT_LINE = flat([v[:2] for v in VENT])
+vent = resample(rounded(VENT_LINE, 2), .013)
 half = rounded(np.array(MOUTH), 0)
 mouth = resample(rounded(flat(np.concatenate([half, (half * [-1, 1])[::-1][1:-1]])), 2), .014)
 vents = [vent, (vent * [-1, 1])[::-1]]
+
+
+def rolls(loop):
+    # the roll at each point of a vent's edge, from the nearest bit of its outline
+    a, b = VENT_LINE, np.roll(VENT_LINE, -1, 0)
+    wide = np.array([v[2] for v in VENT])
+    out = []
+    for p in loop * [np.sign(loop[0, 0]), 1]:
+        k = np.clip(((p - a) * (b - a)).sum(1) / ((b - a) ** 2).sum(1), 0, 1)
+        i = np.argmin(np.linalg.norm(a + (b - a) * k[:, None] - p, axis=1))
+        out.append(wide[i] * (1 - k[i]) + np.roll(wide, -1)[i] * k[i])
+    out = np.array(out)
+    for _ in range(3):
+        out = (np.roll(out, 1) + 2 * out + np.roll(out, -1)) / 4
+    return out
 
 
 def skin_points():
@@ -672,7 +709,7 @@ tris[wrong], lights[wrong] = tris[wrong][:, ::-1], lights[wrong][:, ::-1]
 panel = Soup(tris, lights)
 
 
-def lip(loop, depth, turn=.005):
+def lip(loop, depth, turn, steps=4):
     # the skin rolling into an opening, and the wall behind it
     p, n = bumper(loop[:, 0] / SCALE, loop[:, 1])
     ahead = np.roll(p, -1, 0) - np.roll(p, 1, 0)
@@ -680,11 +717,14 @@ def lip(loop, depth, turn=.005):
     into = np.cross(n, ahead)
     mid = p.mean(0)
     into *= np.sign(((mid - p) * into).sum())
+    wide = np.broadcast_to(turn, len(p))[:, None]
+    down = .045 * (1 - np.exp(-wide / .045))
     rings, turned = [], []
-    for k in np.linspace(0, math.pi / 2, 4):
-        rings.append(p + into * turn * math.sin(k) - n * turn * (1 - math.cos(k)))
-        turned.append(n * math.cos(k) + into * math.sin(k))
-    rings.append(rings[-1] - n * depth)
+    for k in np.linspace(0, math.pi / 2, steps):
+        rings.append(p + into * wide * math.sin(k) - n * down * (1 - math.cos(k)))
+        light = n * wide * math.cos(k) + into * down * math.sin(k)
+        turned.append(light / np.linalg.norm(light, axis=1, keepdims=True))
+    rings.append(rings[-1] - n * (depth - down))
     turned.append(turned[-1])
     a, b = np.array(rings), np.array(turned)
     a, b = np.concatenate([a, a[:, :1]], 1), np.concatenate([b, b[:, :1]], 1)
@@ -695,7 +735,8 @@ def lip(loop, depth, turn=.005):
     return Soup(t, l)
 
 
-paint = paint.add(panel, *(lip(l, .022) for l in (mouth, *vents)))
+paint = paint.add(panel, lip(mouth, .030, .006), *(lip(l, .066, rolls(l), 8) for l in vents))
+fresh = Skin(paint)
 
 
 def sheet(polygon, out, step=.04):
@@ -712,108 +753,119 @@ def grown(loop, by):
     return loop + side * by * np.sign(area)
 
 
-# the mesh in the mouth: hexagons with a lean, deep enough to catch the light
-def honeycomb(polygon, size=.0205, wall=.0036, out=-.022, deep=.012):
+# the mesh in the mouth: rows of overlapping scales, each a flat topped arch with a lean
+def scales(polygon, wide=.037, tall=.0148, wall=.0034, out=-.018, deep=.016):
     tris = []
-    wide, tall = size * 1.62, size * .80
-    turn = np.radians([0, 60, 120, 180, 240, 300])
-    ring = np.stack([np.cos(turn), np.sin(turn) / math.sin(math.pi / 3)], 1) * [wide / 1.5, tall]
+    arch = np.array([(-.5, -1), (-.27, 0), (.27, 0), (.5, -1)]) * [wide, tall]
+    inner = arch + [(wall * .8, -wall * .5), (wall * .5, -wall), (-wall * .5, -wall), (-wall * .8, -wall * .5)]
     low, high = polygon.min(0), polygon.max(0)
-    area = grown(polygon, .010)
-    for i in range(-60, 61):
-        for j in range(-2, 24):
-            mid = np.array([i * wide, low[1] + (2 * j + (i % 2)) * tall])
-            if not inside(mid, area)[0]:
-                continue
-            outer, inner = mid + ring, mid + ring * [1 - wall / wide * 2.2, 1 - wall / tall * 1.4]
-            grid = [bumper(l[:, 0] / SCALE, l[:, 1], o)[0] for l, o in ((outer, out), (inner, out), (inner, out - deep))]
-            tris.append(rows(grid, True))
+    area = grown(polygon, .012)
+    for j in range(int((high[1] - low[1]) / tall) + 3):
+        for i in range(-20, 21):
+            mid = np.array([(i + j % 2 / 2) * wide, low[1] + j * tall])
+            if inside(mid[None], area)[0]:
+                grid = [bumper((mid + l)[:, 0] / SCALE, (mid + l)[:, 1] + up, o)[0]
+                        for l, o, up in ((arch, out - deep, .004), (arch, out, 0), (inner, out - .001, 0), (inner, out - deep, .004))]
+                tris.append(rows(grid))
     return Soup(np.concatenate(tris))
 
 
-trim.append(cell(honeycomb(mouth), "mesh"))
-trim.append(cell(sheet(grown(mouth, .015), -.055), "dark"))
+trim.append(cell(scales(mouth), "mesh"))
+trim.append(cell(sheet(grown(mouth, .015), -.055), "void"))
 for loop in vents:
-    trim.append(cell(sheet(grown(loop, .012), -.052), "dark"))
+    trim.append(cell(sheet(grown(loop, .012), -.062), "void"))
+
+
+def on_front(x, z, side=1):
+    # the finished front, seen from ahead
+    return fresh.cast((side * x, -5, z), (0, 1, 0))
+
 
 for s in SIDES:
-    # the trim over each vent, from its inner tip around to the bottom
-    arch = resample(rounded(np.array([(.47, .392), (.55, .413), (.63, .438), (.715, .465), (.80, .481), (.868, .472), (.893, .43), (.893, .35)]), 2, False), .014, False)
+    # the trim over each vent: a sharp tip by the mouth, up and over, down the outside and hooked in
+    arch = resample(rounded(np.array([(.415, .403), (.49, .426), (.56, .445), (.635, .459), (.71, .466), (.765, .463), (.81, .446), (.838, .412), (.848, .365), (.848, .31), (.838, .272), (.815, .251), (.775, .243)]), 2, False), .012, False)
     line = flat(arch)
-    p, n = bumper(s * line[:, 0] / SCALE, line[:, 1], .0015)
-    width = np.interp(np.linspace(0, 1, len(p)), [0, .25, .8, 1], [.002, .009, .010, .005])
+    p, n = bumper(s * line[:, 0] / SCALE, line[:, 1])
+    width = ease(np.linspace(0, 1, len(p)), [0, .12, .35, .65, .85, .95, 1], [.0008, .0050, .0110, .0150, .0125, .0070, .0010])
     ahead = np.gradient(p, axis=0)
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
     up = np.cross(n, ahead)
-    turn = np.radians([90, 60, 20, -20, -60, -90, 180])
-    section = [p + up * (width * math.sin(t))[:, None] + n * ((.005 if abs(t) < 1.6 else -.012) * math.cos(t) if t < 3 else -.012) for t in turn]
+    up *= np.sign(((p - bumper(s * flat([(.68, .34)])[:, 0] / SCALE, .34)[0]) * up).sum())
+    section = [p + up * (width * w)[:, None] + n * d for w, d in ((1, -.004), (1, .0012), (.75, .0034), (0, .0030), (-.70, -.0005), (-1, -.0060), (-1, -.040), (.2, -.040))]
     black.append(loft(np.stack(section, 1)))
-    # two slats
-    for level, inner, outer in ((.392, .640, .880), (.326, .660, .884)):
-        x = np.linspace(inner, outer, 12)
-        at = flat(np.stack([x, level + (x - inner) * .05], 1))
-        ends = np.interp(x, [inner, inner + .03, outer], [.3, 1, 1])
+    # two thin blades, from a point on the paint out to the trim
+    for level, inner, start in ((.396, .503, -.003), (.331, .546, -.009)):
+        x = np.concatenate([inner + (.62 - inner) * np.linspace(0, 1, 9) ** 1.5, np.linspace(.65, .846, 8)])
+        at = flat(np.stack([x, np.full(len(x), level)], 1))
+        thick = ease(x, [inner, inner + .05, .85], [.15, 1, 1.15])
+        front_out = ease(x, [inner, inner + .07, .85], [start, -.005, -.005])
         cut = []
-        for out, up in ((-.003, -.002), (-.010, .0105), (-.044, .015), (-.044, -.004), (-.012, -.0085), (-.004, -.007)):
-            cut.append(bumper(s * at[:, 0] / SCALE, at[:, 1] + up * ends, out)[0])
+        for back_by, up_by in ((0, -.0020), (0, .0024), (.004, .0040), (1, .0110), (1, -.0060), (.004, -.0036)):
+            out = np.where(back_by == 1, -.062, front_out - back_by)
+            cut.append(bumper(s * at[:, 0] / SCALE, at[:, 1] + up_by * thick, out)[0])
         black.append(loft(np.stack(cut, 1)))
-    # the parking sensors
-    for x, z in ((.275, .444), (.605, .345)):
-        at = flat(np.array([(x, z)]))[0]
-        p, n = bumper(np.array([s * at[0] / SCALE]), np.array([z]), .0008)
-        frame = basis(p[0], np.cross([0, 0, 1], n[0]), (0, 0, 1))
-        turn = np.arange(14) / 14 * 2 * math.pi
-        disc = np.stack([np.cos(turn) * .0105, np.sin(turn) * .0105, np.zeros(14)], 1)
-        trim.append(cell(Soup(np.concatenate([fan(disc + [0, 0, .001]), rows([disc - [0, 0, .003], disc + [0, 0, .001]], True)])).moved(frame), "sensor"))
+    # the parking sensors: under the grille's corner, in the vent's paint and by the wheel arch
+    outer = drum(END * .93, .520, 3)
+    for hit in (on_front(.300, .452, s), on_front(.514, .364, s), fresh.cast(outer * [s, 1, 1], (np.array([0, HUB, .520]) - outer) * [s, 1, 1])):
+        frame = basis(hit[0] + hit[1] * .0008, np.cross([0, 0, 1], hit[1]), (0, 0, 1))
+        turn = np.arange(16) / 16 * 2 * math.pi
+        disc = np.stack([np.cos(turn), np.sin(turn), np.zeros(16)], 1)
+        round_ = lambda r, d: disc * r + [0, 0, d]
+        trim.append(cell(Soup(np.concatenate([fan(round_(.0088, .0010)), rows([round_(.0088, -.004), round_(.0088, .0010)], True)])).moved(frame), "sensor"))
+        trim.append(cell(Soup(rows([round_(.0088, .0003), round_(.0122, .0003), round_(.0122, -.004)], True)).moved(frame), "void"))
+
+# the tow eye's cover, on the car's right
+cover = resample(rounded(np.array([(.404, .468), (.470, .461), (.480, .522), (.415, .534)]), 2), .008)
+cover = [on_front(x, z, -1) for x, z in cover]
+trim.append(cell(tube([h[0] for h in cover], .0016, 5, True, [h[1] for h in cover]), "void"))
 
 
 # ---- the three piece lip ----
 
-def along_lip(x, d, z):
-    # out from the bumper's lower edge
-    a = angle_of(np.abs(np.atleast_1d(x)).astype(float), np.full(np.size(x), .215))
-    n = bumper(a, np.full(np.size(x), .215))[1] * [1, 1, 0]
-    n /= np.linalg.norm(n, axis=1, keepdims=True)
-    p = bumper(a, np.full(np.size(x), .215))[0]
-    return np.concatenate([(p + n * d)[:, :2], np.full((np.size(x), 1), z)], 1)
+SEAM = .470
+
+
+def along_lip(angle, cut):
+    # a section standing on the bumper's lower edge: out from it, and a height
+    p, n = bumper(np.array([angle]), np.array([.215]))
+    n = n[0] * [1, 1, 0]
+    n /= np.linalg.norm(n)
+    return np.array([(*(p[0] + n * d)[:2], z) for d, z in cut])
 
 
 def center_piece():
-    # a shelf rising to the mouth, with a channel in its face behind two struts
+    # a shelf falling forward from the mouth, and pockets in its face between two struts
+    e = .0008
+    stations = [*np.linspace(0, .16, 6), .167 - e, .167 + e, .183 - e, .183 + e, *np.linspace(.20, .33, 6), .345, .36, .375, .39, .405, .42, .435, .45, SEAM - .001]
     sections = []
-    stations = []
-    for x in np.arange(-.60, .6001, .03):
-        stations.append(x)
-    struts = [-.545, -.232, -.208, .208, .232, .545]
-    e = .001
-    for x in struts:
-        stations += [x - e, x + e]
-    for x in sorted(set(np.round(stations, 4))):
-        deep = 1 if (-.545 < x < -.232 or -.208 < x < .208 or .232 < x < .545) else 0
-        rise = np.interp(abs(x), [0, .47, .56, .60], [.250, .250, .222, .205])
-        high = np.interp(abs(x), [0, .46, .55, .60], [.232, .232, .204, .192])
-        low = .166
-        nose_out = np.interp(abs(x), [0, .5, .6], [.052, .050, .044])
-        face = nose_out - .026 * deep
-        cut = [(-.012, rise + .004), (.004, rise + .002), (.018, rise - .004), (nose_out - .004, high + .002), (nose_out, high - .003), (nose_out, high - .009),
-               (face, high - .011), (face, low + .015), (nose_out, low + .013), (nose_out + .004, low + .005), (nose_out, low), (-.03, low)]
-        sections.append(np.concatenate([along_lip(x, d, z) for d, z in cut]) * [np.sign(x) or 1, 1, 1])
+    for x in sorted({*stations, *(-x for x in stations)}):
+        ax = abs(x)
+        # past the pockets the shelf's edge drops to the blade's, at a slant
+        fall = ease(ax, [.335, .43], [0, 1])
+        edge_out, edge = .050 + .018 * fall, .238 - .052 * fall
+        blade = .075 - .003 * ease(ax, [.3, SEAM], [0, 1])
+        root = .276 - .008 * ease(ax, [.40, SEAM], [0, 1])
+        deep = 0 if .167 < ax < .183 else ease(ax, [.335, .41], [.017, 0])
+        slot = edge - .007
+        at = lambda z: edge_out + (blade - edge_out) * np.clip((edge - z) / max(edge - .180, .004), 0, 1)
+        cut = [(-.014, root + .003), (-.002, root), (.010, root - .006), (edge_out - .004, edge + .003), (edge_out, edge), (at(slot), slot), (at(slot) - deep, slot - .003 * (deep > .001) - .0005),
+               (blade - .002, .1795), (blade + .002, .177), (blade + .003, .171), (blade - .002, .165), (-.03, .165)]
+        sections.append(along_lip(angle_of(np.array([ax]), np.array([.215]))[0], cut) * [np.sign(x) or 1, 1, 1])
     return loft(sections)
 
 
 def corner_piece():
-    # the ends stand taller, flare out and climb toward the wheel arch
+    # a low wide shelf under the vent that turns up into a thin plate at the wheel arch
+    first = angle_of(np.array([SEAM + .001]), np.array([.215]))[0]
+    last = END * 1.012
     sections = []
-    for x in np.concatenate([np.linspace(.525, .80, 12), np.linspace(.82, .888, 9)]):
-        k = np.interp(x, [.525, .70, .82, .888], [0, .35, .72, 1])
-        high = np.interp(x, [.525, .58, .70, .80, .888], [.205, .240, .254, .272, .318])
-        out = np.interp(x, [.525, .56, .70, .82, .888], [.046, .060, .070, .074, .060])
-        low = .158 + .012 * k ** 3
-        tip = low + .016 + .055 * k ** 2.2
-        cut = [(-.010, high + .002), (.004, high), (.014, high - .010), (.024 + .01 * k, (high + tip) / 2 - .012), (out - .012, tip + .003), (out - .003, tip + .004),
-               (out, tip - .002), (out - .004, tip - .009), (out - .022, low), (-.03, low)]
-        sections.append(np.concatenate([along_lip(x, d, z) for d, z in cut]))
-    # the last one closes on the arch
+    for k in np.concatenate([[0, .02, .05], np.linspace(.09, .60, 9), np.linspace(.65, 1, 13)]):
+        root = ease(k, [0, .10, .25, .6, 1], [.267, .262, .252, .247, .247])
+        nose_out = ease(k, [0, .05, .5, 1], [.080, .084, .082, .066])
+        low = [(-.012, root + .003), (0, root), (.010, root - .006), (.028, root - .4 * (root - .194) - .003), (nose_out - .016, .199), (nose_out - .005, .190), (nose_out, .181), (nose_out - .001, .171), (nose_out - .008, .160), (-.03, .159)]
+        plate = [(-.012, .304), (.004, .304), (.0085, .301), (.0105, .286), (.012, .262), (.0135, .235), (.0145, .215), (.0135, .200), (.008, .190), (-.03, .190)]
+        up = ease(k, [.62, .74, .88, 1], [0, .16, .84, 1])
+        sections.append(along_lip(first + (last - first) * k, np.array(low) * (1 - up) + np.array(plate) * up))
     return loft(sections)
 
 
@@ -961,31 +1013,26 @@ def deck(x, y):
 
 
 def spoiler():
-    # follows the trunk's edge: a flat middle that kicks up, falling to low ends
-    sections = []
-    for x in np.concatenate([np.linspace(-.655, -.47, 9), np.linspace(-.44, -.34, 7), np.linspace(-.28, .28, 9), np.linspace(.34, .44, 7), np.linspace(.47, .655, 9)]):
-        ax = abs(x)
-        lip_y = np.interp(ax, [0, .1, .2, .3, .4, .5, .55, .6, .65, .7], [2.212, 2.207, 2.190, 2.160, 2.112, 2.066, 2.045, 2.015, 1.980, 1.935])
-        height = np.interp(ax, [0, .33, .40, .45, .55, .62, .655], [.078, .076, .058, .040, .028, .017, .006])
-        reach = np.interp(ax, [0, .35, .45, .6, .655], [.165, .155, .115, .085, .055])
-        over = np.interp(ax, [0, .36, .5, .655], [.034, .030, .018, .004])
-        top, under = [], []
-        for k in np.linspace(0, 1, 9):
-            y = lip_y - reach + (reach + over) * k
-            z = deck(x, min(y, lip_y - .004))
-            slope = (deck(x, lip_y - .03) - deck(x, lip_y - .006)) / .024
-            z -= max(0, y - lip_y + .004) * slope
-            top.append((x, y, z + .003 + height * k ** 1.75))
-        end = np.array(top[-1])
-        under = [end + [0, .003, -.006], end + [0, -.002, -.013 - .05 * height]]
-        for k in (.75, .45, .15):
-            y = lip_y + over * k
-            z = deck(x, lip_y - .006)
-            under.append(np.array([x, y - .006 * (1 - k), z - .008 + (end[2] - z - .02) * k ** 1.5]))
-        under.append(np.array([x, lip_y - .004, deck(x, lip_y - .006) - .012]))
-        under.append(np.array([x, lip_y - reach, top[0][2] - .006]))
-        sections.append(np.concatenate([top, under]))
-    return loft(sections)
+    # the whole trunk's width: a raised middle, a step down on each side, then thin flat ends
+    across, along = np.linspace(-.630, .630, 55), np.linspace(0, 1, 11)
+    ax = abs(across)
+    lip_y = ease(ax, [-.1, 0, .1, .2, .3, .4, .5, .55, .6, .656], [2.207, 2.212, 2.207, 2.190, 2.160, 2.117, 2.066, 2.042, 2.012, 1.974])
+    height = ease(ax, [-.3, 0, .30, .37, .43, .49, .54, .60, .656], [.071, .075, .071, .064, .044, .026, .019, .016, .014])
+    reach = ease(ax, [-.3, 0, .3, .45, .6, .656], [.158, .165, .158, .128, .095, .080])
+    over = ease(ax, [-.3, 0, .3, .43, .54, .656], [.033, .034, .033, .022, .012, .008])
+    # the trunk's height under it, evened out: the skin there is a coarse mesh
+    even = lambda y: np.polyval(np.polyfit(across, [deck(*at) for at in zip(across, y)], 8), across)
+    edge = even(lip_y - .006)
+    slope = (even(lip_y - .03) - edge) / .024
+    y = [lip_y - reach + (reach + over) * k for k in along]
+    top = [np.stack([across, y, even(np.minimum(y, lip_y - .006)) - np.maximum(0, y - lip_y + .006) * slope + .002 + height * k ** 1.9], 1) for k, y in zip(along, y)]
+    end = top[-1]
+    under = [end + [0, .0035, -.0035], end + [0, .0030, -.0095]]
+    for k in (.72, .42, .15):
+        under.append(np.stack([across, lip_y + over * k, edge - .010 + (end[:, 2] - .012 - edge + .010) * k ** 1.4], 1))
+    under.append(np.stack([across, lip_y - .004, edge - .014], 1))
+    under.append(np.stack([across, lip_y - reach, top[0][:, 2] - .008], 1))
+    return loft(np.stack([*top, *under], 1))
 
 
 place("c43:SM_Spoiler_0000_MAT_Spoiler_0", spoiler(), "spoiler")
@@ -1109,8 +1156,47 @@ def card(w, h, z0, z1, r=.008):
 
 trim.append(cell(card(.316, .164, -.012, .001).moved(frame), "dark"))
 trim.append(cell(card(.304, .152, 0, .003).moved(frame), "white"))
-for text, color, y, height, stretch, spacing in (("C43 AMG", "red", -.030, .064, .62, 1.12), ("Alberta", "blue", .046, .018, 1.1, 1), ("Wild Rose Country", "blue", -.064, .010, 1.1, 1)):
-    trim.append(cell(words(text, height, stretch=stretch, spacing=spacing, depth=0, slant=.15 if color == "blue" else 0).moved(frame @ np.array(Matrix.Translation((0, y, .0052)))), color))
+for text, x, y, height, stretch in (("Alberta", -.030, .045, .019, 1.05), ("Wild Rose Country", 0, -.064, .010, 1.1)):
+    trim.append(cell(words(text, height, stretch=stretch, depth=0, slant=.22).moved(frame @ np.array(Matrix.Translation((x, y, .0048)))), "blue"))
+
+
+def stroke(path, wide):
+    # a line with a width and mitred corners, flat in x and y
+    p = np.asarray(path, float)
+    ahead = np.diff(p, axis=0)
+    ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+    p[0] -= ahead[0] * wide / 2
+    p[-1] += ahead[-1] * wide / 2
+    side = np.stack([-ahead[:, 1], ahead[:, 0]], 1)
+    before, after = np.concatenate([side[:1], side]), np.concatenate([side, side[-1:]])
+    miter = (before + after) / np.maximum(1 + (before * after).sum(1, keepdims=True), .12)
+    return rows([np.insert(p - miter * wide / 2, 2, 0, 1), np.insert(p + miter * wide / 2, 2, 0, 1)])[:, ::-1]
+
+
+# the plate's own letters: tall, narrow and one weight. each fills a box from 0 to 1
+LETTERS = {
+    "F": [[(0, 0), (0, 1), (1, 1)], [(0, .53), (.80, .53)]],
+    "A": [[(0, 0), (.5, 1), (1, 0)], [(.22, .30), (.78, .30)]],
+    "K": [[(0, 0), (0, 1)], [(1, 1), (0, .40)], [(.32, .60), (1, 0)]],
+    "E": [[(1, 1), (0, 1), (0, 0), (1, 0)], [(0, .53), (.80, .53)]],
+    "M": [[(0, 0), (0, 1), (.5, .34), (1, 1), (1, 0)]],
+    "G": [[(1, .76), (.95, .91), (.76, 1), (.24, 1), (.05, .91), (0, .76), (0, .24), (.05, .09), (.24, 0), (.76, 0), (.95, .09), (1, .24), (1, .48), (.58, .48)]],
+}
+PLATE = "FAKEAMG"
+wide, tall, line, pitch = .0280, .0600, .0064, .0360
+for i, letter in enumerate(PLATE):
+    lines = Soup(np.concatenate([stroke(np.array(path) * [wide - line, tall - line] + line / 2, line) for path in LETTERS[letter]]))
+    lines = clip(clip(lines, 1, 0, True), 1, tall, False)
+    trim.append(cell(lines.moved(frame @ np.array(Matrix.Translation(((i - (len(PLATE) - 1) / 2) * pitch - wide / 2, -.0345, .0048)))), "red"))
+# the wild rose beside the province, and the four bolts
+turn = np.arange(10) / 10 * 2 * math.pi
+spot = lambda x, y, r, z=.0048: Soup(fan(np.stack([x + np.cos(turn) * r, y + np.sin(turn) * r, np.full(10, z)], 1))).moved(frame)
+for i in range(5):
+    trim.append(cell(spot(.052 + .0048 * math.sin(i * 1.2566), .053 + .0048 * math.cos(i * 1.2566), .0040), "red"))
+trim.append(cell(spot(.052, .053, .0022, .0054), "amber"))
+for x in (-.089, .089):
+    for y in (-.063, .063):
+        trim.append(cell(spot(x, y, .0046), "satin"))
 
 # "C 43": a four in the badge's own block letters, where the six was
 four = [(.010, 0), (.017, 0), (.017, .0045), (.021, .0045), (.021, .0095), (.017, .0095), (.017, .021), (.0105, .021), (0, .0095), (0, .0045), (.010, .0045)]
@@ -1137,6 +1223,7 @@ for x in (.185, .43):
 # ---- the wheels ----
 
 BEAD = .283     # where the rim starts: a taller wheel in a thinner tire
+RING = -.045    # the flat riveted ring, this far in from the rim's edge
 
 
 def lathe(profile, n=72):
@@ -1145,65 +1232,90 @@ def lathe(profile, n=72):
     return np.array([np.stack([np.full(n, d), r * np.cos(turn), r * np.sin(turn)], 1) for r, d in profile])
 
 
-def wheel(width):
-    # facing +x, its outer edge at 0
-    rim = [Soup(outward(rows(lathe([
-        (.262, -.010), (.272, -.001), (.279, .000), (.283, -.004), (.283, -.012), (.276, -.018),
-        (.276, -width + .02), (.283, -width + .012), (.283, -width), (.270, -width), (.258, -width + .03), (.246, -.075), (.246, -.040), (.252, -.030), (.262, -.010)]), True)))]
-    # the flat ring the spokes bolt to
-    rim.append(Soup(outward(rows(lathe([(.250, -.034), (.250, -.030), (.222, -.030), (.218, -.034), (.218, -.055), (.250, -.055)]), True))))
-    detail = []
-    for i in range(30):
-        a = (i + .5) / 30 * 2 * math.pi
-        turn = np.arange(6) / 6 * 2 * math.pi
-        y, z = .236 * math.cos(a), .236 * math.sin(a)
-        ring = lambda r, d: np.stack([np.full(6, d), y + r * np.cos(turn), z + r * np.sin(turn)], 1)
-        detail.append(cell(Soup(np.concatenate([rows([ring(.0034, -.030), ring(.0028, -.0275)], True), fan(ring(.0028, -.0275))])), "satin"))
-    # five pairs. each spoke leaves the hub beside a bolt and leans away from it
+def arms(hub):
+    # five pairs of arms as one forging. each pair runs parallel past a bolt, and near the hub each arm
+    # joins its neighbor from the next pair. one arm is a tenth of the wheel, drawn around a bolt's axis:
+    # along it, and off it, over the rim's radius. its outer edge ends on the line between two bolts
+    outside = np.array([(.888, .222), (.80, .223), (.70, .228), (.60, .234), (.50, .240), (.42, .243), (.36, .233), (.310, .218), (.267, .194), (.230, .1671), (.195, .1417), (.160, .1162), (.125, .0908), (.090, .0654)])
+    inside_ = np.array([(.903, .150), (.80, .150), (.70, .151), (.60, .152), (.50, .151), (.42, .146), (.36, .135), (.325, .115), (.300, .082), (.284, .042), (.278, 0), (.225, 0), (.165, 0), (.110, 0)])
+    n = len(outside)
+    at = np.unique(np.concatenate([np.linspace(0, 5, 9), np.linspace(5, 10, 14), np.linspace(10, n - 1, 7)]))
+    line = lambda values: ease(at, np.arange(n), values)
+    a, b = (np.stack([line(side[:, i]) for i in (0, 1)], 1) for side in (outside, inside_))
+    # from the ridge down to each edge: a broad slant on the inside that becomes the bolt's seat
+    seat = line([.002, .003, .008, .009, .009, .009, .010, .012, .013, .013, .013, .013, .013, .013])
+    fold = line([.001, .0035, .0035, .0035, .0035, .0035, .0040, .0045, .0050, .0035, .0015, 0, 0, 0])
+    ease_in = line([.5, .5, .5, .5, .5, .5, .55, .7, .85, .95, 1, 1, 1, 1])
+    thick = line([.010, .016, .020, .021, .021, .021, .023, .025, .028, .030, .032, .032, .032, .032])
+    grid = []
+    for t, drop in ((0, fold), (.12, 0 * fold), (.36, 0 * fold), (.62, seat * ease_in), (1, seat)):
+        p = (a + (b - a) * t) * BEAD
+        r = np.hypot(p[:, 0], p[:, 1]) / BEAD
+        grid.append(np.concatenate([(hub + (RING + .013 - hub) * np.clip((r - .25) / .61, 0, 1) ** 1.5 - drop)[:, None], p], 1))
+    grid = np.array(grid)
+    down = lambda edge: edge - np.stack([thick, 0 * thick, 0 * thick], 1)
+    meet, open_ = np.searchsorted(at, 8.01), np.searchsorted(at, 10.01)
+    tris = [(rows(grid), None, (1, 0, 0))]
+    tris.append((rows([grid[0][:meet], down(grid[0])[:meet]]), None, (0, 0, 1)))
+    tris.append((rows([grid[-1][:open_], down(grid[-1])[:open_]]), None, (0, .4, -1)))
+    tris.append((rows([grid[:, 0], grid[:, 0] - [thick[0], 0, 0]]), None, (0, 1, 0)))
+    one = []
+    for t, _, way in tris:
+        face = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        wrong = face @ np.array(way) < 0
+        t[wrong] = t[wrong][:, ::-1]
+        one.append(t)
+    one = np.concatenate(one)
+    pair = np.concatenate([one, (one * [1, 1, -1])[:, ::-1]])
+    every = []
     for i in range(5):
-        for s in SIDES:
-            hub_angle = math.radians(72 * i + 90 + s * 27)
-            rim_angle = math.radians(72 * i + 90 + s * 12.6)
-            start, end = (r * np.array([math.cos(a), math.sin(a)]) for r, a in ((.052, hub_angle), (.234, rim_angle)))
-            sections = []
-            for k in (0, .10, .22, .36, .55, .75, .92, 1):
-                mid = start + (end - start) * k
-                along = (end - start) / np.linalg.norm(end - start)
-                across = np.array([-along[1], along[0]])
-                wide = np.interp(k, [0, .10, .22, .36, .75, .92, 1], [.021, .0195, .0180, .0172, .0168, .0170, .0165])
-                face = np.interp(k, [0, .22, .6, .92, 1], [-.040, -.036, -.029, -.0245, -.0265])
-                deep = np.interp(k, [0, .22, 1], [.040, .034, .024])
-                cut = [(-1, -deep), (-1, -.009), (-.62, -.0008), (-.22, 0), (0, -.0022), (.22, 0), (.62, -.0008), (1, -.009), (1, -deep)]
-                sections.append([(face + d, *(mid + across * w * wide)) for w, d in cut])
-            rim.append(loft(sections))
-    # the hub, scalloped around the bolts
-    turn = np.arange(80) / 80 * 2 * math.pi
-    def star(r, scoop, d):
-        reach = r - scoop * np.maximum(0, np.cos(5 * (turn - math.pi / 2))) ** 3
-        return np.stack([np.full(80, d), reach * np.cos(turn), reach * np.sin(turn)], 1)
-    rim.append(Soup(outward(np.concatenate([rows([star(.074, .008, -.085), star(.074, .008, -.052), star(.069, .010, -.043), star(.040, 0, -.039), star(.034, 0, -.039)], True)]))))
+        turn = math.radians(72 * i + 90)
+        c, s = math.cos(turn), math.sin(turn)
+        every.append(pair @ np.array([(1, 0, 0), (0, c, -s), (0, s, c)]).T)
+    every = np.concatenate(every)
+    return Soup(every, smooth(every, 24)), float(grid[-1][open_][0])
+
+
+def wheel(width, hub):
+    # facing +x, its outer edge at 0. hub: how deep the middle sits
+    # a rolled edge, a polished lip falling to the ring, the ring, and its inner edge
+    lip_line = [(.283, -.016), (.283, -.004), (.2815, -.0008), (.2785, 0), (.2755, -.0010), (.2735, -.0040), (.2700, -.0095), (.2650, -.0170), (.2600, -.0250), (.2555, -.0340), (.2525, RING + .0005),
+                (.2505, RING), (.2495, RING), (.2215, RING), (.2200, RING - .0015), (.2195, RING - .016)]
+    face = rows(lathe(lip_line, 84), True)
+    out = np.cross(face[:, 1] - face[:, 0], face[:, 2] - face[:, 0])
+    spokes, seat = arms(hub)
+    rim = [Soup(face if out[:, 0].sum() > 0 else face[:, ::-1]), spokes]
+    barrel = rows(lathe([(.2195, RING - .016), (.246, RING - .024), (.258, -width + .03), (.270, -width), (.283, -width), (.283, -.016)], 48), True)
+    detail = [cell(Soup(barrel).add(Soup(barrel[:, ::-1])), "barrel")]
+
+    def ring(y, z, r, d, n):
+        turn = np.arange(n) / n * 2 * math.pi
+        return np.stack([np.full(n, d), y + r * np.cos(turn), z + r * np.sin(turn)], 1)
+
+    # rivets: two inside each pair of arms, three between the pairs
+    for i in range(5):
+        for off in (-5.2, 5.2, 26, 36, 46):
+            a = math.radians(72 * i + 90 + off)
+            y, z = .2365 * math.cos(a), .2365 * math.sin(a)
+            detail.append(cell(Soup(outward(np.concatenate([rows([ring(y, z, r, RING + d, 8) for r, d in ((.0050, -.001), (.0050, .0014), (.0036, .0038))], True), fan(ring(y, z, .0036, RING + .0038, 8))]))), "chrome"))
+    # a round hole at each bolt, with a soft edge
     for i in range(5):
         a = math.radians(72 * i + 90)
-        y, z = .0535 * math.cos(a), .0535 * math.sin(a)
-        def ring(r, d, n=16):
-            t = np.arange(n) / n * 2 * math.pi
-            return np.stack([np.full(n, d), y + r * np.cos(t), z + r * np.sin(t)], 1)
-        rim.append(Soup(rows([ring(.0160, -.052), ring(.0155, -.0385), ring(.0125, -.0385), ring(.0122, -.052)], True)))
-        detail.append(cell(Soup(fan(ring(.0123, -.0445))), "dark"))
-        detail.append(cell(Soup(np.concatenate([rows([ring(.0082, -.050, 6), ring(.0078, -.0375, 6)], True), fan(ring(.0078, -.0375, 6))])), "sensor"))
-    # the cap and its star
-    t = np.arange(32) / 32 * 2 * math.pi
-    ring = lambda r, d: np.stack([np.full(32, d), r * np.cos(t), r * np.sin(t)], 1)
-    detail.append(cell(Soup(np.concatenate([rows([ring(.035, -.045), ring(.0345, -.0325), ring(.0325, -.031), ring(.029, -.0325)], True), fan(ring(.029, -.0325))])), "cap"))
-    star_points = []
-    for i in range(6):
-        a = math.radians(90 + 60 * i)
-        r = .0285 if i % 2 == 0 else .0052
-        star_points.append((r * math.cos(a), r * math.sin(a)))
-    star_points = np.array(star_points)
-    outer = np.insert(star_points, 0, -.0322, 1)
-    peak = np.array([-.0285, 0, 0])
-    detail.append(cell(Soup(np.stack([np.broadcast_to(peak, outer.shape), outer, np.roll(outer, -1, 0)], 1)), "chrome"))
+        y, z = .205 * BEAD * math.cos(a), .205 * BEAD * math.sin(a)
+        rim.append(Soup(outward(rows([ring(y, z, r, seat + d, 20) for r, d in ((.0168, -.004), (.0164, .0008), (.0152, .0014), (.0140, .0004), (.0138, -.004))], True))))
+        detail.append(cell(Soup(fan(ring(y, z, .0141, seat + .0004, 20))), "void"))
+    # the valve
+    a = math.radians(90 + 31)
+    stem = np.array([(RING - .010, .212), (RING + .001, .219), (RING + .006, .231)])
+    detail.append(cell(tube([(d, r * math.cos(a), r * math.sin(a)) for d, r in stem], .0032, 7, normal=(1, 0, 0)), "dark"))
+    # the cap and its star, polished like the rest
+    top = hub + .008
+    cup = [ring(0, 0, r, top + d, 36) for r, d in ((.0345, -.026), (.0345, -.002), (.0335, .0003), (.0315, .0005), (.0300, -.0012))]
+    detail.append(cell(Soup(outward(np.concatenate([rows(cup, True), fan(cup[-1])]))), "cap"))
+    a = np.radians(90 + 60 * np.arange(6))
+    r = np.where(np.arange(6) % 2, .0062, .0292)
+    points = np.stack([np.full(6, top - .0010), r * np.cos(a), r * np.sin(a)], 1)
+    detail.append(cell(Soup(np.stack([np.broadcast_to([top + .0045, 0, 0], points.shape), points, np.roll(points, -1, 0)], 1)), "chrome"))
     return rim[0].add(*rim[1:]), detail[0].add(*detail[1:])
 
 
@@ -1232,7 +1344,8 @@ for hub in hubs:
     mid = (soup.p.min((0, 1)) + soup.p.max((0, 1))) / 2
     name, (center, width) = min(middle.items(), key=lambda kv: np.linalg.norm(kv[1][0] - mid))
     s = np.sign(center[0])
-    rim, detail = wheel(width - .012)
+    # the front wheels are the deeper ones
+    rim, detail = wheel(width - .012, -.060 if center[1] < 0 else -.050)
     move = np.eye(4)
     move[0, 0] = s
     move[:3, 3] = center + [s * (width / 2 - .004), 0, 0]
@@ -1241,6 +1354,13 @@ for hub in hubs:
     bpy.data.objects.remove(hub)
     place(base, rim.moved(move), "rim", parent)
     place(base.replace("Rim", "Rim_Detail"), detail.moved(move), "trim", parent)
+
+# the front calipers move in a little, clear of the deeper wheels
+for obj in [o for o in bpy.data.objects if o.type == "MESH" and "Tire_Brake1" in o.data.materials[0].name]:
+    soup = read(obj)
+    if soup.p[..., 1].mean() < 0:
+        soup.p[..., 0] -= np.sign(soup.p[..., 0].mean()) * .018
+        write(obj, soup)
 
 # silver calipers: the orange becomes a light grey, the letters stay dark
 caliper = next(m for m in bpy.data.materials if "Tire_Brake1" in m.name)
