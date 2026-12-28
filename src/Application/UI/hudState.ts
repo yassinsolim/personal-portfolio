@@ -3,6 +3,7 @@ import eventBus from './EventBus';
 import type { GhostHud, SectorHud } from './components/RaceHudGauges';
 import type { DriftHudState } from './components/DriftHud';
 import type { RaceHud } from './components/LobbyRaceHud';
+import type { ClockState } from '../Racing/Visuals/timeMode';
 
 export type HudState = {
     speedKph: number;
@@ -27,6 +28,7 @@ export type HudState = {
     sectors?: SectorHud & { bounds: number[] };
     map?: { x: number; z: number; heading: number; remotes: Array<{ x: number; z: number }> };
     track?: 'ring' | 'drift';
+    clock?: ClockState;
     drift?: DriftHudState | null;
     race?: RaceHud | null;
 };

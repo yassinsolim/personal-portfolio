@@ -220,6 +220,8 @@ export default class NordschleifeTrack {
     application: Application;
     resources: Resources;
     scene: THREE.Scene;
+    // from its data: the ring's, or the drift park's
+    name: string;
     root: THREE.Group;
     visualMesh: THREE.Mesh;
     vergeMesh: THREE.Mesh;
@@ -286,6 +288,7 @@ export default class NordschleifeTrack {
             urlParams.has('debugRay');
 
         const data = given || this.getTrackAsset('nordschleifeData');
+        this.name = data.name;
 
         this.root = new THREE.Group();
         this.root.name = given

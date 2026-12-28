@@ -392,6 +392,32 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
 - Harness extras: `startAt`/`startKph` options, stress runs from Döttinger Höhe, and crest runs
   at Flugplatz and Pflanzgarten. `sinkLog` lists where wheels went under.
 
+## Day And Night Notes (2026-12-26)
+- `Visuals/TimeOfDay.ts` is the race's clock: 24 h in 12 real minutes (`DAY_SECONDS`), every race
+  opens at 16:54, which is the afternoon race mode always had. It works out the sun, moon, light,
+  fill, fog, exposure and `scene.environmentIntensity`, and `RaceVisuals` writes them. The map is
+  baked once, by day, and only scaled: a new one in mid lap is a hitch. The clock stands while
+  paused, in the garage and during the reveal.
+- One directional light is both the sun and the moon. They swap while its intensity is zero.
+- Time of Day in the pause menu (Auto Cycle, Day, Sunset, Night) is
+  `yassinverse:race:timeOfDay:v1` (`Visuals/timeMode.ts`). It's a look, so it's local: each player
+  in a lobby has their own hour. `L` switches the lamps by hand until the auto window
+  (18:30 to 6:30) next opens or closes, or a mode is picked.
+- Car lamps: `Vehicle/carLamps.ts` has a table of each car's lamp materials and where they count,
+  and `collectLamps` copies those triangles into `race-lamps` overlay meshes with a `kind`
+  (head, tail, third brake). They're the model's own lenses, so nothing floats. A new or renamed lamp
+  material needs its row there. The anchors (`model.userData.raceLamps`) place the beam cones, the
+  red light on the road and the headlights. Not every car has a third brake light in its model.
+- `Vehicle/CarLights.ts` sets the levels (brakes over 5% pedal, day and night), hides them all from
+  the driver's seat, and draws cones and ground glow in one mesh. Ghosts and lobby cars have it too.
+  `Vehicle/Headlights.ts` is one spot light with a two-lamp dipped beam pattern, on your car only.
+- AgX turns a bright red into salmon, so the lamp shader's red has a negative green. Keep it.
+- Track lamps (`Track/TrackLamps.ts`): poles, chevrons or floodlight towers, and one glow mesh (bulbs,
+  light on the road, cat's-eyes), three draws a track. `LampPool` moves three point lights to the
+  lamps nearest the car. Dim a light to zero, never hide it: another number of lights links every
+  program again. No `Math.hypot` in its loop, it allocates.
+- `scripts/test/day-night-lights.test.mjs` covers the clock, the track lamps and all 22 cars' lamps.
+
 ## Race Visuals Notes (2026-09-27)
 - `Racing/Visuals/RaceVisuals.ts` owns race mode's look: sky, sun and fog (`RaceAtmosphere`), the
   land (`RaceTerrain`), the forest (`RaceForest`), armco, posts and the start gantry

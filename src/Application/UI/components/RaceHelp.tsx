@@ -12,6 +12,7 @@ const KEYBOARD: Line[] = [
     ['Mouse', 'Look around, click the road to lock it'],
     ['C', 'Camera: chase, far, bumper, hood, cockpit'],
     ['H', 'Horn'],
+    ['L', 'Headlights on, off (they follow the clock by themselves)'],
     ['Z (hold)', 'Rewind'],
     ['R', 'Back on track'],
     ['T', 'Restart the lap'],

@@ -31,6 +31,7 @@ import {
     writeQuickQuality,
     type QuickQualityPreset,
 } from '../../Racing/Visuals/graphicsPresets';
+import { readTimeMode, TIME_MODES, type TimeMode } from '../../Racing/Visuals/timeMode';
 import {
     COCKPIT_FOV_MAX,
     COCKPIT_FOV_MIN,
@@ -55,6 +56,13 @@ const QUALITY_PRESETS: Array<[QuickQualityPreset, string]> = [
     ['ultra', 'Ultra'],
     ['auto', 'Auto'],
 ];
+
+const TIME_LABEL: Record<TimeMode, string> = {
+    auto: 'Auto Cycle',
+    day: 'Day',
+    sunset: 'Sunset',
+    night: 'Night',
+};
 
 const CAMERA_VIEWS: Array<[CameraViewName, string]> = [
     ['cockpit', 'Cockpit'],
@@ -247,6 +255,7 @@ const PauseMenu = (props: Props) => {
     const [quickQuality, setQuickQuality] = useState<QuickQualityPreset>(() =>
         readQuickQuality(props.qualityMode, readGraphicsOff())
     );
+    const [timeMode, setTimeMode] = useState<TimeMode>(() => readTimeMode());
     const advancedRef = useRef<HTMLDivElement>(null);
     const car = carOptions.find((option) => option.id === props.carId);
     const inLobby = multiplayer.mode === 'lobby' && Boolean(multiplayer.lobbyCode);
@@ -276,6 +285,11 @@ const PauseMenu = (props: Props) => {
         writeGraphicsOff(cfg.off);
         props.onQuality(cfg.renderMode);
         eventBus.dispatch('race:graphicsOff', { off: cfg.off });
+    };
+
+    const pickTime = (mode: TimeMode) => {
+        setTimeMode(mode);
+        eventBus.dispatch('race:timeMode', { mode });
     };
 
     const toggleGraphics = (option: GraphicsOption) => {
@@ -501,6 +515,15 @@ const PauseMenu = (props: Props) => {
                                         value={quickQuality}
                                         options={QUALITY_PRESETS}
                                         onPick={applyQuickQuality}
+                                    />
+                                </Row>
+                                <Row label="Time of Day">
+                                    <Choice
+                                        value={timeMode}
+                                        options={TIME_MODES.map(
+                                            (mode) => [mode, TIME_LABEL[mode]] as [TimeMode, string]
+                                        )}
+                                        onPick={pickTime}
                                     />
                                 </Row>
                                 <Row label="Resolution">
