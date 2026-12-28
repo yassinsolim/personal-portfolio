@@ -340,7 +340,7 @@ def fill(outline, holes, step):
 
 
 def tube(path, radius, sides=6, closed=False, normal=None, flat=1.0):
-    # a bar along a path. flat squeezes it along the normals
+    # a bar along a path. flat squeezes it along the normals. radius: one, or one for each point
     p = np.asarray(path, float)
     ahead = np.roll(p, -1, 0) - np.roll(p, 1, 0)
     if not closed:
@@ -351,7 +351,7 @@ def tube(path, radius, sides=6, closed=False, normal=None, flat=1.0):
     side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
     up = np.cross(side, ahead)
     turn = np.arange(sides) / sides * 2 * math.pi + math.pi / sides
-    ring = p[:, None] + radius * (np.cos(turn)[None, :, None] * side[:, None] + flat * np.sin(turn)[None, :, None] * up[:, None])
+    ring = p[:, None] + np.broadcast_to(radius, len(p))[:, None, None] * (np.cos(turn)[None, :, None] * side[:, None] + flat * np.sin(turn)[None, :, None] * up[:, None])
     if closed:
         return Soup(outward(rows(np.concatenate([ring, ring[:1]]), True)))
     return loft(ring)
@@ -703,7 +703,7 @@ MATS["seat"] = red_leather()
 
 
 def lamp(name, color, rough, metal, coat=1.0, light=None, level=1.0, alpha=1.0):
-    # a part of a lamp. light: its color when it shines, level: how bright it is switched off
+    # a part of a lamp. light: its color, for the parts that glow on a parked car, and level: how bright
     material, bsdf = shader(name, color, rough, metal, coat)
     if light:
         bsdf.inputs["Emission Color"].default_value = (*light, 1)
@@ -712,18 +712,19 @@ def lamp(name, color, rough, metal, coat=1.0, light=None, level=1.0, alpha=1.0):
     return material
 
 
-# each light source has a material of its own, so whatever switches the lamps can find it by name
+# each light source has a material of its own, so whatever switches the lamps can find it by name.
+# the headlamps' beams and the reversing light are off on a parked car: dark glass and smoked silver, no glow
 MATS["clear"] = lamp("c43MAT_Lamp_Lens_Clear", (.02, .022, .025), .02, 0.0, alpha=.10)
 MATS["bezel"] = lamp("c43MAT_Headlight_Chrome", (.40, .42, .45), .14, 1.0, 0.0)
-MATS["drl"] = lamp("c43MAT_Headlight_DRL", (.80, .83, .86), .12, 0.0, light=(.90, .95, 1.0), level=1.0)
-MATS["beam"] = lamp("c43MAT_Headlight_Beam", (.62, .67, .74), .05, 0.0, light=(.80, .90, 1.0), level=.40)
-MATS["ruby"] = lamp("c43MAT_Taillight_Lens", (.09, .0005, .004), .02, 0.0, alpha=.50)
-MATS["cavity"] = lamp("c43MAT_Taillight_Chrome", (.045, .004, .007), .30, .70, 0.0, light=(1.0, .010, .030), level=.045)
-MATS["tail"] = lamp("c43MAT_Taillight_Tail", (.70, .010, .020), .12, 0.0, light=(1.0, .030, .055), level=.80)
-MATS["stop"] = lamp("c43MAT_Taillight_Stop", (.60, .006, .014), .14, .30, light=(1.0, .010, .022), level=.20)
-MATS["reverse"] = lamp("c43MAT_Taillight_Reverse", (.82, .84, .87), .26, .25, light=(1.0, .98, .95), level=.25)
-# the badges mirror the room: bright chrome, #eef2f6. a touch of light of their own keeps them bright in the dark
-MATS["badge"] = lamp("c43MAT_Badge_Chrome", (.855, .888, .922), .08, 1.0, 0.0, light=(.90, .94, 1.0), level=.10)
+MATS["drl"] = lamp("c43MAT_Headlight_DRL", (.93, .95, .97), .08, 0.0, light=(.96, .98, 1.0), level=1.0)
+MATS["beam"] = lamp("c43MAT_Headlight_Beam", (.0060, .0091, .0160), .03, 0.0)
+MATS["ruby"] = lamp("c43MAT_Taillight_Lens", (.050, .0002, .0022), .02, 0.0, alpha=.58)
+MATS["cavity"] = lamp("c43MAT_Taillight_Chrome", (.016, .0016, .0028), .24, .80, 0.0)
+MATS["tail"] = lamp("c43MAT_Taillight_Tail", (.42, .003, .008), .12, 0.0, light=(1.0, .018, .034), level=.80)
+MATS["stop"] = lamp("c43MAT_Taillight_Stop", (.34, .003, .008), .14, .30, light=(1.0, .010, .022), level=.04)
+MATS["reverse"] = lamp("c43MAT_Taillight_Reverse", (.34, .35, .37), .22, .55)
+# the badges mirror the room: bright chrome, #eef2f6
+MATS["badge"] = lamp("c43MAT_Badge_Chrome", (.855, .888, .922), .08, 1.0, 0.0)
 LAMPS = ("badge", "clear", "bezel", "drl", "beam", "ruby", "cavity", "tail", "stop", "reverse")
 own = {name: [] for name in LAMPS}
 trim, black, splitter, glow, beams = [], [], [], [], []
@@ -1208,17 +1209,19 @@ shape = rows([*(ring(.76 * math.cos(a), .05 + .34 * math.sin(a)) for a in np.lin
 own["beam"].append(Soup(shape, smooth(shape, 60)).moved(dome).both())
 shape = rows([ring(r, h) for r, h in ((1.12, -.10), (1.09, .06), (1.03, .11), (.97, .09), (.94, .01), (.88, .05), (.85, -.01), (.79, .07), (.74, .04))], True)
 own["bezel"].append(Soup(shape, smooth(shape, 40)).moved(dome).both())
-# the side marker: an amber sliver in the lamp's outer wall
+# the side marker: a ribbed amber lens in the lamp's outer wall, standing proud along its middle. it glows
+# there and falls off to both edges
 sideways = np.array([math.sqrt(.5), math.sqrt(.5), 0])
 inward = np.array([-sideways[1], sideways[0], 0])
 strip = []
-for u, z in resample(np.array([(-.752, .725), (-.757, .705), (-.775, .683), (-.796, .667)]), .006, False):
+for i, (u, z) in enumerate(resample(np.array([(-.752, .725), (-.757, .705), (-.775, .683), (-.796, .667)]), .004, False)):
     strip.append([])
-    for k in (-.0032, 0, .0032):
+    for k, proud in ((-.0056, .0036), (-.0030, .0054), (0, .0060), (.0030, .0042), (.0056, .0008)):
         hit = seen.cast(sideways * (u + k * .8) + [0, 0, z - k * .6] - inward * 5, inward)
-        strip[-1].append(hit[0] + hit[1] * (.0012 if k else .0024))
-shape = rows(strip)
-beams.append(lit(Soup(shape, smooth(shape, 60)), "amber", .5).both())
+        strip[-1].append(hit[0] + hit[1] * (proud - (.0008 if i % 2 and abs(k) < .005 else 0)))
+for columns, level in ((slice(0, 2), .12), (slice(1, 4), .50), (slice(3, 5), .12)):
+    shape = rows([line[columns] for line in strip])
+    beams.append(lit(Soup(shape, smooth(shape, 25)), "amber", level).both())
 bright = ~guide & ~glass & ~bowl & (color.mean(1) > .37) & (np.ptp(color, axis=1) < .05)
 own["bezel"].append(soup.pick(bright).both())
 write(lamps, soup.pick(~guide & ~glass & ~bowl & ~bright).both())
@@ -1326,19 +1329,21 @@ def horn():
     known = np.linspace(.555, .728, 24)
     grid = np.array([[top(u, w) for u in known] for w in width])
     under = np.array([np.polyval(np.polyfit(known[ok] - .64, line[ok], 4), np.maximum(stations, .56) - .64) for line, ok in zip(grid, np.isfinite(grid))])
-    rise = ease(-stations, [-.728, -.708, -.66, -.60, -.56, -.52, -.481], [-.002, .0018, .0040, .0075, .0110, .0160, .0200])
-    front = ease(-stations, [-.728, -.68, -.62, -.57, -.53, -.481], [.800, .815, .832, .842, .838, .818])
+    front = ease(-stations, [-.728, -.68, -.64, -.60, -.57, -.53, -.481], [.800, .815, .838, .847, .846, .838, .818])
     floor = ease(-stations, [-.58, -.55, -.535, -.52, -.505, -.481], [1.062, 1.050, 1.058, 1.070, 1.079, 1.087])
+    # low over the shell's inner half, then up to a pointed end: a saddle between the dome and the horn
+    rise = ease(-stations, [-.728, -.708, -.66, -.60, -.56, -.52, -.495, -.481], [-.002, .0018, .0036, .0046, .0066, .0142, .0238, .0302])
     sections = []
     for u, h, f, low, line in zip(stations, rise, front, floor, under.T):
         skin_at = lambda w: np.interp(w, width, line)
         r = .770
         crest = r + (f - r) * .24
         over = max(0, min(1, (.565 - u) / .05))
-        loop = [(f + .0012, skin_at(f) - .003), (f, skin_at(f) + min(h, .0012)), (f - .004, skin_at(f - .004) + min(h, .0022))]
+        # its front edge clears the ridge along the shell's own
+        loop = [(f + .0012, skin_at(f) - .003), (f, skin_at(f) + min(h, .0026)), (f - .004, skin_at(f - .004) + min(h, .0036))]
         for k in (.25, .5, .75, 1):
             w = f - .004 + (crest - f + .004) * k
-            loop.append((w, skin_at(w) + min(h, .0022) + (h - min(h, .0022)) * k ** 1.6))
+            loop.append((w, skin_at(w) + min(h, .0036) + (h - min(h, .0036)) * k ** 1.6))
         z = loop[-1][1]
         loop += [(crest - (crest - r) * .6, z - .0006), (r - .006, z - .0022), (r - .0085, z - .0050)]
         base = min(low, z - .008) if u < .58 else skin_at(r) - .005
@@ -1367,8 +1372,8 @@ for obj in [o for o in bpy.data.objects if o.type == "MESH" and re.search(r"ANC_
         else:
             black.append(piece)
 black += [*shells[1], *shells[-1], horn().both()]
-# their indicators: a clear strip over a bright one
-for obj in [o for o in bpy.data.objects if o.type == "MESH" and "ANC_Door" in o.name and "light_glass" in o.data.materials[0].name]:
+# their indicators: a clear strip over a bright one. the right one is a part of the base, not of its door
+for obj in [o for o in bpy.data.objects if o.type == "MESH" and re.search("ANC_Door|SM_Base", o.name) and "light_glass" in o.data.materials[0].name]:
     soup = read(obj)
     bpy.data.objects.remove(obj)
     own["clear"].append(soup)
@@ -1383,25 +1388,26 @@ def deck(x, y):
 
 
 def spoiler():
-    # a high kick lip, the trunk lid's width and the same on both sides: a shallow dip in the
-    # middle, a raised kick on each side of it, then a sweep down to low bevelled tips
+    # a high kick lip, the trunk lid's width and the same on both sides: a broad low crown that is a
+    # little lower over the trunk in the middle, then one sweep down to low bevelled tips
     across, along = .606 * np.sin(np.linspace(-1, 1, 73) * 1.42) / math.sin(1.42), np.linspace(0, 1, 13)
     across = (across - across[::-1]) / 2
     ax = abs(across)
     # ahead of where the lid drops off, also at the ends
     lip_y = ease(ax, [-.1, 0, .1, .2, .3, .4, .5, .55, .606], [2.207, 2.212, 2.207, 2.190, 2.160, 2.117, 2.062, 2.030, 1.984])
-    height = ease(ax, [-.32, 0, .32, .44, .53, .585, .606], [.056, .045, .056, .046, .026, .013, .010])
+    # how far its rear edge stands over the trunk
+    kick = ease(ax, [-.33, 0, .20, .33, .40, .46, .51, .56, .606], [.0495, .0438, .0457, .0495, .0440, .0320, .0212, .0130, .0090])
     reach = ease(ax, [-.3, 0, .3, .45, .53, .58, .606], [.158, .165, .158, .130, .100, .070, .052])
     over = ease(ax, [-.3, 0, .3, .43, .54, .606], [.030, .031, .030, .021, .010, .004])
     # the trunk's height under it, evened out over both sides: the skin there is a coarse mesh
     def even(y):
         real = np.array([deck(*at) for at in zip(across, y)])
         return np.polyval(np.polyfit(across ** 2, (real + real[::-1]) / 2, 4), across ** 2)
-    edge = even(lip_y - .006)
-    slope = (even(lip_y - .03) - edge) / .024
+    # the trunk ends in a drop under the overhang: what counts is its height before that
+    edge, crest = even(lip_y - .006), lip_y - over
     y = [lip_y - reach + (reach + over) * k for k in along]
     # its front edge stands 3.4 mm proud: the skin waves by up to 2 mm around the evened height, and would break the line
-    top = [np.stack([across, y, even(np.minimum(y, lip_y - .006)) - np.maximum(0, y - lip_y + .006) * slope + .0034 - .0022 * k + height * k ** 1.8], 1) for k, y in zip(along, y)]
+    top = [np.stack([across, y, even(np.minimum(y, crest)) + .0034 * (1 - k ** 1.8) + kick * k ** 1.8], 1) for k, y in zip(along, y)]
     end = top[-1]
     under = [end + [0, .0022, -.0016], end + [0, .0022, -.0052]]
     for k in (.72, .42, .15):
@@ -1517,7 +1523,7 @@ soup = read(tail_glass)
 bpy.data.objects.remove(tail_glass)
 soup = soup.pick(soup.center()[:, 0] > 0)
 lens = Skin(soup)
-SHUT = [(890, 452), (630, 740)]         # the trunk's edge crosses the lamp here
+SHUT = [(885, 452), (627, 745)]         # the trunk's edge crosses the lamp here
 RIM = resample(filleted([(510, 433), (890, 452), (1300, 487), (1400, 545), (1410, 580), (1380, 675), (1240, 708), (630, 740), (560, 710), (400, 660), (345, 610), (340, 580), (400, 510)], 40, 4), 24)
 
 
@@ -1568,43 +1574,64 @@ for material in {o.data.materials[0] for o in bpy.data.objects if o.type == "MES
     bump = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Normal"]
     for link in list(bump.links):
         material.node_tree.links.remove(link)
-own["cavity"].append(tray(RIM * [.985, .97] + [875 * .015, 587 * .03], .0015, .034, np.array([26, 17]), 40))
-p, n = in_lamp(resample(SHUT, 30, False), .0015)
-black.append(tube(p, .0042, 6, False, n, .5).both())
-# two loops of light in the lid, open where it ends, and four lines that carry on in the fender
-GUIDES = [
-    [(838, 497), (690, 491), (610, 490), (550, 498), (507, 516), (478, 540), (468, 556), (476, 568), (520, 571), (767, 575)],
-    [(738, 615), (520, 607), (478, 606), (462, 613), (466, 628), (492, 650), (540, 671), (657, 698)],
-    [(872, 502), (1090, 516), (1298, 532)], [(797, 577), (1070, 577), (1340, 572)], [(757, 622), (1050, 616), (1342, 607)], [(682, 704), (1000, 684), (1320, 658)],
-]
-for line in GUIDES:
-    path = resample(rounded(line, 3, False), 13 if len(line) > 3 else 50, False)
-    p, n = in_lamp(path, .0068)
-    light = tube(p, .0034, 7, False, n).p
-    own["tail"].append(Soup(light, smooth(light, 70)))
-    p, n = in_lamp(path[::2] if len(line) > 3 else path, .0125)
-    own["cavity"].append(tube(p, .0062, 4, False, n, .6))
-# what brakes: the reflectors between the upper two lines, and a short one by the lid's inner end
-own["stop"] += [tray(q, .0085, .0145, np.array([10, 7]), 45) for q in (
-    filleted([(822, 508), (620, 501), (560, 510), (512, 534), (500, 556), (776, 563)], 8, 1), filleted([(858, 514), (1290, 543), (1322, 561), (812, 566)], 8, 1),
-    filleted([(500, 583), (640, 586), (640, 601), (500, 597)], 5, 1))]
-own["stop"] += [bead(x, y, 46, 15, .0143, .0055) for x, y in ((590, 533), (700, 533), (905, 542), (1030, 545), (1155, 548))]
-# the reversing light between the lower two, behind a clear window in the ruby lens
-WINDOWS = [[(498, 619), (482, 629), (500, 645), (545, 662), (672, 687), (724, 626)], [(746, 633), (700, 692), (1318, 647), (1346, 628), (1325, 618)]]
+own["cavity"].append(tray(RIM * [.985, .97] + [875 * .015, 587 * .03], .0015, .042, np.array([26, 17]), 40))
 from_car = np.linalg.inv(ONTO)
-for window in WINDOWS:
-    own["reverse"].append(tray(window, .0005, .0150, np.array([10, 9]), 45))
-    around = []
-    for a, b in zip(window, window[1:] + window[:1]):
-        edge = np.cross([*a, 1], [*b, 1])
-        edge = edge * np.sign(edge @ [*np.mean(window, 0), 1]) @ from_car
-        side = soup.p @ ASIDE * edge[0] + soup.p[..., 2] * edge[1] + edge[2]
-        around.append(cut(soup, -side))
-        soup = cut(soup, side)
-    own["clear"].append(soup.both())
-    soup = around[0].add(*around[1:])
-own["ruby"].append(soup)
-own["reverse"] += [bead(x, y, 48, 14, .0148, .0070) for x, y in ((610, 648), (820, 657), (955, 652), (1090, 646), (1222, 640))]
+split_at = np.cross([*SHUT[0], 1], [*SHUT[1], 1]) @ from_car
+split_at /= np.linalg.norm(split_at[:2])
+
+
+def beside(points):
+    # how far photo points are from the trunk's edge, in meters. the lid's side counts up
+    a, z, w = ONTO @ np.insert(np.asarray(points, float), 2, 1, 1).T
+    return split_at @ np.stack([a / w, z / w, np.ones(len(a))])
+
+split_at *= np.sign(beside([(500, 580)])[0])
+
+# the lens stops on both sides of that edge, over a dark groove
+GROOVE = .0021
+off = soup.p @ ASIDE * split_at[0] + soup.p[..., 2] * split_at[1] + split_at[2]
+own["ruby"].append(cut(soup, off - GROOVE).add(cut(soup, -off - GROOVE)))
+seam = resample(SHUT, 12, False)
+across = np.array([SHUT[1][1] - SHUT[0][1], SHUT[0][0] - SHUT[1][0]], float)
+across *= GROOVE / beside([np.mean(SHUT, 0) + across])[0]
+groove = rows(np.stack([in_lamp(seam + across * k, d)[0] for k, d in ((-1.15, .0002), (-1, .0046), (1, .0046), (1.15, .0002))]))
+away = np.cross(groove[:, 1] - groove[:, 0], groove[:, 2] - groove[:, 0]) @ LOOK > 0
+groove[away] = groove[away][:, ::-1]
+trim.append(cell(Soup(groove).both(), "void"))
+
+# four bars of light: the upper two and the lower two each meet in a hairpin at the lid's inner end.
+# they stop at the same distance on both sides of the trunk's edge, as seen from the middle of the car
+GUIDES = [
+    [(1298, 532), (1090, 516), (855, 498), (700, 491), (610, 490), (552, 497), (507, 515), (478, 538), (464, 556), (474, 571), (520, 573), (779, 576), (1070, 577), (1340, 572)],
+    [(1342, 607), (1050, 616), (743, 615), (520, 607), (478, 605), (461, 613), (466, 630), (492, 651), (540, 671), (670, 702), (1000, 684), (1320, 658)],
+]
+BAR = .0034
+for line in GUIDES:
+    path = resample(rounded(line, 4, False), 1, False)
+    kept = np.where(np.abs(beside(path) - .0016) > .0070)[0]
+    for run in np.split(kept, np.where(np.diff(kept) > 1)[0] + 1):
+        bends = path[run][:, 0].min() < 600
+        run = resample(path[run], 9 if bends else 45, False)
+        p, n = in_lamp(run, .0092)
+        # its ends are round
+        first, last = (BAR * (a - b) / np.linalg.norm(a - b) for a, b in ((p[0], p[1]), (p[-1], p[-2])))
+        p = np.concatenate([[p[0] + first * .85, p[0] + first * .5], p, [p[-1] + last * .5, p[-1] + last * .85]])
+        n = np.concatenate([n[:1], n[:1], n, n[-1:], n[-1:]])
+        size = np.full(len(p), BAR)
+        size[[0, 1, -2, -1]] *= [.45, .86, .86, .45]
+        light = tube(p, size, 9, False, n).p
+        own["tail"].append(Soup(light, smooth(light, 70)))
+        # each lies in a channel of the housing
+        p, n = in_lamp(run[::2] if bends else run, .0165)
+        own["cavity"].append(tube(p, .0064, 4, False, n, .6))
+# what brakes: the reflectors between the upper two bars
+own["stop"] += [tray(q, .0110, .0190, np.array([10, 7]), 45) for q in (
+    filleted([(819, 509), (620, 502), (560, 511), (514, 534), (502, 556), (771, 562)], 8, 1), filleted([(854, 511), (1290, 543), (1322, 561), (808, 563)], 8, 1))]
+own["stop"] += [bead(x, y, 46, 15, .0188, .0055) for x, y in ((590, 533), (700, 533), (905, 540), (1030, 545), (1155, 548))]
+# the reversing light: a slim smoked band over the lowest bar, deep behind the ruby
+own["reverse"] += [tray(q, .0110, .0215, np.array([10, 7]), 45) for q in (
+    filleted([(506, 632), (600, 640), (693, 650), (663, 683), (590, 667), (522, 648)], 6, 1), filleted([(729, 650), (1000, 641), (1200, 629), (1306, 622), (1318, 632), (1200, 654), (1000, 670), (699, 686)], 6, 1))]
+own["reverse"] += [bead(x, y, 44, 9, .0212, .0050) for x, y in ((612, 655), (820, 663), (955, 657), (1090, 650), (1222, 640))]
 for name in ("ruby", "cavity", "tail", "stop", "reverse"):
     own[name] = [s.both() for s in own[name]]
 
@@ -1693,11 +1720,11 @@ for x in (-.089, .089):
 
 
 # "C 43": the c and the three are the c63's, the four between them is cut like those
-four, _ = block("4", .0222, .0046, .0020)
-p = four.p.copy()
-for point in p.reshape(-1, 3):
-    point[:] = back(-.2836 - point[0], .7440 + point[1] * .985, point[2] - .0003)
-own["badge"].append(Soup(p))
+# it lies flat on the lid, so its face and its bevels mirror cleanly
+four, wide = block("4", .0222, .0046, .0020, steps=5)
+four.p -= [wide / 2, .0111, 0]
+u, z = -.2836 - wide / 2, .7549
+own["badge"].append(four.moved(basis(back(u, z, -.0003), back(u - .009, z) - back(u + .009, z), back(u, z + .009) - back(u, z - .009))))
 
 # two parking sensors over the diffuser
 for x in (.185, .43):
