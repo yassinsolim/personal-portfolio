@@ -1013,6 +1013,9 @@ const App = () => {
                 if (document.pointerLockElement) document.exitPointerLock();
                 setMenuTab('quick');
                 eventBus.dispatch('race:setPaused', { paused: true });
+            } else if (event.code === 'KeyL') {
+                event.preventDefault();
+                eventBus.dispatch('race:toggleLamps', undefined);
             }
         };
         window.addEventListener('keydown', onKey);

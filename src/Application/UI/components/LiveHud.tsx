@@ -4,6 +4,7 @@ import DriftHud from './DriftHud';
 import Minimap from './Minimap';
 import LobbyRaceHud, { RaceStandings } from './LobbyRaceHud';
 import { useHud } from '../hudState';
+import { clockText } from '../../Racing/Visuals/timeMode';
 
 type Outline = React.ComponentProps<typeof Minimap>['outline'];
 
@@ -39,6 +40,31 @@ const FpsBadge = () => {
             <strong>{stats.fps}</strong>
             <span>FPS</span>
             <em>{stats.ms.toFixed(1)} ms</em>
+        </div>
+    );
+};
+
+// the time in the race, the sun or the moon, and a lamp while yours are on
+const ClockBadge = () => {
+    const minutes = useHud((state) => state.clock?.minutes);
+    const day = useHud((state) => state.clock?.day);
+    const lamps = useHud((state) => state.clock?.lamps);
+    if (minutes === undefined) return null;
+    return (
+        <div
+            className={`race-clock-badge ${day ? 'day' : 'night'}`}
+            aria-label={`Time of day ${clockText(minutes)}`}
+            data-prevent-click
+        >
+            <strong>{clockText(minutes)}</strong>
+            {/* the text forms, not the emoji */}
+            <i aria-hidden="true">{day ? '\u2600\uFE0E' : '\u263E\uFE0E'}</i>
+            {lamps && (
+                <svg viewBox="0 0 24 24" aria-label="Headlights on">
+                    <path d="M13 5c5.5 0 8.5 3 8.5 7s-3 7-8.5 7c-1.7-4.3-1.7-9.7 0-14z" />
+                    <path d="M9.5 6.5 3 8M9 10.2 2.5 11.7M9 13.8 2.5 15.3M9.5 17.5 3 19" />
+                </svg>
+            )}
         </div>
     );
 };
@@ -121,7 +147,12 @@ const LiveHud = ({
     bestDrift: number;
 }) => (
     <>
-        {showFps && !garageOpen && <FpsBadge />}
+        {!garageOpen && (
+            <div className="race-badges">
+                <ClockBadge />
+                {showFps && <FpsBadge />}
+            </div>
+        )}
         {!garageOpen && <LiveGauges />}
         {!garageOpen && <LiveRace />}
         <Rewind />

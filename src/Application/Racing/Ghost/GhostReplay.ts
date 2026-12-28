@@ -3,12 +3,19 @@ import { carOptionsById, defaultCarId } from '../../carOptions';
 import Application from '../../Application';
 import { legacyColor } from '../../Utils/LegacyColor';
 import { LOCAL_GHOST_KEY } from '../Leaderboard/season';
+import CarLights from '../Vehicle/CarLights';
+import { speedAt } from './replayStats';
 
 const STORAGE_KEY = LOCAL_GHOST_KEY;
 const SAMPLE_INTERVAL_MS = 60;
 const GHOST_OPACITY = 0.38;
 // 16 minutes, the slowest car's lap of the real ring fits
 const MAX_RECORDING_SAMPLES = 16000;
+// a replay has no pedals in it: losing speed faster than this is the brakes
+const BRAKING_DECEL = 4.5;
+const BRAKING_WINDOW_MS = 240;
+// the lamps of a ghost you see through
+const GHOST_LAMPS = 0.35;
 
 type GhostSample = {
     t: number;
@@ -50,6 +57,8 @@ type GhostGroundSampler = (
 export default class GhostReplay {
     root: THREE.Group;
     ghostMesh: THREE.Object3D;
+    // null on a stand-in, which has no lamps worked out
+    lights: CarLights | null = null;
     ghostMaterialOverrides: THREE.Material[];
     resources: Application['resources'];
     getPreparedModel: PreparedGhostModelProvider | null;
@@ -415,6 +424,17 @@ export default class GhostReplay {
         this.snapGhostToRoad(sample);
     }
 
+    // the ghost car's lamps. on: the switch, 0..1
+    updateLights(deltaSeconds: number, on: number, night: number) {
+        if (!this.lights || !this.root.visible) return;
+        const samples = this.getActivePlaybackSamples();
+        const before = speedAt(samples, this.playbackTimeMs - BRAKING_WINDOW_MS / 2);
+        const after = speedAt(samples, this.playbackTimeMs + BRAKING_WINDOW_MS / 2);
+        const braking = before - after > (BRAKING_DECEL * BRAKING_WINDOW_MS) / 1000;
+        const shown = this.solid ? 1 : GHOST_LAMPS;
+        this.lights.update(deltaSeconds, on, braking ? 1 : 0, night, false, shown);
+    }
+
     // replays keep their line but take height and tilt from the road as it is
     // now, so laps recorded before a track change don't float or sink
     snapGhostToRoad(sample: { x: number; z: number }) {
@@ -499,6 +519,8 @@ export default class GhostReplay {
             : null;
         const scene = preparedModel || gltf?.scene;
 
+        this.lights?.dispose();
+        this.lights = null;
         let nextGhost: THREE.Object3D = this.buildFallbackGhostMesh();
         if (scene) {
             const clone = this.cloneGhostScene(scene);
@@ -533,6 +555,8 @@ export default class GhostReplay {
                 const pivot = new THREE.Group();
                 pivot.name = 'race-ghost-car';
                 pivot.add(clone);
+                this.lights = new CarLights(pivot);
+                this.lights.fit(clone);
                 nextGhost = pivot;
             }
         }

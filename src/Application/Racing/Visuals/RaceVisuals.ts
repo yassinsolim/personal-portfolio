@@ -24,6 +24,11 @@ import RaceTerrain from './RaceTerrain';
 import RaceForest from './RaceForest';
 import RaceTrackside from './RaceTrackside';
 import RaceTracksideExtras from './RaceTracksideExtras';
+import TrackLamps, { LampPool } from '../Track/TrackLamps';
+import type CarLights from '../Vehicle/CarLights';
+import Headlights from '../Vehicle/Headlights';
+import TimeOfDay from './TimeOfDay';
+import { readTimeMode, TIME_MODES, writeTimeMode, type TimeMode } from './timeMode';
 import type GarageScene from '../Garage/GarageScene';
 import Sparks from '../Effects/Sparks';
 import SkidMarks from '../Effects/SkidMarks';
@@ -52,6 +57,10 @@ const UPLOAD_BATCH = 24;
 const COMPILE_BATCH = 6;
 // of a car on its way to the screen
 const CAR_TEXTURES_A_FRAME = 4;
+// what the drift park's floodlights add to the moon, and to the fill
+const FLOOD_LIGHT = 1.5;
+const FLOOD_FILL = 0.55;
+const FLOOD_COLOR = new THREE.Color(0xdbe8ff);
 
 type RenderMode = 'auto' | 'quality' | 'performance';
 
@@ -80,6 +89,7 @@ export type TrackWorld = {
     forest: RaceForest;
     trackside: RaceTrackside;
     extras: RaceTracksideExtras;
+    lamps: TrackLamps;
 };
 
 const worldRoots = (world: TrackWorld) => [
@@ -88,6 +98,7 @@ const worldRoots = (world: TrackWorld) => [
     world.forest.root,
     world.trackside.root,
     world.extras.root,
+    world.lamps.root,
 ];
 
 export default class RaceVisuals {
@@ -101,6 +112,16 @@ export default class RaceVisuals {
     forest: RaceForest;
     trackside: RaceTrackside;
     extras: RaceTracksideExtras;
+    lamps: TrackLamps;
+    timeOfDay: TimeOfDay;
+    headlights: Headlights;
+    lampPool: LampPool;
+    // the clock holds still while the race does
+    clockRunning = false;
+    // the car the headlights are on, if it isn't yours (a watched lap's)
+    lit: { pivot: THREE.Object3D; lights: CarLights } | null = null;
+    private litAt = new THREE.Vector3();
+    private litAhead = new THREE.Vector3();
     sparks: Sparks;
     skids: SkidMarks;
     post: RacePostProcessing | null;
@@ -161,7 +182,6 @@ export default class RaceVisuals {
     private wheelContact: THREE.Vector3;
     private wheelUp: THREE.Vector3;
     private away: THREE.Vector3;
-    private light: THREE.Color;
     // barrier sparks: fractional sparks owed, and the last frame's contact
     private sparkDebt = 0;
     private scraping = false;
@@ -249,6 +269,11 @@ export default class RaceVisuals {
         yield* this.trackside.pending;
         this.extras = new RaceTracksideExtras(this.root, track, this.terrain, lite, true);
         yield* this.extras.pending;
+        this.lamps = new TrackLamps(this.root, track, true);
+        yield* this.lamps.pending;
+        this.timeOfDay = new TimeOfDay(readTimeMode());
+        this.headlights = new Headlights(this.root);
+        this.lampPool = new LampPool(this.root);
         this.sparks = new Sparks(this.root);
         this.skids = new SkidMarks(this.root);
         this.post = null;
@@ -258,14 +283,13 @@ export default class RaceVisuals {
         this.wheelContact = new THREE.Vector3();
         this.wheelUp = new THREE.Vector3();
         this.away = new THREE.Vector3();
-        // the smoke is lit by the low sun plus the sky
-        this.light = new THREE.Color(1.25, 1.12, 1.0);
 
         if (lite) {
             vehicle.useCheapMaterials();
             useCheapMaterials(track.root);
             useCheapMaterials(this.trackside.root);
             useCheapMaterials(this.extras.root);
+            useCheapMaterials(this.lamps.root);
         }
         yield 'visuals:misc';
         // the homepage transition builds the ring out from the car. one set
@@ -284,6 +308,7 @@ export default class RaceVisuals {
             this.forest.root,
             this.trackside.root,
             this.extras.root,
+            this.lamps.root,
             track.root,
         ].forEach(freezeStatic);
 
@@ -314,6 +339,15 @@ export default class RaceVisuals {
                 this.applyQuality();
             }
         );
+        UIEventBus.on('race:timeMode', (state: { mode?: TimeMode } | undefined) => {
+            const mode = TIME_MODES.find((option) => option === state?.mode);
+            if (!mode || mode === this.timeOfDay.mode) return;
+            writeTimeMode(mode);
+            this.timeOfDay.setMode(mode);
+        });
+        UIEventBus.on('race:toggleLamps', () => {
+            if (this.active && !this.hiddenByGarage) this.timeOfDay.toggleLamps();
+        });
     }
 
     getPreset(): RacePreset {
@@ -332,6 +366,7 @@ export default class RaceVisuals {
             forest: this.forest,
             trackside: this.trackside,
             extras: this.extras,
+            lamps: this.lamps,
         };
     }
 
@@ -354,12 +389,15 @@ export default class RaceVisuals {
         yield* trackside.pending;
         const extras = new RaceTracksideExtras(this.root, track, terrain, lite, true);
         yield* extras.pending;
+        const lamps = new TrackLamps(this.root, track, true);
+        yield* lamps.pending;
         if (lite) {
             useCheapMaterials(track.root);
             useCheapMaterials(trackside.root);
             useCheapMaterials(extras.root);
+            useCheapMaterials(lamps.root);
         }
-        const world = { track, terrain, forest, trackside, extras };
+        const world = { track, terrain, forest, trackside, extras, lamps };
         worldRoots(world).forEach((root) => {
             freezeStatic(root);
             root.visible = false;
@@ -375,6 +413,7 @@ export default class RaceVisuals {
         this.forest = world.forest;
         this.trackside = world.trackside;
         this.extras = world.extras;
+        this.lamps = world.lamps;
         worldRoots(world).forEach((root) => (root.visible = true));
         this.skids.clear();
         this.sparks.clear();
@@ -579,7 +618,8 @@ export default class RaceVisuals {
         this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
         this.scene.background = null;
         this.scene.fog = this.atmosphere.fog;
-        this.vehicle.smoke.setLight(this.light);
+        this.timeOfDay.restart();
+        this.lit = null;
         this.ensurePost();
         renderer.setSceneRenderer(
             (deltaSeconds) => this.render(deltaSeconds),
@@ -710,7 +750,12 @@ export default class RaceVisuals {
     private drawForUpload(batch: THREE.Mesh[], camera: THREE.Camera) {
         const gl = this.application.renderer.instance;
         const settings = settingsFor(this.getPreset(), this.tier);
-        const lights = [this.atmosphere.sun, this.atmosphere.hemi];
+        const lights = [
+            this.atmosphere.sun,
+            this.atmosphere.hemi,
+            this.headlights.light,
+            ...this.lampPool.lights,
+        ];
         batch.forEach((mesh) => mesh.layers.enable(UPLOAD_LAYER));
         lights.forEach((light) => light.layers.enable(UPLOAD_LAYER));
         const saved = {
@@ -1090,12 +1135,54 @@ export default class RaceVisuals {
         }
     }
 
+    // your brake pedal, or the gas while it backs up: the pedals change over
+    private brakePedal() {
+        const { input, gear } = this.vehicle;
+        const pedal = gear < 0 ? input.intent.throttle : input.intent.brake;
+        return Math.max(pedal, input.getState().handbrake);
+    }
+
+    // the hour's light on everything, and every lamp of yours and the road's
+    private updateTime(deltaSeconds: number) {
+        const { timeOfDay: time, reveal, atmosphere, vehicle, lamps } = this;
+        // a race opens in the afternoon the homepage's reveal is matched to
+        if (!reveal.active) time.update(deltaSeconds, this.clockRunning);
+        atmosphere.setTime(time, this.application.time.elapsed / 1000);
+        const gl = this.application.renderer.instance;
+        const seen = this.hiddenByGarage ? 0 : reveal.active ? reveal.sky.value : 1;
+        // the studio has a light of its own
+        gl.toneMappingExposure = this.hiddenByGarage
+            ? EXPOSURE
+            : THREE.MathUtils.lerp(EXPOSURE, time.exposure, seen);
+        if (!this.hiddenByGarage) this.scene.environmentIntensity = time.environment;
+
+        const flood = lamps.flood * time.moonlight;
+        if (flood > 0) {
+            atmosphere.sun.color.lerp(FLOOD_COLOR, flood * 0.8);
+            atmosphere.sun.intensity += flood * FLOOD_LIGHT;
+            atmosphere.hemi.intensity += flood * FLOOD_FILL;
+        }
+        vehicle.smoke.setLight(time.smokeLight);
+
+        const on = time.lamps * seen;
+        vehicle.lights.update(deltaSeconds, time.lamps, this.brakePedal(), time.night, vehicle.cockpitView, seen);
+        const pivot = this.lit?.pivot || vehicle.carPivot;
+        const anchors = this.lit ? this.lit.lights.anchors : vehicle.lights.anchors;
+        // against the sun they'd be a lamp nobody sees, dimmed the same
+        const dark = THREE.MathUtils.clamp(1.15 - time.lightIntensity / 3 + time.night * 0.2, 0.12, 1);
+        this.headlights.update(pivot, anchors, on * dark);
+        const ahead = this.litAhead.set(0, 0, 1).applyQuaternion(pivot.quaternion);
+        this.lampPool.update(lamps, pivot.position, ahead, time.street * time.night * seen);
+        lamps.setLevels(time.street * seen, on, this.litAt.copy(this.headlights.light.position), ahead);
+    }
+
     update(deltaSeconds: number) {
         if (!this.active) return;
         const vehicle = this.vehicle;
         this.updateAuto();
         this.singlePassGlass();
         this.updateReveal();
+        this.updateTime(deltaSeconds);
         const focus = this.focus || vehicle.position;
         this.atmosphere.follow(focus);
         this.extras.update(this.application.camera.instance.position);
@@ -1105,13 +1192,12 @@ export default class RaceVisuals {
             focus,
             this.application.time.elapsed / 1000
         );
-        const sky = this.atmosphere.sky.material.uniforms;
-        if (sky.time) sky.time.value = this.application.time.elapsed / 1000;
 
         const speedKph =
             Math.hypot(vehicle.speedMps, vehicle.lateralSpeed) * 3.6;
         const streak = this.photo ? 0 : Math.min(1, Math.max(0, (speedKph - 120) / 200));
-        this.post?.setSpeed(Math.pow(streak, 1.25));
+        // less at night: they'd pull the stars into snow
+        this.post?.setSpeed(Math.pow(streak, 1.25) * (1 - 0.65 * this.timeOfDay.night));
 
         // sparks where the body grinds a barrier: a stream by the second while
         // it scrapes, and a burst with a flash when it hits

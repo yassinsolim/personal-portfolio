@@ -43,6 +43,8 @@ import {
 } from './cockpit';
 import ClusterReadout, { CLUSTER, SCREENS, type ClusterState } from './clusterReadout';
 import CarShadow from './carShadow';
+import CarLights from './CarLights';
+import { collectLamps } from './carLamps';
 import type { CarLook, CarTune } from '../Garage/garage';
 import { engineSound, type EngineSound } from '../Garage/engines';
 import DrivingInput from '../Input/DrivingInput';
@@ -354,6 +356,8 @@ export default class RaceVehicle {
     carPivot: THREE.Group;
     carModel: THREE.Group | null;
     carShadow = new CarShadow();
+    // the car's lamps on the air and the road around it
+    lights: CarLights;
     // the garage's stand while the car is shown there, else the pivot
     modelHolder: THREE.Object3D | null = null;
     // the shown model's steering wheel, turned with the front wheels, for
@@ -477,6 +481,7 @@ export default class RaceVehicle {
         this.carPivot.name = 'race-vehicle-pivot';
         this.root.add(this.carPivot);
         this.carPivot.add(this.carShadow.root);
+        this.lights = new CarLights(this.carPivot);
         parent.add(this.root);
         this.smoke = new DriftSmoke(parent);
         this.smokeSpawnCooldown = 0;
@@ -965,6 +970,11 @@ export default class RaceVehicle {
                 shiftedSize.x * shiftedSize.x + shiftedSize.z * shiftedSize.z
             ) * 0.42
         );
+        const lamps = collectLamps(
+            model,
+            carId,
+            -rideHeight + (option?.race.groundOffsetMeters || 0)
+        );
 
         const steering = prepareCockpit(model, carId, shiftedSize.z, rideHeight);
         cutUpholstery(model, carId);
@@ -990,6 +1000,8 @@ export default class RaceVehicle {
         }
         this.mergeStaticMeshes(model, wheelRig, [steering, cabin, outside]);
         this.cluster.addTo(model, carId, steering);
+        if (lamps.meshes.length) model.add(...lamps.meshes);
+        model.userData.raceLamps = lamps.anchors;
 
         // soft darkening right under the car, the sun shadow alone reads as
         // floating at the contact patches
@@ -3845,6 +3857,7 @@ export default class RaceVehicle {
         this.applyModelMetadata(model);
         this.steeringSpin = model.getObjectByName(STEERING_SPIN) || null;
         this.applyCockpitView();
+        this.lights?.fit(model);
         // ready for when the driver's seat or the garage opens
         if (this.cheapMaterials) void this.loadCloseModel(this.currentCarId);
     }

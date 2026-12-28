@@ -5,6 +5,7 @@ import NordschleifeTrack, { type TrackFrame } from './Track/NordschleifeTrack';
 import { buildDriftParkData, DRIFT_PARK_SPLITS } from './Track/driftPark';
 import RaceVehicle, { type WheelVisualMeta } from './Vehicle/RaceVehicle';
 import { outsideView } from './Vehicle/cockpit';
+import CarLights from './Vehicle/CarLights';
 import {
     peakOutput,
     predictStop,
@@ -83,6 +84,7 @@ import LobbyRace, {
     type RaceEntrant,
 } from './Multiplayer/LobbyRace';
 import { readGraphicsOff } from './Visuals/graphicsOptions';
+import type { ClockState } from './Visuals/timeMode';
 import type { LobbyRaceMessage } from './Multiplayer/MultiplayerService';
 import type { DriftEntry } from './Leaderboard/LocalDriftBoard';
 
@@ -150,6 +152,8 @@ const REMOTE_PREDICT_SECONDS = 0.45;
 const REMOTE_MAX_LATERAL_ACCEL = 20;
 // further than the car could have driven since the last sample: a respawn, so jump
 const REMOTE_JUMP_SLACK_METERS = 8;
+// a remote's speed dropping by more than this, m/s²: the brakes, not the drag
+const REMOTE_BRAKING_DECEL = 4.5;
 const REMOTE_UP = new THREE.Vector3(0, 1, 0);
 
 type RemoteLinkedWheelVisual = {
@@ -193,6 +197,9 @@ type RemoteVehicleVisual = {
     sampleLift: number | null;
     lift: number | null;
     frame: TrackFrame;
+    lights: CarLights;
+    // 1 while it's losing speed like only the brakes do
+    brake: number;
 };
 
 export default class RaceManager {
@@ -259,6 +266,7 @@ export default class RaceManager {
     pendingLapTimeMs: number;
     lapSubmitInFlight: boolean;
     lastHudDispatchMs: number;
+    private hudClock: ClockState = { minutes: 0, day: true, lamps: false };
     engineAudio: RaceEngineAudio;
     ghostReplay: GhostReplay;
     remoteSmoke: DriftSmoke;
@@ -1620,6 +1628,7 @@ export default class RaceManager {
         );
         this.vehicle.root.visible = true;
         this.chaseCamera.setWatch(null);
+        this.visuals.lit = null;
         this.visuals.focus = null;
         this.engineAudio.setSpectating(false);
         this.engineAudio.setPaused(this.active && this.paused);
@@ -1637,6 +1646,8 @@ export default class RaceManager {
         const target = this.ghostReplay.ghostMesh;
         this.chaseCamera.watchTarget = target;
         this.visuals.focus = target.position;
+        const lights = this.ghostReplay.lights;
+        this.visuals.lit = lights ? { pivot: target, lights } : null;
         if (nowMs - watch.hudAt < 100) return;
         watch.hudAt = nowMs;
         UIEventBus.dispatch('race:watchHud', {
@@ -1909,6 +1920,7 @@ export default class RaceManager {
             lapArmed: this.lapArmed,
             lapProgress: this.lapProgress,
             paused: this.paused,
+            clock: this.visuals.timeOfDay.clock(this.hudClock),
             pendingLapSubmission: this.pendingLapTimeMs > 0,
             bestLapMs: this.lapDelta.bestLapMs,
             lapDelta:
@@ -1949,6 +1961,7 @@ export default class RaceManager {
             if (visual.root.parent) {
                 visual.root.parent.remove(visual.root);
             }
+            visual.lights.dispose();
         });
         this.remoteVehicles.clear();
         this.remoteSmokeCooldownBySession.clear();
@@ -1963,6 +1976,7 @@ export default class RaceManager {
         if (visual.root.parent) {
             visual.root.parent.remove(visual.root);
         }
+        visual.lights.dispose();
         this.remoteVehicles.delete(sessionId);
         this.remoteSmokeCooldownBySession.delete(sessionId);
     }
@@ -2095,6 +2109,8 @@ export default class RaceManager {
         const size = model.userData.raceBodySize as number[] | undefined;
         const frame = this.track.createFrame();
         frame.index = -1;
+        const lights = new CarLights(root);
+        lights.fit(model);
 
         const visual: RemoteVehicleVisual = {
             sessionId: player.sessionId,
@@ -2118,6 +2134,8 @@ export default class RaceManager {
             sampleLift: null,
             lift: null,
             frame,
+            lights,
+            brake: 0,
         };
         this.remoteVehicles.set(player.sessionId, visual);
         return visual;
@@ -2332,6 +2350,8 @@ export default class RaceManager {
                 const reach =
                     Math.max(speed, visual.sampleSpeed) * gap * 1.3 + REMOTE_JUMP_SLACK_METERS;
                 jumped = visual.samplePosition.distanceToSquared(sample) > reach * reach;
+                const slowing = gap > 0 ? (visual.sampleSpeed - speed) / gap : 0;
+                visual.brake = slowing > REMOTE_BRAKING_DECEL ? 1 : 0;
             }
             visual.sampleAtMs = sampleAt;
             visual.samplePosition.copy(sample);
@@ -2402,6 +2422,9 @@ export default class RaceManager {
         const speedMps = player.speedKph / 3.6;
         this.updateRemoteWheelVisuals(visual, speedMps, deltaSeconds);
         this.updateRemoteDriftSmoke(visual, player, speedMps, deltaSeconds);
+        // on the clock: someone else's switch isn't sent
+        const time = this.visuals.timeOfDay;
+        visual.lights.update(deltaSeconds, time.street, visual.brake, time.night, false);
     }
 
     // on this client's road at its sample's height, and between the armco
@@ -2478,6 +2501,7 @@ export default class RaceManager {
                 this.removeRemoteVehicle(sessionId);
             }
         });
+        this.remoteSmoke.setLight(this.visuals.timeOfDay.smokeLight);
         this.remoteSmoke.update(deltaSeconds);
     }
 
@@ -3049,6 +3073,10 @@ export default class RaceManager {
             }
         }
         this.visuals.rewinding = rewinding;
+        this.visuals.clockRunning =
+            !this.paused && !this.garageOpen && !this.transitionHold;
+        const time = this.visuals.timeOfDay;
+        this.ghostReplay.updateLights(delta, time.street, time.night);
         this.visuals.update(delta);
         this.updateWorldAudio(delta);
         this.updateHorn(nowMs);
