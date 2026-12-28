@@ -518,16 +518,29 @@ export const carOptions: CarOption[] = [
         },
         raceFinish: {
             coatRoughness: 0.05,
-            glow: { c43MAT_Ambient: 1.6, c43MAT_Lights1: 1 },
+            // the lamps' own light sources are named for what switches them:
+            // Headlight_DRL and _Beam, Taillight_Tail, _Stop and _Reverse
+            glow: {
+                c43MAT_Ambient: 1.6,
+                c43MAT_Lights1: 1,
+                c43MAT_Headlight_DRL: 1,
+                c43MAT_Taillight_Tail: 0.8,
+            },
             reflect: {
                 c43MAT_Spoiler_Black: 0.4,
                 c43MAT_Gloss_Black: 0.5,
                 c43MAT_Piano_Black: 0.28,
                 c43MAT_Glass1: 0.42,
-                light_glass: 0.4,
+                c43MAT_Lamp_Lens_Clear: 3,
+                c43MAT_Taillight_Lens: 1.2,
             },
             matte: ['c43MAT_Trim', 'c43MAT_Details_MAT1', 'c43MAT_Details_INT1', 'c43MAT_Piano_Black', 'c43MAT_Ambient'],
-            metal: ['c43MAT_Rim_Silver', 'c43MAT_Rim_Lip'],
+            metal: [
+                'c43MAT_Rim_Silver',
+                'c43MAT_Rim_Lip',
+                'c43MAT_Badge_Chrome',
+                'c43MAT_Headlight_Chrome',
+            ],
         },
         race: {
             visualForwardAxis: 'positiveZ',

@@ -1231,6 +1231,10 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   small studio cube in `cheapMaterials.ts` (`polish`) on both tiers. The weak GPU materials ignore
   metalness maps, so a bright metal without it turns into flat white, and in the dark garage's own
   environment a dark metal turns black.
+- The C43 (`scripts/blender/build-c43.py`) has a material per light source, for whatever switches
+  its lamps: `c43MAT_Headlight_DRL`, `_Beam`, `c43MAT_Taillight_Tail`, `_Stop` (brake) and
+  `_Reverse`. Lenses are clear through `opacity`. After a rebuild run `optimize-models.mjs`, then
+  `build-ktx2-cars.mjs`; keep its full KTX2 file under 1.8 MB.
 - Wheels: `groupHubParts` puts tires, rim parts sharing the wheel material, and caps on the
   wheel, and front brakes inside the wheel on a steering hub (`race-hub-steer-*`), so nothing
   pops out under steering. `axleOffset` moves each model so its drawn axles sit on the physics

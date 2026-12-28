@@ -6,7 +6,7 @@
 # front bumper with its mesh and slats, a three piece lip, the black grille and trim,
 # skirt extensions, split spoke wheels in thin tires, silver calipers, the trunk's
 # spoiler, the rear bumper's plate pods, round black tips, a low ribbed diffuser, the
-# lines of light in the lamps, the badges and a plate. inside: red leather, piano
+# optics in the lamps, mirror caps with a horn, the badges and a plate. inside: red leather, piano
 # black, brushed metal, turbine vents and blue light. measured on photos of the car.
 #
 # everything here is in meters in blender's frame: -y is the nose, +x the car's left,
@@ -193,12 +193,15 @@ def split(soup, *regions):
 
 
 def clip(soup, axis, at, above):
-    # cuts at a plane, keeping one side. normals and uvs follow the edges
-    sign = 1 if above else -1
+    # cuts at a plane, keeping one side
+    return cut(soup, (1 if above else -1) * (soup.p[..., axis] - at))
+
+
+def cut(soup, side):
+    # keeps what has a positive side, a distance per corner. normals and uvs follow the edges
     out = ([], [], [])
     whole = []
-    for t in range(len(soup.p)):
-        d = sign * (soup.p[t, :, axis] - at)
+    for t, d in enumerate(side):
         if (d >= 0).all():
             whole.append(t)
             continue
@@ -410,6 +413,70 @@ def basis(origin, right, up):
     return m
 
 
+def filleted(points, radii, steps=3):
+    # rounds each corner by its own radius
+    p, out = np.asarray(points, float), []
+    for i, (at, r) in enumerate(zip(p, np.broadcast_to(radii, len(p)))):
+        if not r:
+            out.append(at)
+            continue
+        ends = [at + (o - at) / np.linalg.norm(o - at) * min(r, np.linalg.norm(o - at) * .49) for o in (p[i - 1], p[(i + 1) % len(p)])]
+        out += [(1 - t) ** 2 * ends[0] + 2 * t * (1 - t) * at + t * t * ends[1] for t in np.linspace(0, 1, steps + 1)]
+    return np.array(out)
+
+
+def emboss(outline, holes, depth, bevel):
+    # a raised shape with a crisp bevel, its base at z = 0. outlines run either way round
+    area = lambda l: (l[:, 0] * np.roll(l[:, 1], -1) - np.roll(l[:, 0], -1) * l[:, 1]).sum()
+    loops = [l if (area(l) > 0) == (i == 0) else l[::-1] for i, l in enumerate([np.asarray(outline, float), *(np.asarray(h, float) for h in holes)])]
+    tops, walls = [], []
+    for loop in loops:
+        ahead = np.roll(loop, -1, 0) - loop
+        ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+        side = np.stack([-ahead[:, 1], ahead[:, 0]], 1)
+        before = np.roll(side, 1, 0)
+        tops.append(loop + (before + side) / (1 + (before * side).sum(1, keepdims=True)) * bevel)
+        rings = [np.insert(tops[-1], 2, depth, 1), np.insert(loop, 2, depth - bevel, 1), np.insert(loop, 2, 0, 1)]
+        walls.append(rows(rings, True))
+    v, f = fill(tops[0], tops[1:], 9)
+    face = np.insert(v[f], 2, depth, 2)
+    return Soup(np.concatenate([outward_up(face), *walls]))
+
+
+def outward_up(tris):
+    down = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])[:, 2] < 0
+    tris[down] = tris[down][:, ::-1]
+    return tris
+
+
+# the badges' block letters, one unit tall: an outline and its corners' radii, then the holes
+V, H = .34, .22         # the upright and the level strokes
+BLOCK = {
+    "B": ([(0, 0), (1.28, 0), (1.28, 1), (0, 1)], (.05, .30, .30, .05), [[(V, H), (1.28 - V, H), (1.28 - V, .41), (V, .41)], [(V, .60), (1.24 - V, .60), (1.24 - V, 1 - H), (V, 1 - H)]]),
+    "I": ([(0, 0), (V, 0), (V, 1), (0, 1)], .05, []),
+    "T": ([(0, 1 - H), (.46, 1 - H), (.46, 0), (.46 + V, 0), (.46 + V, 1 - H), (1.26, 1 - H), (1.26, 1), (0, 1)], (.05, 0, .05, .05, 0, .05, .05, .05), []),
+    "U": ([(0, 1), (0, 0), (1.30, 0), (1.30, 1), (1.30 - V, 1), (1.30 - V, H), (V, H), (V, 1)], (.05, .34, .34, .05, .05, .12, .12, .05), []),
+    "R": ([(0, 0), (V, 0), (V, .36), (.52, .36), (.86, 0), (1.32, 0), (.96, .38), (1.28, .38), (1.28, 1), (0, 1)], (.05, .05, 0, 0, .05, .05, 0, .24, .30, .05), [[(V, .57), (1.28 - V, .57), (1.28 - V, 1 - H), (V, 1 - H)]]),
+    "O": ([(0, 0), (1.34, 0), (1.34, 1), (0, 1)], .36, [[(V, H), (1.34 - V, H), (1.34 - V, 1 - H), (V, 1 - H)]]),
+    "M": ([(0, 0), (V, 0), (V, .60), (.68, .16), (.87, .16), (1.55 - V, .60), (1.55 - V, 0), (1.55, 0), (1.55, 1), (1.16, 1), (.775, .47), (.39, 1), (0, 1)], (.05, .05, 0, 0, 0, 0, .05, .05, .05, .05, 0, .05, .05), []),
+    "A": ([(0, 0), (.40, 0), (.51, H), (1.0, H), (1.0, 0), (1.34, 0), (1.34, 1), (.55, 1)], (.05, .05, 0, 0, .05, .05, .10, .10), [[(.65, .42), (1.0, .42), (1.0, 1 - H), (.85, 1 - H)]]),
+    "C": ([(0, 0), (1.04, 0), (1.22, H), (V, H), (V, 1 - H), (1.22, 1 - H), (1.04, 1), (0, 1)], (.28, .12, .03, .12, .12, .03, .12, .28), []),
+    "4": ([(.865, 0), (1.29, 0), (1.29, .19), (1.515, .19), (1.515, .37), (1.29, .37), (1.29, 1), (.82, 1), (0, .50), (0, .19), (.865, .19)], (.06, .06, 0, .05, .05, 0, .10, .10, .08, .06, 0), [[(.40, .37), (.92, .37), (.92, .70)]]),
+}
+
+
+def block(text, height, depth, bevel, slant=0.0, gap=.13, steps=3):
+    # a word of them from x = 0, and how wide it is
+    out, at = [], 0
+    for letter in text:
+        outline, radii, holes = BLOCK[letter]
+        lean = lambda l: np.stack([l[:, 0] + at + slant * l[:, 1], l[:, 1]], 1) * height
+        out.append(emboss(lean(filleted(outline, radii, steps)), [lean(filleted(h, .07, max(1, steps - 1))) for h in holes], depth, bevel))
+        at += max(q[0] for q in outline) + gap
+    return out[0].add(*out[1:]), (at - gap) * height
+
+
+
 def ease(x, xs, ys):
     # a smooth line through some points that never overshoots them
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
@@ -451,8 +518,6 @@ PALETTE = {
     "suede": ((.185, .185, .195), 1.0, 0.0),
     "shell": ((.115, .115, .125), .66, 0.0),
     "stitch": ((.66, .67, .69), .70, 0.0),
-    "lamp": ((.165, .176, .20), .18, 1.0),
-    "badge": ((.88, .89, .91), .24, .60),      # chrome that stays bright in a dark room
 }
 CELL, ACROSS, DOWN = 32, 8, 4
 # the light sources: a row of brightness for each color
@@ -635,6 +700,32 @@ MATS["piano"] = shader("c43MAT_Piano_Black", (.0018, .0021, .0030), .06, 0.0, 1.
 MATS["rim"] = shader("c43MAT_Rim_Silver", (.133, .147, .178), .18, .92)[0]
 MATS["lip"] = shader("c43MAT_Rim_Lip", (.687, .730, .776), .06, 1.0)[0]
 MATS["seat"] = red_leather()
+
+
+def lamp(name, color, rough, metal, coat=1.0, light=None, level=1.0, alpha=1.0):
+    # a part of a lamp. light: its color when it shines, level: how bright it is switched off
+    material, bsdf = shader(name, color, rough, metal, coat)
+    if light:
+        bsdf.inputs["Emission Color"].default_value = (*light, 1)
+        bsdf.inputs["Emission Strength"].default_value = level
+    bsdf.inputs["Alpha"].default_value = alpha
+    return material
+
+
+# each light source has a material of its own, so whatever switches the lamps can find it by name
+MATS["clear"] = lamp("c43MAT_Lamp_Lens_Clear", (.02, .022, .025), .02, 0.0, alpha=.10)
+MATS["bezel"] = lamp("c43MAT_Headlight_Chrome", (.40, .42, .45), .14, 1.0, 0.0)
+MATS["drl"] = lamp("c43MAT_Headlight_DRL", (.80, .83, .86), .12, 0.0, light=(.90, .95, 1.0), level=1.0)
+MATS["beam"] = lamp("c43MAT_Headlight_Beam", (.62, .67, .74), .05, 0.0, light=(.80, .90, 1.0), level=.40)
+MATS["ruby"] = lamp("c43MAT_Taillight_Lens", (.09, .0005, .004), .02, 0.0, alpha=.50)
+MATS["cavity"] = lamp("c43MAT_Taillight_Chrome", (.045, .004, .007), .30, .70, 0.0, light=(1.0, .010, .030), level=.045)
+MATS["tail"] = lamp("c43MAT_Taillight_Tail", (.70, .010, .020), .12, 0.0, light=(1.0, .030, .055), level=.80)
+MATS["stop"] = lamp("c43MAT_Taillight_Stop", (.60, .006, .014), .14, .30, light=(1.0, .010, .022), level=.20)
+MATS["reverse"] = lamp("c43MAT_Taillight_Reverse", (.82, .84, .87), .26, .25, light=(1.0, .98, .95), level=.25)
+# the badges mirror the room: bright chrome, #eef2f6. a touch of light of their own keeps them bright in the dark
+MATS["badge"] = lamp("c43MAT_Badge_Chrome", (.855, .888, .922), .08, 1.0, 0.0, light=(.90, .94, 1.0), level=.10)
+LAMPS = ("badge", "clear", "bezel", "drl", "beam", "ruby", "cavity", "tail", "stop", "reverse")
+own = {name: [] for name in LAMPS}
 trim, black, splitter, glow, beams = [], [], [], [], []
 
 
@@ -937,11 +1028,11 @@ for s in SIDES:
         at = flat(np.stack([x, np.full(len(x), level)], 1))
         thick = ease(x, [inner, inner + .05, .85], [.15, 1, 1.15])
         front_out = ease(x, [inner, inner + .07, .85], [start, -.005, -.005])
-        cut = []
+        section = []
         for back_by, up_by in ((0, -.0020), (0, .0024), (.004, .0040), (1, .0110), (1, -.0060), (.004, -.0036)):
             out = np.where(back_by == 1, -.062, front_out - back_by)
-            cut.append(bumper(s * at[:, 0] / SCALE, at[:, 1] + up_by * thick, out)[0])
-        black.append(loft(np.stack(cut, 1)))
+            section.append(bumper(s * at[:, 0] / SCALE, at[:, 1] + up_by * thick, out)[0])
+        black.append(loft(np.stack(section, 1)))
     # the parking sensors: under the grille's corner, in the vent's paint and by the wheel arch
     outer = drum(END * .93, .520, 3)
     for hit in (on_front(.300, .452, s), on_front(.514, .364, s), fresh.cast(outer * [s, 1, 1], (np.array([0, HUB, .520]) - outer) * [s, 1, 1])):
@@ -1040,24 +1131,31 @@ write(front_trim, soup)
 behind = (bars.n.mean(1)[:, 2] > .45) & (bars.center()[:, 1] > -2.32)
 trim.append(cell(bars.pick(behind), "void"))
 black += [bars.pick(~behind), star_black]
-trim.append(cell(star, "badge"))
-# the small badge across three bars, low on the car's left
-face = Skin(bars)
-hits = [(x, hit[0][1]) for x in np.arange(.268, .345, .004) if (hit := face.cast((x, -4, .548), (0, 1, 0)))]
-near = {}
-for x, y in hits:
-    near[round(x / .026)] = min(near.get(round(x / .026), (9, 9)), (y, x))
-lean, level = np.polyfit([x for _, x in near.values()], [y for y, _ in near.values()], 1)
-spot = np.array([.306, level + lean * .306 - .003, .548])
-frame = basis(spot, (1, lean, 0), (0, 0, 1))
-black.append(slab(np.array([(-.036, -.009), (.036, -.009), (.036, .009), (-.036, .009)]), 2, 0, .003).moved(frame))
-beams.append(lit(words("AMG", .0135, stretch=1.75, slant=.2, depth=.002, bold=.0006).moved(frame @ np.array(Matrix.Translation((0, 0, .0032)))), "white", .4))
-lens = mesh("SM_FrontKit", "light_glass")
-_, soup = split(read(lens), ((-.09, -2.37, .50), (.09, -2.35, .68), False))
-write(lens, soup)
+own["badge"].append(star)
+# the plaque across two bars, low on the car's left, says "AMG" in chrome: the trunk's letters, smaller
 badges = mesh("SM_FrontKit", "Details_EXT1")
 _, soup = split(read(badges), ((.52, -2.15, .28), (.74, -2.03, .41)))
+plaque, soup = split(soup, ((.25, -2.34, .555), (.335, -2.31, .578), False))
 write(badges, soup)
+plaque = plaque.p.reshape(-1, 3)
+spot = (plaque.min(0) + plaque.max(0)) / 2
+lean = np.polyfit(plaque[:, 0], plaque[:, 1], 1)
+spot[1] = np.polyval(lean, spot[0])
+frame = basis(spot, (1, lean[0], 0), (0, 0, 1))
+letters, _ = split(read(mesh("SM_RearKit", "Details_MAT1")), ((.21, 2.2, .73), (.34, 2.27, .765), False))
+label, boxes = parts(letters)
+ends = sorted((letters.p[label == l].mean((0, 1)) for l in boxes), key=lambda c: -c[0])
+face = np.cross(letters.p[:, 1] - letters.p[:, 0], letters.p[:, 2] - letters.p[:, 0])
+face = face[face[:, 1] > .7 * np.linalg.norm(face, axis=1)].sum(0)
+right = ends[-1] - ends[0]
+local = letters.moved(np.linalg.inv(basis((ends[0] + ends[-1]) / 2, right, np.cross(face, right))))
+low, high = local.p.min((0, 1)), local.p.max((0, 1))
+local.p = (local.p - [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]]) * .066 / (high[0] - low[0])
+own["badge"].append(local.moved(frame @ np.array(Matrix.Translation((0, 0, .0002)))))
+lens = mesh("SM_FrontKit", "light_glass")
+_, soup = split(read(lens), ((-.09, -2.37, .50), (.09, -2.35, .68), False))
+own["clear"].append(soup)
+bpy.data.objects.remove(lens)
 bpy.data.objects.remove(mesh("SM_FrontKit", "Chassis_0000_002"))
 
 # a thin black line around the grille, on the paint's edge
@@ -1073,30 +1171,57 @@ spots = np.arange(len(line))
 line[~good] = np.interp(spots[~good], spots[good], line[good])
 black.append(tube(np.stack([ring[:, 0], line, ring[:, 1]], 1), .0022, 6, True))
 
-# the lamps: dark inside, a white line of light around them and an amber one in the outer corner
+# the lamps, seen through a clear lens: dark chrome optics, a white guide of light over them,
+# a glass dome in the projector and an amber marker in the outer corner
 lamps = mesh("SM_FrontKit", "Lights1")
 soup = read(lamps)
 color = face_color(soup, lamps.data.materials[0])
-x, y, z = soup.center().T
-amber = (np.abs(x) > .76) & (y > -2.01) & (y < -1.81) & (z > .62) & (z < .76) & (color[:, 0] - color[:, 2] > .3)
-beams.append(lit(soup.pick(amber), "amber", .8))
-soup, color = soup.pick(~amber), color[~amber]
+left = soup.center()[:, 0] > 0
+soup, color = soup.pick(left), color[left]
 label, boxes = parts(soup)
-brow = np.isin(label, [l for l, b in boxes.items() if within(b, (.48, -2.21, .56), (.77, -1.92, .76)) and b[3] - b[0] > .25 and b[5] - b[2] > .17]) & (color.mean(1) > .85)
-brow |= np.isin(label, [l for l in boxes if (label == l).sum() == 2]) & (np.abs(color - .408).max(1) < .02)
-bright = ~brow & (color.mean(1) > .37) & (np.ptp(color, axis=1) < .05)
-# the light is on the glass, which is too dark to shine through
-line = soup.pick(brow)
-glass = Skin(read(lens))
-for point in line.p.reshape(-1, 3):
-    hit = glass.cast((point[0], -5, point[2]), (0, 1, 0))
-    if hit:
-        point[:] = hit[0] + hit[1] * .0022
-beams.append(lit(Soup(line.p), "white"))
-marker = [hit for at in ((.790, .736), (.801, .729), (.811, .717), (.818, .702)) if (hit := glass.cast((at[0], -5, at[1]), (0, 1, 0)))]
-beams.append(lit(tube([p + n * .0006 for p, n in marker], .0055, 6, False, [n for _, n in marker], .4), "amber", .9).both())
-trim.append(cell(soup.pick(bright), "lamp"))
-write(lamps, soup.pick(~brow & ~bright))
+guide = np.isin(label, [l for l, b in boxes.items() if within(b, (.48, -2.21, .56), (.77, -1.92, .76)) and b[3] - b[0] > .25 and b[5] - b[2] > .17]) & (color.mean(1) > .85)
+shape = soup.p[guide] + smooth(soup.p[guide], 50) * .0006
+own["drl"].append(Soup(shape, smooth(shape, 50)).both())
+# the glass in the two upright modules: whatever a look through their frames meets
+seen = Skin(soup)
+glass = np.zeros(len(soup.p), bool)
+for x, z in ((.729, .667), (.768, .676)):
+    for dx in np.arange(-.0072, .0073, .0018):
+        for dz in np.arange(-.034, .0341, .002):
+            face = seen.tree.ray_cast(Vector((x + dx, -4, z + dz)), Vector((0, 1, 0)))[2]
+            glass[face] |= color[face].mean() > .6
+own["beam"].append(soup.pick(glass).both())
+# the projector's bowl is a crude fan: a dome sits in it instead
+APEX = np.array([.6497, -2.0812, .6361])
+bowl = (np.linalg.norm(soup.p - APEX, axis=2) < .001).any(1)
+rim = soup.p[bowl].reshape(-1, 3)
+rim = rim[np.linalg.norm(rim - APEX, axis=1) > .002]
+middle = (rim.min(0) + rim.max(0)) / 2
+out = np.linalg.svd(rim - rim.mean(0))[2][2]
+out *= -np.sign(out[1])
+reach = np.median(np.linalg.norm(rim - middle, axis=1))
+dome = basis(middle, np.cross([0, 0, 1], out), (0, 0, 1))
+dome = dome if dome[:3, 2] @ out > 0 else basis(middle, -np.cross([0, 0, 1], out), (0, 0, 1))
+turn = np.arange(32) / 32 * 2 * math.pi
+ring = lambda r, h: np.stack([np.cos(turn) * r * reach, np.sin(turn) * r * reach, np.full(32, h * reach)], 1)
+shape = rows([*(ring(.76 * math.cos(a), .05 + .34 * math.sin(a)) for a in np.linspace(0, 1.45, 7)), np.zeros((32, 3)) + [0, 0, .39 * reach]], True)
+own["beam"].append(Soup(shape, smooth(shape, 60)).moved(dome).both())
+shape = rows([ring(r, h) for r, h in ((1.12, -.10), (1.09, .06), (1.03, .11), (.97, .09), (.94, .01), (.88, .05), (.85, -.01), (.79, .07), (.74, .04))], True)
+own["bezel"].append(Soup(shape, smooth(shape, 40)).moved(dome).both())
+# the side marker: an amber sliver in the lamp's outer wall
+sideways = np.array([math.sqrt(.5), math.sqrt(.5), 0])
+inward = np.array([-sideways[1], sideways[0], 0])
+strip = []
+for u, z in resample(np.array([(-.752, .725), (-.757, .705), (-.775, .683), (-.796, .667)]), .006, False):
+    strip.append([])
+    for k in (-.0032, 0, .0032):
+        hit = seen.cast(sideways * (u + k * .8) + [0, 0, z - k * .6] - inward * 5, inward)
+        strip[-1].append(hit[0] + hit[1] * (.0012 if k else .0024))
+shape = rows(strip)
+beams.append(lit(Soup(shape, smooth(shape, 60)), "amber", .5).both())
+bright = ~guide & ~glass & ~bowl & (color.mean(1) > .37) & (np.ptp(color, axis=1) < .05)
+own["bezel"].append(soup.pick(bright).both())
+write(lamps, soup.pick(~guide & ~glass & ~bowl & ~bright).both())
 
 # ---- sides ----
 
@@ -1141,13 +1266,29 @@ normals[near] = turned / np.linalg.norm(turned, axis=1, keepdims=True)
 write(paint_obj, paint)
 
 flank = Skin(paint)
+
+
+def on_fender(soup, s):
+    # a flat badge laid on the fender: x runs along it, rearwards on the car's left
+    p = soup.p.copy()
+    for point in p.reshape(-1, 3):
+        at, n = flank.cast((3 * s, FENDER[0] + s * point[0], FENDER[1] + point[1]), (-s, 0, 0))
+        point[:] = at + n * (point[2] - .0003)
+    return Soup(p)
+
+
+# "BITURBO" on a thin bar, with "4MATIC" framed under its rear end
+FENDER, TALL = (-1.03, .6865), .0145
+word, wide = block("BITURBO", TALL, .0024, .0008, .12)
+bar = emboss(filleted([(0, -.0048), (wide, -.0048), (wide + .0004, -.0024), (0, -.0024)], .0008, 1), [], .0018, .0005)
+small, narrow = block("4MATIC", .0054, .0014, .0003, .10, .16, 1)
+HALF = .0275
+plate = emboss(filleted([(-HALF, -.0040), (HALF, -.0040), (HALF - .0045, -.0145), (-HALF + .0045, -.0145)], (0, 0, .003, .003), 2),
+               [filleted([(-HALF + .0024, -.0052), (HALF - .0024, -.0052), (HALF - .0057, -.0132), (-HALF + .0057, -.0132)], (0, 0, .002, .002), 2)], .0018, .0004)
 for s in SIDES:
-    for text, z, height, stretch in (("BITURBO", .690, .0150, 1.75), ("4MATIC", .674, .0085, 1.75)):
-        spot = flank.cast((3 * s, -1.03, z), (-s, 0, 0))
-        n = spot[1]
-        right = np.cross([0, 0, 1], n)
-        letters = words(text, height, stretch=stretch, slant=.1, depth=.0022, spacing=1.05).moved(basis(spot[0] + n * .0006, right, np.cross(n, right)))
-        trim.append(cell(letters, "badge"))
+    end = wide / 2 - HALF if s > 0 else -wide / 2 + HALF
+    for part, dx, dy in ((word, -wide / 2, 0), (bar, -wide / 2, 0), (small, end - narrow / 2, -.0119), (plate, end, 0)):
+        own["badge"].append(on_fender(part.moved(Matrix.Translation((dx, dy, 0))), s))
 
 rear_trim = mesh("SM_RearKit", "Details_MAT1")
 rear_soup = read(rear_trim)
@@ -1170,19 +1311,69 @@ def skirt():
 black.append(skirt().both())
 
 
-# the doors' black parts turn glossy, and the mirror's cap rises to a point by the window
+# the doors' black parts turn glossy. the mirrors get a wing: their caps end in a horn by the window
+def horn():
+    # one blade over the cap's upper edge. it starts in the shell near the outer end, grows inward and
+    # reaches past the shell towards the pillar. points: along the mirror (from the car), ahead of its glass, up
+    skin = Skin(shells[1][0].add(*shells[1][1:]))
+    along, ahead = np.array([.936, .353, 0]), np.array([.353, -.936, 0])
+    def top(u, w):
+        hit = skin.cast(along * u + ahead * w + [0, 0, 2], (0, 0, -1))
+        return hit[0][2] if hit and hit[0][2] > 1.0 else np.nan
+    stations = np.array([.728, .720, .708, .694, .678, .660, .640, .620, .600, .580, .564, .550, .537, .525, .514, .503, .493, .485, .481])
+    # the shell under it, evened out along the mirror; past its inner end the blade carries on level
+    width = np.linspace(.768, .846, 14)
+    known = np.linspace(.555, .728, 24)
+    grid = np.array([[top(u, w) for u in known] for w in width])
+    under = np.array([np.polyval(np.polyfit(known[ok] - .64, line[ok], 4), np.maximum(stations, .56) - .64) for line, ok in zip(grid, np.isfinite(grid))])
+    rise = ease(-stations, [-.728, -.708, -.66, -.60, -.56, -.52, -.481], [-.002, .0018, .0040, .0075, .0110, .0160, .0200])
+    front = ease(-stations, [-.728, -.68, -.62, -.57, -.53, -.481], [.800, .815, .832, .842, .838, .818])
+    floor = ease(-stations, [-.58, -.55, -.535, -.52, -.505, -.481], [1.062, 1.050, 1.058, 1.070, 1.079, 1.087])
+    sections = []
+    for u, h, f, low, line in zip(stations, rise, front, floor, under.T):
+        skin_at = lambda w: np.interp(w, width, line)
+        r = .770
+        crest = r + (f - r) * .24
+        over = max(0, min(1, (.565 - u) / .05))
+        loop = [(f + .0012, skin_at(f) - .003), (f, skin_at(f) + min(h, .0012)), (f - .004, skin_at(f - .004) + min(h, .0022))]
+        for k in (.25, .5, .75, 1):
+            w = f - .004 + (crest - f + .004) * k
+            loop.append((w, skin_at(w) + min(h, .0022) + (h - min(h, .0022)) * k ** 1.6))
+        z = loop[-1][1]
+        loop += [(crest - (crest - r) * .6, z - .0006), (r - .006, z - .0022), (r - .0085, z - .0050)]
+        base = min(low, z - .008) if u < .58 else skin_at(r) - .005
+        # behind, it stays clear of the glass
+        back = max(base, skin_at(r) - .008)
+        loop += [(r - .0080, back), (r + .012, back), ((r + f) / 2, base - .001), (f - .008, base), (f + .0012 * (1 - over), base * over + (skin_at(f) - .005) * (1 - over) + .002 * over)]
+        sections.append([along * u + ahead * w + [0, 0, z] for w, z in loop])
+    sections = np.array(sections)
+    # a small bevel closes the horn
+    middle = sections[-1].mean(0)
+    end = middle + (sections[-1] - middle) * .82 - along * .0022
+    tris = loft([*sections, end]).p
+    return Soup(tris, smooth(tris, 44))
+
+
+shells = {1: [], -1: []}
 for obj in [o for o in bpy.data.objects if o.type == "MESH" and re.search(r"ANC_Door_(L_(0\d|1[0-6])|R_(0\d|1[0-7]))_", o.name) and "Details_MAT1" in o.data.materials[0].name]:
     soup = read(obj)
     dark = np.abs(face_color(soup, obj.data.materials[0]) - .13).max(1) < .03
     if dark.any():
         write(obj, soup.pick(~dark))
         piece = soup.pick(dark)
-        far = np.hypot(np.abs(piece.p[..., 0]) - .832, piece.p[..., 1] + .475)
-        rise = .024 * np.maximum(0, 1 - far / .085) ** 1.6 * (piece.p[..., 2] > 1.05)
-        if rise.any():
-            piece.p[..., 2] += rise
-            piece = Soup(piece.p)
-        black.append(piece)
+        low, high = piece.p.min((0, 1)), piece.p.max((0, 1))
+        if len(piece.p) > 200 and within([*low, *high], (.78, -.66, .94), (.99, -.43, 1.10)):
+            shells[1 if low[0] > 0 else -1].append(piece)
+        else:
+            black.append(piece)
+black += [*shells[1], *shells[-1], horn().both()]
+# their indicators: a clear strip over a bright one
+for obj in [o for o in bpy.data.objects if o.type == "MESH" and "ANC_Door" in o.name and "light_glass" in o.data.materials[0].name]:
+    soup = read(obj)
+    bpy.data.objects.remove(obj)
+    own["clear"].append(soup)
+    inner = Soup(soup.p - soup.n * .0022, soup.n, soup.uv)
+    trim.append(cell(inner.pick(inner.n.mean(1)[:, 1] < -.2), "chrome"))
 
 # ---- the tail ----
 
@@ -1192,27 +1383,35 @@ def deck(x, y):
 
 
 def spoiler():
-    # the trunk lid's width: a raised middle with a slight dip, falling to rounded ends that melt into the lid
-    across, along = .606 * np.sin(np.linspace(-1, 1, 61) * 1.45) / math.sin(1.45), np.linspace(0, 1, 11)
+    # a high kick lip, the trunk lid's width and the same on both sides: a shallow dip in the
+    # middle, a raised kick on each side of it, then a sweep down to low bevelled tips
+    across, along = .606 * np.sin(np.linspace(-1, 1, 73) * 1.42) / math.sin(1.42), np.linspace(0, 1, 13)
+    across = (across - across[::-1]) / 2
     ax = abs(across)
     # ahead of where the lid drops off, also at the ends
     lip_y = ease(ax, [-.1, 0, .1, .2, .3, .4, .5, .55, .606], [2.207, 2.212, 2.207, 2.190, 2.160, 2.117, 2.062, 2.030, 1.984])
-    height = ease(ax, [-.22, 0, .22, .35, .45, .53, .58, .606], [.052, .046, .052, .048, .039, .026, .011, -.004])
-    reach = ease(ax, [-.3, 0, .3, .45, .53, .58, .606], [.158, .165, .158, .130, .104, .062, .012])
-    over = ease(ax, [-.3, 0, .3, .43, .54, .606], [.030, .031, .030, .021, .009, 0])
-    # the trunk's height under it, evened out: the skin there is a coarse mesh
-    even = lambda y: np.polyval(np.polyfit(across, [deck(*at) for at in zip(across, y)], 8), across)
+    height = ease(ax, [-.32, 0, .32, .44, .53, .585, .606], [.056, .045, .056, .046, .026, .013, .010])
+    reach = ease(ax, [-.3, 0, .3, .45, .53, .58, .606], [.158, .165, .158, .130, .100, .070, .052])
+    over = ease(ax, [-.3, 0, .3, .43, .54, .606], [.030, .031, .030, .021, .010, .004])
+    # the trunk's height under it, evened out over both sides: the skin there is a coarse mesh
+    def even(y):
+        real = np.array([deck(*at) for at in zip(across, y)])
+        return np.polyval(np.polyfit(across ** 2, (real + real[::-1]) / 2, 4), across ** 2)
     edge = even(lip_y - .006)
     slope = (even(lip_y - .03) - edge) / .024
     y = [lip_y - reach + (reach + over) * k for k in along]
-    top = [np.stack([across, y, even(np.minimum(y, lip_y - .006)) - np.maximum(0, y - lip_y + .006) * slope + .002 + height * k ** 1.9], 1) for k, y in zip(along, y)]
+    # its front edge stands 3.4 mm proud: the skin waves by up to 2 mm around the evened height, and would break the line
+    top = [np.stack([across, y, even(np.minimum(y, lip_y - .006)) - np.maximum(0, y - lip_y + .006) * slope + .0034 - .0022 * k + height * k ** 1.8], 1) for k, y in zip(along, y)]
     end = top[-1]
-    under = [end + [0, .0035, -.0035], end + [0, .0030, -.0095]]
+    under = [end + [0, .0022, -.0016], end + [0, .0022, -.0052]]
     for k in (.72, .42, .15):
-        under.append(np.stack([across, lip_y + over * k, edge - .010 + (end[:, 2] - .012 - edge + .010) * k ** 1.4], 1))
+        under.append(np.stack([across, lip_y + over * k, edge - .010 + (end[:, 2] - .008 - edge + .010) * k ** 1.4], 1))
     under.append(np.stack([across, lip_y - .004, edge - .014], 1))
     under.append(np.stack([across, lip_y - reach, top[0][:, 2] - .008], 1))
-    return loft(np.stack([*top, *under], 1))
+    sections = np.stack([*top, *under], 1)
+    # a small bevel closes each tip
+    ends = [sections[i].mean(0) + (sections[i] - sections[i].mean(0)) * [1, .97, .72] + [.004 * s, 0, -.001] for i, s in ((0, -1), (-1, 1))]
+    return loft(np.concatenate([ends[:1], sections, ends[1:]]))
 
 
 place("c43:SM_Spoiler_0000_MAT_Spoiler_0", spoiler(), "spoiler")
@@ -1221,7 +1420,7 @@ place("c43:SM_Spoiler_0000_MAT_Spoiler_0", spoiler(), "spoiler")
 tips = mesh("SM_RearKit", "Details_EXT1")
 _, soup = split(read(tips), ((.38, 2.05, .28), (.67, 2.32, .39)), ((.27, 2.21, .72), (.40, 2.27, .78)))
 write(tips, soup)
-_, rear_soup = split(rear_soup, ((.46, 1.93, .27), (.63, 2.10, .39)), ((-.36, 2.22, .73), (-.284, 2.26, .775), False))
+_, rear_soup = split(rear_soup, ((.46, 1.93, .27), (.63, 2.10, .39)), ((-.3185, 2.22, .73), (-.284, 2.26, .775), False))
 corner, rear_soup = split(rear_soup, ((.76, 1.94, .39), (.83, 2.06, .60)))
 label, boxes = parts(rear_soup)
 low = max((l for l, b in boxes.items() if b[2] < .29 and b[5] < .46 and b[4] > 2.29), key=lambda l: (label == l).sum())
@@ -1230,7 +1429,7 @@ old = rear_soup.pick(under)
 WALL = .352
 rear_soup = rear_soup.pick(~under)
 metal = np.abs(face_color(rear_soup, rear_trim.data.materials[0]) - .784).max(1) < .03
-trim.append(cell(rear_soup.pick(metal), "badge"))
+own["badge"].append(rear_soup.pick(metal))
 write(rear_trim, rear_soup.pick(~metal))
 black += [corner, clip(clip(old, 0, WALL, False), 0, -WALL, True)]
 
@@ -1308,40 +1507,106 @@ def apron():
 
 black.append(apron().both())
 
-# the tail lamps: three lines of light in each, joined at the inner end
-lens = Skin(read(mesh("SM_RearKit", "light_glass")))
-HEART = np.array([.30, 1.75])       # they bend around this point
+# the tail lamps, laid out on a photo of one: its pixels, and where those are on the car's
+# left lamp as it looks from 25 degrees off dead behind (sideways and up)
+LOOK = np.array([-math.sin(math.radians(25)), -math.cos(math.radians(25)), 0])
+ASIDE = np.array([LOOK[1], -LOOK[0], 0])
+ONTO = np.array([[-.32486, .03445, .33684], [-.06904, -.01051, .82632], [-.09814, .07794, 1]]) @ np.array([[1 / 535, 0, -875 / 535], [0, 1 / 150, -587 / 150], [0, 0, 1]])
+tail_glass = mesh("SM_RearKit", "light_glass")
+soup = read(tail_glass)
+bpy.data.objects.remove(tail_glass)
+soup = soup.pick(soup.center()[:, 0] > 0)
+lens = Skin(soup)
+SHUT = [(890, 452), (630, 740)]         # the trunk's edge crosses the lamp here
+RIM = resample(filleted([(510, 433), (890, 452), (1300, 487), (1400, 545), (1410, 580), (1380, 675), (1240, 708), (630, 740), (560, 710), (400, 660), (345, 610), (340, 580), (400, 510)], 40, 4), 24)
 
 
-def on_lens(a, z):
-    way = np.array([math.cos(a), math.sin(a), 0])
-    return lens.cast((*HEART + way[:2] * 1.5, z), -way)
+def in_lamp(points, depth):
+    # photo points to the car: this far behind the lens. also which way the lens faces
+    out = []
+    for q, d in zip(np.atleast_2d(points), np.broadcast_to(depth, len(points))):
+        for k in np.linspace(1, .8, 21):
+            a, z, w = ONTO @ [*(np.array([875, 587]) + (q - [875, 587]) * k), 1]
+            hit = lens.cast(a / w * ASIDE + [0, 0, z / w] - LOOK * 5, LOOK)
+            if hit:
+                break
+        out.append((hit[0] - hit[1] * d, hit[1]))
+    return np.array(out).transpose(1, 0, 2)
 
 
-angles, low_z, high_z = [], [], []
-for a in np.radians(np.arange(4, 84, 2)):
-    hits = [z for z in np.arange(.75, .906, .004) if (hit := on_lens(a, z)) and np.linalg.norm(hit[0][:2] - HEART) > .3]
-    if hits and hits[-1] - hits[0] > .060:
-        angles.append(a)
-        low_z.append(hits[0])
-        high_z.append(hits[-1])
-angles = np.array(angles)
-low_z, high_z = (np.polyval(np.polyfit(angles, v, 4), angles) for v in (low_z, high_z))
-high_z, low_z = high_z - .017, low_z + .017
-loop = np.concatenate([np.stack([angles, high_z], 1), np.stack([angles, low_z], 1)[::-1]])
-for line in (rounded(loop, 2, False), np.stack([angles, (high_z + low_z) / 2], 1)[:-1]):
-    # meters both ways, so the points come evenly
-    line = resample(line * [.48, 1], .016, False) / [.48, 1]
-    hits = [hit for hit in (on_lens(a, z) for a, z in line) if hit]
-    beams.append(lit(tube([p + n * .0004 for p, n in hits], .0036, 6, False, [n for _, n in hits], .5), "red", .27).both())
+def tray(loop, shallow, deep, inset, step):
+    # a dish behind the lens: a wall around it and a floor
+    # its edge follows the lens: no straight run is longer than a step
+    loop = np.asarray(loop, float)
+    loop = np.concatenate([np.linspace(a, b, max(1, round(np.linalg.norm(b - a) / step)), endpoint=False) for a, b in zip(loop, np.roll(loop, -1, 0))])
+    middle = (loop.min(0) + loop.max(0)) / 2
+    size = np.ptp(loop, axis=0) / 2
+    floor = middle + (loop - middle) * (1 - inset / size)
+    v, f = fill(floor, [], step)
+    tris = np.concatenate([rows([in_lamp(loop, shallow)[0], in_lamp(floor, deep)[0]], True), in_lamp(v, deep)[0][f]])
+    away = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]) @ LOOK > 0
+    tris[away] = tris[away][:, ::-1]
+    return Soup(tris, smooth(tris, 40))
 
-# the housing around them glows a dim ruby
+
+def bead(x, y, wide, tall, deep, rise):
+    # an oval lens in a tray
+    turn = np.arange(14) / 14 * 2 * math.pi
+    ring = lambda r, h: in_lamp(np.stack([x + np.cos(turn) * wide * r, y + np.sin(turn) * tall * r], 1), deep - rise * h)[0]
+    tris = rows([ring(1, 0), ring(.80, .62), ring(.42, .94), ring(.01, 1)], True)
+    away = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]) @ LOOK > 0
+    tris[away] = tris[away][:, ::-1]
+    return Soup(tris, smooth(tris, 70))
+
+
+# the old housing makes way for a dark chrome one
 lamps = mesh("SM_RearKit", "Lights1")
-soup = read(lamps)
-color = face_color(soup, lamps.data.materials[0])
-pale = (np.ptp(color, axis=1) < .08) & (color.mean(1) > .15)
-beams.append(lit(soup.pick(pale), "red", .06))
-write(lamps, soup.pick(~pale))
+old = read(lamps)
+write(lamps, old.pick(old.center()[:, 2] < .74))
+# what is left of the old lamps' texture is plain: no bump map
+for material in {o.data.materials[0] for o in bpy.data.objects if o.type == "MESH" and "Lights1" in o.data.materials[0].name}:
+    bump = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Normal"]
+    for link in list(bump.links):
+        material.node_tree.links.remove(link)
+own["cavity"].append(tray(RIM * [.985, .97] + [875 * .015, 587 * .03], .0015, .034, np.array([26, 17]), 40))
+p, n = in_lamp(resample(SHUT, 30, False), .0015)
+black.append(tube(p, .0042, 6, False, n, .5).both())
+# two loops of light in the lid, open where it ends, and four lines that carry on in the fender
+GUIDES = [
+    [(838, 497), (690, 491), (610, 490), (550, 498), (507, 516), (478, 540), (468, 556), (476, 568), (520, 571), (767, 575)],
+    [(738, 615), (520, 607), (478, 606), (462, 613), (466, 628), (492, 650), (540, 671), (657, 698)],
+    [(872, 502), (1090, 516), (1298, 532)], [(797, 577), (1070, 577), (1340, 572)], [(757, 622), (1050, 616), (1342, 607)], [(682, 704), (1000, 684), (1320, 658)],
+]
+for line in GUIDES:
+    path = resample(rounded(line, 3, False), 13 if len(line) > 3 else 50, False)
+    p, n = in_lamp(path, .0068)
+    light = tube(p, .0034, 7, False, n).p
+    own["tail"].append(Soup(light, smooth(light, 70)))
+    p, n = in_lamp(path[::2] if len(line) > 3 else path, .0125)
+    own["cavity"].append(tube(p, .0062, 4, False, n, .6))
+# what brakes: the reflectors between the upper two lines, and a short one by the lid's inner end
+own["stop"] += [tray(q, .0085, .0145, np.array([10, 7]), 45) for q in (
+    filleted([(822, 508), (620, 501), (560, 510), (512, 534), (500, 556), (776, 563)], 8, 1), filleted([(858, 514), (1290, 543), (1322, 561), (812, 566)], 8, 1),
+    filleted([(500, 583), (640, 586), (640, 601), (500, 597)], 5, 1))]
+own["stop"] += [bead(x, y, 46, 15, .0143, .0055) for x, y in ((590, 533), (700, 533), (905, 542), (1030, 545), (1155, 548))]
+# the reversing light between the lower two, behind a clear window in the ruby lens
+WINDOWS = [[(498, 619), (482, 629), (500, 645), (545, 662), (672, 687), (724, 626)], [(746, 633), (700, 692), (1318, 647), (1346, 628), (1325, 618)]]
+from_car = np.linalg.inv(ONTO)
+for window in WINDOWS:
+    own["reverse"].append(tray(window, .0005, .0150, np.array([10, 9]), 45))
+    around = []
+    for a, b in zip(window, window[1:] + window[:1]):
+        edge = np.cross([*a, 1], [*b, 1])
+        edge = edge * np.sign(edge @ [*np.mean(window, 0), 1]) @ from_car
+        side = soup.p @ ASIDE * edge[0] + soup.p[..., 2] * edge[1] + edge[2]
+        around.append(cut(soup, -side))
+        soup = cut(soup, side)
+    own["clear"].append(soup.both())
+    soup = around[0].add(*around[1:])
+own["ruby"].append(soup)
+own["reverse"] += [bead(x, y, 48, 14, .0148, .0070) for x, y in ((610, 648), (820, 657), (955, 652), (1090, 646), (1222, 640))]
+for name in ("ruby", "cavity", "tail", "stop", "reverse"):
+    own[name] = [s.both() for s in own[name]]
 
 
 def back(x, z, out=0.0):
@@ -1426,20 +1691,13 @@ for x in (-.089, .089):
     for y in (-.063, .063):
         trim.append(cell(spot(x, y, .0046), "satin"))
 
-# "C 43": a four in the badge's own block letters, where the six was
-four = [(.010, 0), (.017, 0), (.017, .0045), (.021, .0045), (.021, .0095), (.017, .0095), (.017, .021), (.0105, .021), (0, .0095), (0, .0045), (.010, .0045)]
-three = [(0, 0), (.019, 0), (.0205, .002), (.0205, .009), (.0185, .0105), (.0205, .012), (.0205, .019), (.019, .021), (0, .021), (0, .0165), (.0135, .0165),
-         (.0135, .0128), (.004, .0128), (.004, .0083), (.0135, .0083), (.0135, .0045), (0, .0045)]
-for shape, x, hole in ((four, -.279, [(.0055, .0095), (.0105, .0095), (.0105, .0155)]), (three, -.305, None)):
-    a = back(x - .010, .752)
-    n = np.cross([-1, 0, 0], back(x - .010, .762) - back(x - .010, .744))
-    n /= np.linalg.norm(n)
-    letter = np.array(shape, float)
-    v, f = fill(letter, [np.array(hole)] if hole else [], 1)
-    loops = [letter] + ([np.array(hole)] if hole else [])
-    walls = [rows([np.insert(l, 2, 0, 1), np.insert(l, 2, .004, 1)], True) for l in loops]
-    number = Soup(np.concatenate([np.insert(v[f], 2, .004, 2), *walls]))
-    trim.append(cell(number.moved(basis(back(x, .7435) + n * .0005, (-1, 0, 0), back(x, .762) - back(x, .7435))), "badge"))
+
+# "C 43": the c and the three are the c63's, the four between them is cut like those
+four, _ = block("4", .0222, .0046, .0020)
+p = four.p.copy()
+for point in p.reshape(-1, 3):
+    point[:] = back(-.2836 - point[0], .7440 + point[1] * .985, point[2] - .0003)
+own["badge"].append(Soup(p))
 
 # two parking sensors over the diffuser
 for x in (.185, .43):
@@ -1967,6 +2225,8 @@ place("c43:SM_Trim_0000_MAT_Trim_0", trim[0].add(*trim[1:]), "trim")
 place("c43:SM_BlackKit_0000_MAT_Gloss_Black_0", black[0].add(*black[1:]), "black")
 place("c43:SM_FrontLip_0000_MAT_Spoiler_0", splitter[0].add(*splitter[1:]), "spoiler")
 place("c43:SM_Lamps_0000_MAT_Ambient_0", beams[0].add(*beams[1:]), "glow")
+for name in LAMPS:
+    place(f"c43:SM_{MATS[name].name[7:]}_0000_MAT_0", own[name][0].add(*own[name][1:]), name)
 
 for data in (bpy.data.objects, bpy.data.materials, bpy.data.meshes):
     for item in data:
