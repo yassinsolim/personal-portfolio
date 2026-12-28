@@ -1,4 +1,4 @@
-import { carOptionsById } from '../../carOptions';
+import { carOptionsById, defaultCarId } from '../../carOptions';
 import { carRollingRadius } from '../Vehicle/carPhysics';
 
 // rpm, gear and a throttle guess for cars we only know the speed of (ghosts,
@@ -27,12 +27,12 @@ export default class DerivedDrivetrain {
         this.shifted = 0;
         this.rollingRadius = Math.max(
             0.2,
-            carRollingRadius(carOptionsById[this.carId] || carOptionsById['amg-one'])
+            carRollingRadius(carOptionsById[this.carId] || carOptionsById[defaultCarId])
         );
     }
 
     config() {
-        return (carOptionsById[this.carId] || carOptionsById['amg-one']).race;
+        return (carOptionsById[this.carId] || carOptionsById[defaultCarId]).race;
     }
 
     // revs with the clutch in, never under idle
