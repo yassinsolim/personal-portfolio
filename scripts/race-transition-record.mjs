@@ -22,6 +22,7 @@
 
 import { chromium, webkit } from 'playwright';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -415,7 +416,7 @@ const recordTiming = async () => {
             timeout: 60000,
         });
         await sleep(hoverSeconds * 1000);
-        const load = execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().trim();
+        const load = os.loadavg().map((n) => n.toFixed(2)).join(' ');
         const clickAt = await page.evaluate(() => performance.now() - window.__frames.t0);
         await page.mouse.down();
         await page.mouse.up();

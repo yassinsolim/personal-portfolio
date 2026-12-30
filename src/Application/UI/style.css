@@ -5419,10 +5419,22 @@ body.race-mode-touch .race-minimap {
         padding: 4px 10px;
     }
 
+    /* the small ones too, which the block above stacks */
+    .garage-main {
+        flex-direction: row;
+    }
+
+    .garage-stage {
+        min-height: 0;
+    }
+
     .garage-panel {
-        width: min(310px, 40vw);
+        width: min(330px, max(312px, 42vw));
+        max-height: none;
         margin: 6px 8px 6px 0;
         padding: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
     }
 
     .garage-footer {
@@ -5795,6 +5807,22 @@ body.race-transition #ui-app > :not(.race-lobby-choice):not(.garage-fade) {
     /* no keyboard to press them on */
     .look-hint .race-actions kbd {
         display: none;
+    }
+}
+
+/* open, it's over the garage and discord pills in the bottom corners */
+.look-hint.compact:not(.folded),
+.look-hint.room-hover {
+    z-index: 13;
+}
+
+/* ios zooms the page in on a smaller field, and leaves it there */
+@media (pointer: coarse) {
+    .look-hint .multiplayer-row input,
+    .race-menu-panel .pm-input,
+    .race-menu-panel .pm-select,
+    .acct-signin input:not([type='checkbox']) {
+        font-size: 16px;
     }
 }
 

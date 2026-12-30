@@ -85,18 +85,20 @@ export default class ProfileService {
         }
         this.onStatus(status);
         if (status === 'error' || status === 'limited') {
+            // still the newest edit: a change of player meanwhile drops it
+            this.pending = payload;
             this.retryTimer = window.setTimeout(
-                () => this.save(payload),
+                () => void this.flush(),
                 status === 'limited' ? LIMITED_RETRY_MS : RETRY_MS
             );
         }
     }
 
-    // nothing queued or out, before the device's player changes
+    // nothing out and no retry due, before the device's player changes. a
+    // save that fails while this waits sets its retry first
     async settle() {
-        window.clearTimeout(this.retryTimer);
-        this.pending = null;
         await this.saving;
+        window.clearTimeout(this.retryTimer);
     }
 
     // a change of player with saves held. switched says it happened, so
@@ -147,11 +149,20 @@ export default class ProfileService {
     }
 
     // the profile off the database, this device's laps keep their names. a
-    // new player is made the next time one is needed
+    // new player is made the next time one is needed. saves are held: one
+    // landing after the delete would put the profile back, with its key gone
     async remove(): Promise<SaveStatus> {
-        await this.settle();
+        return this.switchPlayer(
+            () => this.removePlayer(),
+            (status) => status === 'removed'
+        );
+    }
+
+    private async removePlayer(): Promise<SaveStatus> {
         const identity = readIdentity();
         const supabase = await this.client();
+        // the key is the only way to delete it later
+        if (identity && !supabase) return 'local';
         if (identity && supabase) {
             try {
                 const { error } = await supabase.rpc('racing_delete_player', {

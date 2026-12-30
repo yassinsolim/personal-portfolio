@@ -213,6 +213,8 @@ function Choice<T extends string | number | boolean>({
     onPick: (value: T) => void;
     disabled?: boolean;
 }) {
+    // no option matches when they're actions (a lobby race's laps)
+    const picks = options.some(([option]) => option === value);
     return (
         <div className="pm-choice">
             {options.map(([option, label]) => (
@@ -220,6 +222,7 @@ function Choice<T extends string | number | boolean>({
                     type="button"
                     key={String(option)}
                     className={value === option ? 'on' : ''}
+                    aria-pressed={picks ? value === option : undefined}
                     disabled={disabled}
                     onClick={() => onPick(option)}
                 >
@@ -353,6 +356,7 @@ const PauseMenu = (props: Props) => {
                                 type="button"
                                 key={id}
                                 className={`pm-track pm-track-hero ${active ? 'on' : ''}`}
+                                aria-pressed={active}
                                 disabled={props.building || inLobbyRace}
                                 onClick={() => pickTrack(id)}
                             >

@@ -201,7 +201,7 @@ export default class RaceTrackside {
                         normal,
                         side
                     );
-                    const inner = track.getVergeHalfWidth(t) + 0.15;
+                    const inner = track.getVergeHalfWidth(t, sign) + 0.15;
                     // inner bottom, inner top, outer top, outer bottom
                     [
                         [inner, -FASCIA],
@@ -249,14 +249,15 @@ export default class RaceTrackside {
                     normal,
                     side
                 );
-                const half = track.getVergeHalfWidth(t) + 0.15 + THICK;
-                [1, -1].forEach((sign) =>
+                [1, -1].forEach((sign) => {
+                    const half =
+                        track.getVergeHalfWidth(t, sign) + 0.15 + THICK;
                     positions.push(
                         point.x + side.x * sign * half,
                         point.y - FASCIA,
                         point.z + side.z * sign * half
-                    )
-                );
+                    );
+                });
             }
             for (let i = 0; i < steps; i++) {
                 const a = first + i * 2;
