@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import eventBus from '../EventBus';
+import { createDrag } from '../drag';
+import { usesKey } from '../keyTargets';
 import { carOptions, type CarOption } from '../../carOptions';
 import { carThumb } from './CarPicker';
 import {
@@ -336,6 +338,8 @@ const Slider = ({
             max={max}
             step={step}
             value={value}
+            aria-label={label}
+            aria-valuetext={format(value)}
             onChange={(e) => onChange(Number(e.target.value))}
         />
         {(left || right) && (
@@ -376,7 +380,9 @@ const Garage = ({
     const [look, setLook] = useState<CarLook>(state?.look || STOCK_LOOK);
     const [tune, setTune] = useState<CarTune>(state?.tune || STOCK_TUNE);
     const carId = state?.carId || '';
-    const drag = useRef<{ x: number; y: number } | null>(null);
+    const [drag] = useState(() =>
+        createDrag((dx, dy) => eventBus.dispatch('race:garageOrbit', { dx, dy }))
+    );
     const stage = useRef<HTMLDivElement>(null);
 
     const { tab, inside } = nav;
@@ -484,9 +490,8 @@ const Garage = ({
     useEffect(() => {
         const keys = ['KeyW', 'ArrowUp'];
         const down = (event: KeyboardEvent) => {
-            if (!keys.includes(event.code) || event.repeat || isTyping() || picking()) return;
-            // on a slider the arrows move it
-            if (event.code === 'ArrowUp' && document.activeElement?.tagName === 'INPUT') return;
+            if (!keys.includes(event.code) || event.repeat || picking()) return;
+            if (usesKey(document.activeElement, event.code)) return;
             rev(true);
         };
         const up = (event: KeyboardEvent) => {
@@ -617,21 +622,7 @@ const Garage = ({
                 <div
                     className="garage-stage"
                     ref={stage}
-                    onPointerDown={(e) => {
-                        drag.current = { x: e.clientX, y: e.clientY };
-                        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-                    }}
-                    onPointerMove={(e) => {
-                        if (!drag.current) return;
-                        eventBus.dispatch('race:garageOrbit', {
-                            dx: e.clientX - drag.current.x,
-                            dy: e.clientY - drag.current.y,
-                        });
-                        drag.current = { x: e.clientX, y: e.clientY };
-                    }}
-                    onPointerUp={() => {
-                        drag.current = null;
-                    }}
+                    {...drag}
                 >
                     <div className="garage-stage-hint">
                         <span>

@@ -182,16 +182,20 @@ const underAny = (
     return null;
 };
 
+// the factory values behind a painted copy. not in its userData: three copies
+// that through json, which writes out the whole texture
+const stockValues = new WeakMap<THREE.Material, Stock>();
+
 // this model's own copy of a mesh's material, with the factory values kept
 // (a copy of another model's copy keeps that one's factory values)
 const ownMaterial = (model: THREE.Object3D, mesh: THREE.Mesh) => {
     const current = mesh.material as THREE.MeshPhysicalMaterial;
     if (current.userData.garageOwner === model.uuid) return current;
     const copy = current.clone();
-    copy.userData = {
-        ...current.userData,
-        garageOwner: model.uuid,
-        garageStock: current.userData.garageStock ?? ({
+    copy.userData.garageOwner = model.uuid;
+    stockValues.set(
+        copy,
+        stockValues.get(current) ?? {
             color: current.color.clone(),
             metalness: current.metalness,
             roughness: current.roughness,
@@ -206,8 +210,8 @@ const ownMaterial = (model: THREE.Object3D, mesh: THREE.Mesh) => {
             reflectivity: (current as unknown as THREE.MeshPhongMaterial)
                 .reflectivity,
             specular: (current as unknown as THREE.MeshPhongMaterial).specular?.clone(),
-        } as Stock),
-    };
+        }
+    );
     mesh.material = copy;
     return copy;
 };
@@ -224,6 +228,8 @@ const physicalPaint = (model: THREE.Object3D, mesh: THREE.Mesh) => {
     const physical = new THREE.MeshPhysicalMaterial();
     THREE.MeshStandardMaterial.prototype.copy.call(physical, material);
     physical.userData = material.userData;
+    const stock = stockValues.get(material);
+    if (stock) stockValues.set(physical, stock);
     mesh.material = physical;
     return physical;
 };
@@ -257,7 +263,7 @@ const tintMap = (material: THREE.Material, on: boolean) => {
 };
 
 const restore = (material: THREE.MeshPhysicalMaterial) => {
-    const stock = material.userData.garageStock as Stock | undefined;
+    const stock = stockValues.get(material);
     if (!stock) return;
     tintMap(material, false);
     material.color.copy(stock.color);
@@ -591,10 +597,7 @@ const wheelParts = (model: THREE.Object3D, root: THREE.Object3D) => {
             // a mesh-root donor that currently wears swapped wheels holds an
             // invisible clone on mesh.material; read its real stock material
             material:
-                (child.userData.garageOwnMaterial as
-                    | THREE.Material
-                    | THREE.Material[]
-                    | undefined) || mesh.material,
+                hiddenOwn.get(mesh.material as THREE.Material) || mesh.material,
             castShadow: mesh.castShadow,
             matrix: new THREE.Matrix4().multiplyMatrices(toModel, mesh.matrixWorld),
             part: child.userData.garagePart,
@@ -602,6 +605,11 @@ const wheelParts = (model: THREE.Object3D, root: THREE.Object3D) => {
     });
     return parts;
 };
+
+// the invisible stand-in a wheel node's own mesh gets under swapped rims, and
+// the material it stands in for. by the material, which a clone of the car
+// shares, so either can put it back
+const hiddenOwn = new WeakMap<THREE.Material, THREE.Material>();
 
 // a wheel node's own parts under swapped rims: all hidden except any brake
 // rotor inside the wheel node, and the tire when the swapped wheel brings
@@ -620,11 +628,12 @@ const hideOwn = (root: THREE.Object3D, keepTire: boolean) => {
     const keepRoot =
         root.userData.garagePart === 'brake' ||
         (keepTire && root.userData.garagePart === 'tire');
-    if (rootMesh.isMesh && !root.userData.garageOwnMaterial && !keepRoot) {
+    const own = rootMesh.material as THREE.Material;
+    if (rootMesh.isMesh && !hiddenOwn.has(own) && !keepRoot) {
         // hiding the mesh would hide the new rims under it too
-        root.userData.garageOwnMaterial = rootMesh.material;
-        const hidden = (rootMesh.material as THREE.Material).clone();
+        const hidden = own.clone();
         hidden.visible = false;
+        hiddenOwn.set(hidden, own);
         rootMesh.material = hidden;
     }
 };
@@ -637,12 +646,8 @@ const showOwn = (root: THREE.Object3D) => {
     });
     // a root that's a mesh itself (the e92's) got an invisible material
     const rootMesh = root as THREE.Mesh;
-    if (rootMesh.isMesh && root.userData.garageOwnMaterial) {
-        const hidden = rootMesh.material as THREE.Material;
-        rootMesh.material = root.userData.garageOwnMaterial;
-        hidden?.dispose?.();
-        delete root.userData.garageOwnMaterial;
-    }
+    const own = rootMesh.isMesh && hiddenOwn.get(rootMesh.material as THREE.Material);
+    if (own) rootMesh.material = own;
 };
 
 const partsBox = (parts: Part[]) => {
@@ -1221,29 +1226,27 @@ export const applyCarLook = (
         if (
             !mesh.isMesh ||
             Array.isArray(mesh.material) ||
-            child.userData.garageKit
+            child.userData.garageKit ||
+            hiddenOwn.has(mesh.material)
         )
             return;
         const name = (mesh.material as THREE.Material).name || '';
         const lower = name.toLowerCase();
         const wheel = underAny(mesh, spinning, model);
         if (!wheel && isPaint(carId, name)) {
-            const touched =
-                (mesh.material as THREE.Material).userData.garageOwner ===
-                model.uuid;
+            // painted by this model, or by the one it was cloned from
+            const touched = (mesh.material as THREE.Material).userData.garageOwner;
             if (!touched && !look.paint && look.finish === 'stock') return;
             paintMaterial(physicalPaint(model, mesh), look.paint, look.finish);
             return;
         }
         if (CALIPER.test(lower) && !/badge|_at$/.test(lower)) {
-            const material =
-                (mesh.material as THREE.Material).userData.garageOwner ===
-                model.uuid
-                    ? (mesh.material as THREE.MeshPhysicalMaterial)
-                    : look.calipers
-                      ? ownMaterial(model, mesh)
-                      : null;
-            if (!material) return;
+            if (
+                !look.calipers &&
+                !(mesh.material as THREE.Material).userData.garageOwner
+            )
+                return;
+            const material = ownMaterial(model, mesh);
             restore(material);
             if (look.calipers) {
                 material.color.set(look.calipers);
@@ -1278,14 +1281,8 @@ export const applyCarLook = (
                 Boolean(RIM_EXACT[rimCar]?.includes(lower));
             if (!rimLike) return;
             // swapped rims can arrive in the donor car's own colors
-            const owner = m.userData.garageOwner;
-            const material =
-                owner === model.uuid
-                    ? (m as THREE.MeshPhysicalMaterial)
-                    : look.rims || owner
-                      ? ownMaterial(model, mesh)
-                      : null;
-            if (!material) return;
+            if (!look.rims && !m.userData.garageOwner) return;
+            const material = ownMaterial(model, mesh);
             restore(material);
             if (look.rims) {
                 material.color.set(look.rims);

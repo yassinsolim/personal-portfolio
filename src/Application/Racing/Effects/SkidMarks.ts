@@ -31,6 +31,8 @@ const fragmentShader = /* glsl */ `
         // softer at the tread edges
         float edge = 1.0 - pow(abs(vSide - 0.5) * 2.0, 3.0);
         gl_FragColor = vec4(vec3(0.012, 0.012, 0.014), vAlpha * edge * 0.72);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
     }
 `;
 
