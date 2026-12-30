@@ -4391,6 +4391,16 @@ body.race-mode-touch .race-minimap {
         height: 92px;
     }
 
+    /* the clock under the map: the bottom row is all buttons */
+    body.race-mode-touch .race-badges {
+        bottom: calc(var(--race-touch-row) + 92px);
+        left: max(14px, env(safe-area-inset-left));
+        flex-direction: column-reverse;
+        align-items: flex-start;
+        gap: 4px;
+        transform: none;
+    }
+
     /* over the sky: lower down it covers the car's own gauges from the
        driver's seat */
     body.race-mode-touch .race-rotate-hint {
@@ -6316,6 +6326,13 @@ body.race-transition #ui-app > :not(.race-lobby-choice):not(.garage-fade) {
 
     .drift-hud-total {
         font-size: 22px;
+    }
+}
+
+/* portrait phones: the race buttons fill the top, so the score goes under them */
+@media (max-width: 520px) and (orientation: portrait) {
+    body.race-mode-touch .drift-hud {
+        top: calc(240px + env(safe-area-inset-top));
     }
 }
 
