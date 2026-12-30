@@ -4380,7 +4380,7 @@ body.race-mode-touch .race-minimap {
 
 /* narrow portrait: gauges above the pedals, map above the gauges, small
    enough to leave a driver's seat its speedometer */
-@media (max-width: 600px) {
+@media (max-width: 600px) and (orientation: portrait) {
     body.race-mode-touch .race-gauges {
         transform: scale(0.68);
     }
