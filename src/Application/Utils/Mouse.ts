@@ -16,9 +16,10 @@ export default class Mouse extends EventEmitter {
         // this.application = new Application();
         // this.audio = this.application.world.audio;
 
-        // Resize event
         this.on('mousemove', (event: MouseEvent & { inComputer?: boolean }) => {
-            if (event.clientX && event.clientY) {
+            // one 0 is the left or top edge. both stay skipped: the desk camera
+            // reads 0,0 as no mouse yet and would swing back to the middle
+            if (event.clientX || event.clientY) {
                 this.x = event.clientX;
                 this.y = event.clientY;
             }
