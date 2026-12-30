@@ -11,7 +11,8 @@ export const clampSteering = (value: number) =>
 export const readSteering = () => {
     try {
         const stored = window.localStorage.getItem(STEERING_KEY);
-        return stored === null ? 1 : clampSteering(Number(stored));
+        // Number('') is 0, which would clamp to the slowest
+        return stored?.trim() ? clampSteering(Number(stored)) : 1;
     } catch {
         return 1;
     }
