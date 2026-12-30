@@ -17,6 +17,7 @@ import {
     DeskKeyframe,
     OrbitControlsStart,
     FlipperKeyframe,
+    ThorKeyframe,
     roomFov,
 } from './CameraKeyframes';
 
@@ -28,6 +29,7 @@ export enum CameraKey {
     DESK = 'desk',
     ORBIT_CONTROLS_START = 'orbitControlsStart',
     FLIPPER = 'flipper',
+    THOR = 'thor',
 }
 export default class Camera extends EventEmitter {
     application: Application;
@@ -53,7 +55,7 @@ export default class Camera extends EventEmitter {
     introLock = false;
 
 
-    // room objects that handle their own clicks (World/Flipper.ts); true means taken
+    // room objects that handle their own clicks (World/Flipper.ts, World/Thor.ts); true means taken
     clickInterceptors: Array<(event: MouseEvent) => boolean> = [];
     // clicks an interceptor took, so later listeners (the car's look around) skip them
     handledClicks = new WeakSet<Event>();
@@ -87,6 +89,7 @@ export default class Camera extends EventEmitter {
             desk: new DeskKeyframe(),
             orbitControlsStart: new OrbitControlsStart(),
             flipper: new FlipperKeyframe(),
+            thor: new ThorKeyframe(),
         };
 
         document.addEventListener('mousedown', (event) => {
@@ -399,6 +402,13 @@ export default class Camera extends EventEmitter {
             return;
         }
 
+        // the race sets its own fov, the room's comes back with the room
+        const fov = roomFov(this.sizes);
+        if (this.instance.fov !== fov) {
+            this.instance.fov = fov;
+            this.instance.updateProjectionMatrix();
+        }
+
         if (this.freeCam && this.orbitControls) {
             this.position.copy(this.orbitControls.object.position);
             this.focalPoint.copy(this.orbitControls.target);
@@ -415,13 +425,6 @@ export default class Camera extends EventEmitter {
             const keyframe = this.keyframes[this.currentKeyframe];
             this.position.copy(keyframe.position);
             this.focalPoint.copy(keyframe.focalPoint);
-        }
-
-        // the race sets its own fov, the room's comes back with the room
-        const fov = roomFov(this.sizes);
-        if (this.instance.fov !== fov) {
-            this.instance.fov = fov;
-            this.instance.updateProjectionMatrix();
         }
 
         this.instance.position.copy(this.position);

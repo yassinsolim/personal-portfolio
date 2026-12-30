@@ -3,12 +3,19 @@ import { carOptionsById, defaultCarId } from '../../carOptions';
 import Application from '../../Application';
 import { legacyColor } from '../../Utils/LegacyColor';
 import { LOCAL_GHOST_KEY } from '../Leaderboard/season';
+import CarLights from '../Vehicle/CarLights';
+import { speedAt } from './replayStats';
 
 const STORAGE_KEY = LOCAL_GHOST_KEY;
 const SAMPLE_INTERVAL_MS = 60;
 const GHOST_OPACITY = 0.38;
 // 16 minutes, the slowest car's lap of the real ring fits
 const MAX_RECORDING_SAMPLES = 16000;
+// a replay has no pedals in it: losing speed faster than this is the brakes
+const BRAKING_DECEL = 4.5;
+const BRAKING_WINDOW_MS = 240;
+// the lamps of a ghost you see through
+const GHOST_LAMPS = 0.35;
 
 type GhostSample = {
     t: number;
@@ -50,6 +57,8 @@ type GhostGroundSampler = (
 export default class GhostReplay {
     root: THREE.Group;
     ghostMesh: THREE.Object3D;
+    // null on a stand-in, which has no lamps worked out
+    lights: CarLights | null = null;
     ghostMaterialOverrides: THREE.Material[];
     resources: Application['resources'];
     getPreparedModel: PreparedGhostModelProvider | null;
@@ -70,7 +79,9 @@ export default class GhostReplay {
     solid = false;
     playbackDurationMs: number;
     bestLapTimeMs: number;
+    // the car of the stored best lap, and of the lap being recorded
     carId: string;
+    recordingCarId: string;
     lastSampleAtMs: number;
     externalReplay: GhostLapReplay | null;
     lastCompletedLapReplay: GhostLapReplay | null;
@@ -80,6 +91,9 @@ export default class GhostReplay {
     ghostForward: THREE.Vector3;
     ghostSide: THREE.Vector3;
     ghostBasis: THREE.Matrix4;
+    sampleFrom = new THREE.Quaternion();
+    sampleTo = new THREE.Quaternion();
+    sampleRotation = new THREE.Quaternion();
 
     constructor(
         parent: THREE.Object3D,
@@ -124,6 +138,7 @@ export default class GhostReplay {
         this.playbackDurationMs = 0;
         this.bestLapTimeMs = 0;
         this.carId = 'unknown';
+        this.recordingCarId = 'unknown';
         this.lastSampleAtMs = -Infinity;
         this.externalReplay = null;
         this.lastCompletedLapReplay = null;
@@ -193,10 +208,6 @@ export default class GhostReplay {
             return;
         }
 
-        if (!this.externalReplay && telemetry.carId && telemetry.carId !== this.carId) {
-            this.setGhostCar(telemetry.carId);
-        }
-
         this.lastSampleAtMs = nowMs;
         const t = nowMs - this.lapStartMs;
         const sample: GhostSample = {
@@ -211,7 +222,7 @@ export default class GhostReplay {
         };
         this.recordingSamples.push(sample);
         this.compactRecordingSamples();
-        this.carId = telemetry.carId;
+        this.recordingCarId = telemetry.carId;
     }
 
     compactRecordingSamples() {
@@ -256,7 +267,7 @@ export default class GhostReplay {
         if (valid && this.recordingSamples.length >= 8) {
             this.lastCompletedLapReplay = {
                 lapTimeMs,
-                carId: this.carId,
+                carId: this.recordingCarId,
                 samples: this.recordingSamples.map((sample) => ({ ...sample })),
             };
         } else {
@@ -275,6 +286,7 @@ export default class GhostReplay {
         }
 
         this.bestLapTimeMs = lapTimeMs;
+        this.carId = this.recordingCarId;
         this.playbackSamples = [...this.recordingSamples];
         this.playbackDurationMs =
             this.playbackSamples[this.playbackSamples.length - 1]?.t || lapTimeMs;
@@ -415,6 +427,17 @@ export default class GhostReplay {
         this.snapGhostToRoad(sample);
     }
 
+    // the ghost car's lamps. on: the switch, 0..1
+    updateLights(deltaSeconds: number, on: number, night: number) {
+        if (!this.lights || !this.root.visible) return;
+        const samples = this.getActivePlaybackSamples();
+        const before = speedAt(samples, this.playbackTimeMs - BRAKING_WINDOW_MS / 2);
+        const after = speedAt(samples, this.playbackTimeMs + BRAKING_WINDOW_MS / 2);
+        const braking = before - after > (BRAKING_DECEL * BRAKING_WINDOW_MS) / 1000;
+        const shown = this.solid ? 1 : GHOST_LAMPS;
+        this.lights.update(deltaSeconds, on, braking ? 1 : 0, night, false, shown);
+    }
+
     // replays keep their line but take height and tilt from the road as it is
     // now, so laps recorded before a track change don't float or sink
     snapGhostToRoad(sample: { x: number; z: number }) {
@@ -499,6 +522,8 @@ export default class GhostReplay {
             : null;
         const scene = preparedModel || gltf?.scene;
 
+        this.lights?.dispose();
+        this.lights = null;
         let nextGhost: THREE.Object3D = this.buildFallbackGhostMesh();
         if (scene) {
             const clone = this.cloneGhostScene(scene);
@@ -533,6 +558,8 @@ export default class GhostReplay {
                 const pivot = new THREE.Group();
                 pivot.name = 'race-ghost-car';
                 pivot.add(clone);
+                this.lights = new CarLights(pivot);
+                this.lights.fit(clone);
                 nextGhost = pivot;
             }
         }
@@ -578,9 +605,13 @@ export default class GhostReplay {
     sampleAt(timeMs: number, samples: GhostSample[]) {
         if (samples.length < 2) return null;
 
+        // the first sample the next one is at or past the time
         let i = 0;
-        for (; i < samples.length - 1; i++) {
-            if (samples[i + 1].t >= timeMs) break;
+        let high = samples.length - 1;
+        while (i < high) {
+            const middle = (i + high) >> 1;
+            if (samples[middle + 1].t >= timeMs) high = middle;
+            else i = middle + 1;
         }
 
         const a = samples[i];
@@ -590,9 +621,11 @@ export default class GhostReplay {
         if (a.t === b.t) return a;
 
         const alpha = (timeMs - a.t) / (b.t - a.t);
-        const qA = new THREE.Quaternion(a.qx, a.qy, a.qz, a.qw);
-        const qB = new THREE.Quaternion(b.qx, b.qy, b.qz, b.qw);
-        const q = new THREE.Quaternion().slerpQuaternions(qA, qB, alpha);
+        const q = this.sampleRotation.slerpQuaternions(
+            this.sampleFrom.set(a.qx, a.qy, a.qz, a.qw),
+            this.sampleTo.set(b.qx, b.qy, b.qz, b.qw),
+            alpha
+        );
 
         return {
             x: THREE.MathUtils.lerp(a.x, b.x, alpha),

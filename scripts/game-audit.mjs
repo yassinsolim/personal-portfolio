@@ -57,14 +57,17 @@ if (!statSync(buildDir, { throwIfNoEntry: false })?.isDirectory()) {
         'signInWithEthereum',
         'SupabaseAuthClient',
         'RealtimeClient',
-        'WebSocket',
+        // the api, not the "WebSockets" label on a project card
+        /WebSocket(?!s\b)/,
         'wallet',
     ];
     for (const filePath of initialScripts) {
         const contents = readText(filePath);
         const relative = path.relative(root, filePath);
         for (const marker of riskyHomepageMarkers) {
-            if (contents.includes(marker)) {
+            const found =
+                marker instanceof RegExp ? marker.test(contents) : contents.includes(marker);
+            if (found) {
                 fail(`Initial homepage bundle ${relative} contains risky marker: ${marker}`);
             }
         }

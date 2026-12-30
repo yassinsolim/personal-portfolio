@@ -41,10 +41,11 @@ const findChromium = () => {
     return undefined;
 };
 
+const windows = process.platform === 'win32';
 const browser = await chromium.launch({
-    headless: false,
+    headless: windows,
     executablePath: findChromium(),
-    args: ['--use-angle=metal', '--ignore-gpu-blocklist'],
+    args: [`--use-angle=${windows ? 'd3d11' : 'metal'}`, '--ignore-gpu-blocklist'],
 });
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
 await context.addInitScript((first) => {
@@ -58,7 +59,7 @@ await page.waitForFunction(() => performance.getEntriesByName('loader:os').lengt
 await page.waitForSelector('.garage-launch', { timeout: 30000 });
 await page.waitForTimeout(1500);
 await page.locator('.garage-launch').click();
-await page.waitForFunction(() => window.Application.world.raceManager?.garageOpen, null, { timeout: 120000 });
+await page.waitForFunction(() => window.Application.world.raceManager?.garageStash, null, { timeout: 120000 });
 await page.addStyleTag({ content: '.garage-panel,.garage-title,.look-hint,.garage-launch{display:none!important}' });
 await fs.mkdir('static/images/cars', { recursive: true });
 
@@ -71,7 +72,7 @@ for (const id of cars) {
     await page.waitForFunction(
         (car) => {
             const vehicle = window.Application.world.raceManager.vehicle;
-            return vehicle.currentCarId === car && vehicle.carModel?.userData.raceWheelMeta?.length;
+            return vehicle.carModel && vehicle.carModel === vehicle.cachedModels.get(car);
         },
         id,
         { timeout: 120000 }
@@ -84,7 +85,7 @@ for (const id of cars) {
         manager.chaseCamera.garagePitch = 0.12;
         await new Promise((resolve) => setTimeout(resolve, 2500));
         const camera = window.Application.camera.instance;
-        const Box = window.Application.world.raceTransition.carBox.constructor;
+        const Box = window.Application.world.raceTransition.pickBox.constructor;
         // the car's own meshes, not the soft shadow plane under it
         const b = new Box();
         manager.vehicle.carModel.traverse((child) => {

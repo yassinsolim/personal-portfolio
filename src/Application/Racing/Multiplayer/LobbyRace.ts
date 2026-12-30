@@ -7,6 +7,9 @@ export type RacePhase = 'idle' | 'countdown' | 'racing' | 'finished';
 export const RACE_LAPS = [1, 2, 3];
 // from the host's click to the green light, time to line up
 export const RACE_LEAD_MS = 6000;
+// a lap shorter than this isn't one (LapTimer's limit too): the grid is just
+// past the line, so backing over it and driving on also reads as a lap
+const MIN_LAP_MS = 180_000;
 
 export type RaceEntrant = {
     sessionId: string;
@@ -36,6 +39,8 @@ export default class LobbyRace {
     // session ids in grid order
     grid: string[] = [];
     lapsDone = 0;
+    // when the lap going now began, on the same clock
+    lapStartAt = 0;
     // race times of everyone over the line, by session id
     finishes = new Map<string, number>();
 
@@ -46,6 +51,7 @@ export default class LobbyRace {
         this.startAt = startAt;
         this.grid = grid.slice();
         this.lapsDone = 0;
+        this.lapStartAt = startAt;
         this.finishes.clear();
     }
 
@@ -74,9 +80,10 @@ export default class LobbyRace {
         return true;
     }
 
-    // a lap done by this car: its race time when that was the last one
+    // over the line forwards: this car's race time when that was its last lap
     completeLap(now: number, sessionId: string) {
-        if (this.phase !== 'racing') return null;
+        if (this.phase !== 'racing' || now - this.lapStartAt < MIN_LAP_MS) return null;
+        this.lapStartAt = now;
         this.lapsDone++;
         if (this.lapsDone < this.laps) return null;
         const time = now - this.startAt;

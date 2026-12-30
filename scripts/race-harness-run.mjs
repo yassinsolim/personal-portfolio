@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pickCars } from './lib/car-ids.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -21,22 +22,10 @@ const opt = (name, fallback) => {
     return next === undefined || next.startsWith('--') ? true : next;
 };
 
-const ALL_CARS = [
-    'amg-one',
-    'bmw-e92-m3',
-    'amg-c63-507',
-    'amg-c63s-coupe',
-    'bmw-f82-m4',
-    'bmw-f90-m5-competition',
-    'bmw-m8-competition-coupe',
-    'mercedes-gt63s-edition-one',
-    'toyota-crown-platinum',
-];
-
 const url = new URL(opt('url', 'http://127.0.0.1:8190/'));
 url.searchParams.set('raceDebug', '1');
 const out = path.resolve(opt('out', '.tmp-validation/harness.json'));
-const cars = String(opt('cars', ALL_CARS.join(','))).split(',');
+const cars = pickCars(String(opt('cars', '')).split(',').filter(Boolean));
 const skip = new Set(String(opt('skip', '')).split(',').filter(Boolean));
 const seconds = Number(opt('seconds', 30));
 

@@ -137,6 +137,20 @@ export const CAR_AUDIO_PROFILES: Record<string, CarAudioProfile> = {
         motorWhine: null,
         limiterHz: 12,
     },
+    'amg-c43-coupe': {
+        engine: 'M276 3.0 twin-turbo V6',
+        idleRpm: 700,
+        limiterRpm: 6550,
+        gain: 1,
+        onDb: [-9, 0],
+        offDb: [-20, -11],
+        // it burbles off the throttle and cracks on every upshift
+        pops: { rate: 4, minRpm: 2600, window: 1.9, gain: 0.8 },
+        shiftCrackle: 0.85,
+        turbo: subtleTurbo({ whistleHz: [2100, 6200], whistleGain: 0.017, spool: [1600, 2700], releaseGain: 0.2 }),
+        motorWhine: null,
+        limiterHz: 13,
+    },
     'bmw-f82-m4': {
         engine: 'S55 3.0 twin-turbo inline-6',
         idleRpm: 721,

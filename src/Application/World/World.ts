@@ -4,16 +4,19 @@ import Resources from '../Utils/Resources';
 import Room from './Room';
 import Screens from './screens/Screens';
 import CoffeeSteam from './CoffeeSteam';
-import Cursor from './Cursor';
-import Hitboxes from './Hitboxes';
 import Car from './Car';
+import { compileContactShadow } from './CarContactShadow';
 import RaceTransition from './RaceTransition';
 import CarTag from './CarTag';
 import Flipper from './Flipper';
+import SimRig from './SimRig';
+import Thor from './Thor';
 import UIEventBus from '../UI/EventBus';
 import { dressRoomCarAtStart, raceSources } from '../sources';
 import { isLowPowerDevice } from '../Utils/Device';
 import { reportStage } from '../Utils/loadStages';
+import { readPrograms } from '../Utils/readPrograms';
+import { warmPmrem } from '../Utils/warmPmrem';
 import { afterFrame } from '../Racing/slicing';
 import type RaceManager from '../Racing/RaceManager';
 import PipelineIntro from './intro/PipelineIntro';
@@ -27,6 +30,8 @@ const COMPILE_WAIT_MS = 4000;
 // texels uploaded per frame while warming up: a big atlas still gets a frame
 // to itself, a car's small textures share one
 const UPLOAD_TEXELS_PER_FRAME = 2048 * 2048;
+// a face of textures/environmentMap
+const ENVIRONMENT_MAP_SIZE = 512;
 
 const texelsOf = (texture: THREE.Texture) =>
     (Array.isArray(texture.image) ? texture.image : [texture.image]).reduce(
@@ -51,11 +56,13 @@ export default class World {
     // loader can dock its terminal on m3 (screens.get('m3'))
     screens: Screens;
     coffeeSteam: CoffeeSteam;
-    cursor: Cursor;
     car: Car;
     raceTransition: RaceTransition;
     carTag: CarTag | null = null;
     flipper: Flipper;
+    simRig: SimRig;
+    thor: Thor;
+    rigTag: CarTag | null = null;
     raceManager: RaceManager | null;
     raceManagerLoading: Promise<RaceManager> | null;
     raceLoading: Promise<
@@ -82,6 +89,9 @@ export default class World {
         this.raceManagerLoading = null;
         this.pendingRaceAction = null;
         this.screens = new Screens();
+        // linked while the models download, not when they first draw
+        compileContactShadow(this.application.renderer.instance);
+        void warmPmrem(this.application.renderer.instance, ENVIRONMENT_MAP_SIZE);
         this.bindRaceManagerLoader();
         // the race code a returning visitor's car look needs comes down with
         // the room's files
@@ -94,13 +104,23 @@ export default class World {
             this.coffeeSteam = new CoffeeSteam();
             this.car = new Car();
             this.raceTransition = new RaceTransition();
-            this.carTag = new CarTag(this.raceTransition);
+            this.carTag = new CarTag(this.raceTransition, {
+                label: 'Play Solo',
+                target: 'car',
+                object: () => this.car?.model,
+            });
             this.flipper = new Flipper();
+            this.simRig = new SimRig();
+            this.thor = new Thor();
+            this.rigTag = new CarTag(this.raceTransition, {
+                label: 'Drive in First Person',
+                target: 'rig',
+                object: () => this.simRig.seatBox,
+                yieldTo: this.carTag,
+            });
             if (this.room.pc) {
                 this.screens.addTarget('pc', this.room.pc, () => this.room.pcPose());
             }
-            // const hb = new Hitboxes();
-            // this.cursor = new Cursor();
             this.warming = this.warmUp();
             this.carDressing = this.raceTransition.dressAtStart(this.warming);
             void this.warming.then(async () => {
@@ -169,6 +189,7 @@ export default class World {
                 compiling,
                 new Promise((resolve) => window.setTimeout(resolve, COMPILE_WAIT_MS)),
             ]);
+            await readPrograms(renderer);
         } catch (error) {
             console.warn('[World] warm up', error);
         }
@@ -276,7 +297,10 @@ export default class World {
         this.screens.update();
         if (this.coffeeSteam) this.coffeeSteam.update();
         if (this.flipper) this.flipper.update();
+        if (this.simRig) this.simRig.update();
+        if (this.thor) this.thor.update();
         if (this.carTag) this.carTag.update();
+        if (this.rigTag) this.rigTag.update();
         if (this.raceManager) this.raceManager.update();
     }
 }

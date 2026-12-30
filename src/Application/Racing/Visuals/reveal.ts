@@ -22,6 +22,9 @@ export type RevealUniforms = {
     // ground meets the sky's haze
     uRevealHaze: THREE.IUniform<THREE.Color>;
     uRevealHazeFar: THREE.IUniform<THREE.Color>;
+    // > 0 during the Meta Quest 3 Ready Player One VR materialization:
+    // adds a luminous cyan holographic wavefront & wireframe shimmer on the reveal edge
+    uRevealVr: THREE.IUniform<number>;
 };
 
 export const REVEAL_IDLE = 1e9;
@@ -34,6 +37,7 @@ export const createRevealUniforms = (): RevealUniforms => ({
     uRevealLag: { value: 0 },
     uRevealHaze: { value: new THREE.Color() },
     uRevealHazeFar: { value: new THREE.Color() },
+    uRevealVr: { value: 0 },
 });
 
 // shared by the materials and the room plate, so the room fades out exactly
@@ -75,6 +79,7 @@ uniform float uRevealBand;
 uniform float uRevealLag;
 uniform vec3 uRevealHaze;
 uniform vec3 uRevealHazeFar;
+uniform float uRevealVr;
 varying vec3 vRevealWorld;
 `;
 
@@ -122,12 +127,24 @@ const VERTEX = /* glsl */ `
 `;
 
 // with fog, in the color space the material writes. the haze is the room's
-// floor close by and its walls further out, so the flat world has no horizon
+// floor close by and its walls further out, so the flat world has no horizon.
+// in VR mode (uRevealVr > 0), the reveal wavefront carries a luminous cyan
+// holographic edge & wireframe scan shimmer across the materializing circuit
 const FRAGMENT = /* glsl */ `
     if (uRevealFront < 1.0e8) {
         vec2 revealRel = vRevealWorld.xz - uRevealCenter.xz;
+        float revealShown = revealAt(revealRel, 0.0);
         vec3 revealHaze = mix(uRevealHaze, uRevealHazeFar, smoothstep(10.0, 70.0, length(revealRel)));
-        gl_FragColor.rgb = mix(revealHaze, gl_FragColor.rgb, revealAt(revealRel, 0.0));
+        gl_FragColor.rgb = mix(revealHaze, gl_FragColor.rgb, revealShown);
+        if (uRevealVr > 0.001) {
+            float revealEdge = 4.0 * revealShown * (1.0 - revealShown);
+            vec2 vrCell = abs(fract(vRevealWorld.xz * 0.45 - 0.5) - 0.5);
+            float vrGrid = 1.0 - smoothstep(0.02, 0.08, min(vrCell.x, vrCell.y));
+            float vrHeightLine = 1.0 - smoothstep(0.03, 0.11, abs(fract(vRevealWorld.y * 0.75) - 0.5));
+            float vrWire = max(vrGrid, vrHeightLine * 0.65);
+            vec3 vrCyan = mix(vec3(0.12, 0.78, 1.0), vec3(0.75, 0.97, 1.0), revealEdge);
+            gl_FragColor.rgb += vrCyan * (revealEdge * (0.55 + 0.95 * vrWire) + (1.0 - revealShown) * vrGrid * 0.16) * uRevealVr;
+        }
     }
 `;
 

@@ -12,11 +12,12 @@ const KEYBOARD: Line[] = [
     ['Mouse', 'Look around, click the road to lock it'],
     ['C', 'Camera: chase, far, bumper, hood, cockpit'],
     ['H', 'Horn'],
+    ['L', 'Headlights on, off (they follow the clock by themselves)'],
     ['Z (hold)', 'Rewind'],
     ['R', 'Back on track'],
     ['T', 'Restart the lap'],
-    ['G', 'Garage'],
-    ['Esc', 'Pause, and back'],
+    ['G', 'Garage (Q/E tabs, V Exterior/Interior, W rev)'],
+    ['M / Esc', 'Quick Settings, Graphics & Track Switch (Nordschleife / Drift Park)'],
 ];
 
 const CONTROLLER: Line[] = [
@@ -143,7 +144,7 @@ const RaceHelp = ({
                             ],
                             [
                                 'Boards',
-                                'Each driver is on a board once, with their best (PB). Any garage change puts your laps on the tuned board instead of stock; after a lap you see which, and how it did against your PB. A lap or driver card can put their setup on your car, and the garage lists tunes from the board too. Last season, from before walls and grass cost time, is under Leaderboard, Last season.',
+                                'Each driver is on a board once, with their best (PB). Any garage change puts your laps on the tuned board instead of stock; after a lap you see which, and how it did against your PB. A lap or driver card can put their setup on your car, and the garage lists tunes from the board too. Last season, from when walls and grass cost more time, is under Leaderboard, Last season.',
                             ],
                             [
                                 'Profile',

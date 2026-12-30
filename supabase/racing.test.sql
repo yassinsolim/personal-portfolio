@@ -54,6 +54,7 @@ declare
   ok boolean;
   lap uuid;
   bad record;
+  saved text;
 begin
   set local role anon;
   for bad in
@@ -66,21 +67,23 @@ begin
       ('QA', 400000, 'bmw-e92-m3@v3~tNOT_ok', 'a bad tune code'),
       ('QA', 400000, 'bmw-e92-m3@v3; drop', 'junk after the car id'),
       ('   ', 400000, 'bmw-e92-m3@v3', 'a blank name'),
-      (E'QA\u0007x', 400000, 'bmw-e92-m3@v3', 'a control character in the name'),
       ('seventeen chars!!', 400000, 'bmw-e92-m3@v3', 'a 17 character name')
     ) as t(name, ms, car, what)
   loop
     begin
       insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values (bad.name, bad.ms, bad.car);
       ok := true;
-    exception when check_violation or insufficient_privilege then ok := false;
+    exception when check_violation or insufficient_privilege or invalid_parameter_value then ok := false;
     end;
     if ok then raise exception '% was accepted', bad.what; end if;
   end loop;
 
   -- the edges and a tuned lap are fine
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA', 180000, 'toyota-crown-platinum@v3');
-  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA hyper', 180000, 'porsche-918-spyder@v4~t0a1b2c3d4ex4');
+  -- a control character is stripped from the name, not refused
+  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values (E'QA\u0007 hyper', 180000, 'porsche-918-spyder@v4~t0a1b2c3d4ex4') returning name into saved;
+  if saved <> 'QA hyper' then raise exception 'a control character stayed in the name'; end if;
+  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA c43', 400000, 'amg-c43-coupe@v3');
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA w16', 180000, 'bugatti-chiron-super-sport@v4~t0a1b2c3d4exj21');
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA tuned', 400000, 'amg-one@v3~t0a1b2c3d4e') returning id into lap;
 
@@ -210,7 +213,7 @@ begin
     begin
       insert into public.drift_park_scores (name, score, lap_time_ms, car_id) values (bad.name, bad.score, bad.ms, bad.car);
       ok := true;
-    exception when check_violation or insufficient_privilege then ok := false;
+    exception when check_violation or insufficient_privilege or invalid_parameter_value then ok := false;
     end;
     if ok then raise exception '% was accepted', bad.what; end if;
   end loop;

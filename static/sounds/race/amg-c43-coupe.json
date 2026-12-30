@@ -1,0 +1,164 @@
+{
+ "version": 1,
+ "carId": "amg-c43-coupe",
+ "sampleRate": 48000,
+ "source": "synth",
+ "notes": "mercedes-m276",
+ "files": {
+  "opus": "amg-c43-coupe.webm",
+  "aac": "amg-c43-coupe.m4a"
+ },
+ "bytes": {
+  "opus": 126509,
+  "aac": 151706
+ },
+ "duration": 19.625,
+ "loops": [
+  {
+   "id": "idle0",
+   "kind": "idle",
+   "rpm": 699.96,
+   "start": 0.08,
+   "dur": 1.542938,
+   "db": -22.41
+  },
+  {
+   "id": "on0",
+   "kind": "on",
+   "rpm": 1400.1,
+   "start": 1.742938,
+   "dur": 1.114208,
+   "db": -5.12
+  },
+  {
+   "id": "on1",
+   "kind": "on",
+   "rpm": 2200.15,
+   "start": 2.977146,
+   "dur": 1.090833,
+   "db": -3.12
+  },
+  {
+   "id": "on2",
+   "kind": "on",
+   "rpm": 3000.0,
+   "start": 4.187979,
+   "dur": 1.12,
+   "db": -4.2
+  },
+  {
+   "id": "on3",
+   "kind": "on",
+   "rpm": 3799.47,
+   "start": 5.427979,
+   "dur": 1.105417,
+   "db": -0.78
+  },
+  {
+   "id": "on4",
+   "kind": "on",
+   "rpm": 4600.64,
+   "start": 6.653396,
+   "dur": 1.0955,
+   "db": 0.0
+  },
+  {
+   "id": "on5",
+   "kind": "on",
+   "rpm": 5398.31,
+   "start": 7.868896,
+   "dur": 1.089229,
+   "db": -0.99
+  },
+  {
+   "id": "on6",
+   "kind": "on",
+   "rpm": 6200.22,
+   "start": 9.078125,
+   "dur": 1.103187,
+   "db": -2.03
+  },
+  {
+   "id": "off0",
+   "kind": "off",
+   "rpm": 1400.1,
+   "start": 10.301312,
+   "dur": 1.114208,
+   "db": -24.2
+  },
+  {
+   "id": "off1",
+   "kind": "off",
+   "rpm": 2800.19,
+   "start": 11.535521,
+   "dur": 1.114208,
+   "db": -23.97
+  },
+  {
+   "id": "off2",
+   "kind": "off",
+   "rpm": 4298.51,
+   "start": 12.769729,
+   "dur": 1.08875,
+   "db": -20.9
+  },
+  {
+   "id": "off3",
+   "kind": "off",
+   "rpm": 5800.6,
+   "start": 13.978479,
+   "dur": 1.096437,
+   "db": -22.34
+  }
+ ],
+ "shots": [
+  {
+   "id": "pop0",
+   "kind": "pop",
+   "start": 15.204917,
+   "dur": 0.35
+  },
+  {
+   "id": "pop1",
+   "kind": "pop",
+   "start": 15.674917,
+   "dur": 0.35
+  },
+  {
+   "id": "pop2",
+   "kind": "pop",
+   "start": 16.144917,
+   "dur": 0.35
+  },
+  {
+   "id": "pop3",
+   "kind": "pop",
+   "start": 16.614917,
+   "dur": 0.35
+  },
+  {
+   "id": "crackle4",
+   "kind": "crackle",
+   "start": 17.084917,
+   "dur": 0.6
+  },
+  {
+   "id": "crackle5",
+   "kind": "crackle",
+   "start": 17.804917,
+   "dur": 0.7
+  },
+  {
+   "id": "shift6",
+   "kind": "shift",
+   "start": 18.624917,
+   "dur": 0.37
+  },
+  {
+   "id": "bov7",
+   "kind": "bov",
+   "start": 19.114917,
+   "dur": 0.45
+  }
+ ]
+}

@@ -857,21 +857,30 @@ export default class LeaderboardService {
         }
     }
 
+    // a lap's replay is about a megabyte, so a few fill the storage: the
+    // oldest go until the rest fit
     persistGhostFallbackCache() {
         if (typeof window === 'undefined') return;
+        let storage: Storage;
         try {
-            const serialized: Record<string, GhostLapReplay> = {};
-            this.ghostReplayCache.forEach((replay, lapId) => {
-                if (lapId.startsWith(LOCAL_LAP_PREFIX)) {
-                    serialized[lapId] = this.cloneGhostReplay(replay);
-                }
-            });
-            window.localStorage.setItem(
-                GHOST_FALLBACK_STORAGE_KEY,
-                JSON.stringify(serialized)
-            );
+            storage = window.localStorage;
         } catch {
             return;
+        }
+        const entries: string[] = [];
+        this.ghostReplayCache.forEach((replay, lapId) => {
+            if (lapId.startsWith(LOCAL_LAP_PREFIX)) {
+                entries.push(`${JSON.stringify(lapId)}:${JSON.stringify(replay)}`);
+            }
+        });
+        for (;;) {
+            try {
+                storage.setItem(GHOST_FALLBACK_STORAGE_KEY, `{${entries.join(',')}}`);
+                return;
+            } catch {
+                if (!entries.length) return;
+                entries.shift();
+            }
         }
     }
 

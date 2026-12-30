@@ -73,6 +73,14 @@ const LobbyChoice = ({ multiplayer, playerName, onClose, onGarage }: Props) => {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (pending === 'quick') return;
+            // enter on a focused button presses that button, not solo
+            if (
+                event.code === 'Enter' &&
+                (event.target as Element).closest?.('.race-lobby-card button')
+            ) {
+                event.stopPropagation();
+                return;
+            }
             if (link) {
                 if (event.code === 'Enter' || event.code === 'Escape')
                     onClose();
@@ -188,6 +196,7 @@ const LobbyChoice = ({ multiplayer, playerName, onClose, onGarage }: Props) => {
                         <input
                             className="race-lobby-link"
                             readOnly
+                            aria-label="Invite link"
                             value={link}
                             onFocus={(e) => e.currentTarget.select()}
                         />

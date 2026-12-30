@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import Application from '../Application';
-import { DEFAULT_ANCHORS, UNITS_PER_METRE, type AnchorName } from './screens/layout';
+import { freezeStatic } from '../Utils/freezeStatic';
+import { DEFAULT_ANCHORS, FLOOR_Y, UNITS_PER_METRE, type AnchorName } from './screens/layout';
 import type { FocusTarget } from './screens/Screens';
 
 // room v2: yassin's real setup (scripts/room, static/models/Room). lighting
@@ -11,6 +12,14 @@ import type { FocusTarget } from './screens/Screens';
 
 const LED_COLOR = new THREE.Color(0xbcd4ec);
 const LED_HOVER = new THREE.Color(0xffffff);
+const PC_LED_EMISSIVE = new THREE.Color(0xd0e8ff);
+const PC_LED_BASE = 2.25;
+const PC_LED_HOVER = 3.6;
+const PC_ENV_INTENSITY = 0.95;
+const CHAIR_X = 0.22;
+const CHAIR_Z = 1.28;
+const CHAIR_YAW = THREE.MathUtils.degToRad(-32);
+const CHAIR_ENV_INTENSITY = 0.95;
 const U = UNITS_PER_METRE;
 
 export default class Room {
@@ -19,6 +28,7 @@ export default class Room {
     groups: THREE.Object3D[] = [];
     anchors = new Map<string, THREE.Vector3>();
     ledMaterial: THREE.MeshBasicMaterial;
+    pcLedMaterial: THREE.MeshStandardMaterial | null = null;
     pc: THREE.Object3D | null = null;
 
     constructor() {
@@ -56,7 +66,136 @@ export default class Room {
             this.scene.add(root);
             this.groups = [root];
         }
-        this.pc = this.scene.getObjectByName('room_pc') || null;
+        this.mountPcTower();
+        this.mountOfficeChair();
+    }
+
+    // replace the baked low-poly room_chair with the detailed PBR ergonomic mesh
+    // chair GLB (scripts/blender/build-office-chair.py) at the exact floor pose
+    mountOfficeChair() {
+        const oldChair = this.scene.getObjectByName('room_chair') || null;
+        const chairGltf = this.application.resources.items.gltfModel.officeChairModel;
+        if (!chairGltf) return;
+        if (oldChair) {
+            oldChair.visible = false;
+            oldChair.parent?.remove(oldChair);
+            this.groups = this.groups.filter((group) => group !== oldChair);
+        }
+        const chairGroup = new THREE.Group();
+        chairGroup.name = 'room_chair';
+        chairGroup.position.set(CHAIR_X * U, FLOOR_Y, CHAIR_Z * U);
+        chairGroup.rotation.y = CHAIR_YAW;
+        chairGroup.scale.setScalar(U);
+
+        const model = chairGltf.scene as THREE.Group;
+        const envMap = this.application.resources.items.cubeTexture?.environmentMapTexture;
+        if (envMap) envMap.colorSpace = THREE.SRGBColorSpace;
+        const maxAnisotropy = Math.min(
+            8,
+            this.application.renderer?.instance?.capabilities?.getMaxAnisotropy?.() || 4
+        );
+        model.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of materials) {
+                const material = mat as THREE.MeshStandardMaterial;
+                material.envMap = envMap || null;
+                material.envMapIntensity = CHAIR_ENV_INTENSITY;
+                if (material.map) {
+                    material.map.anisotropy = maxAnisotropy;
+                    material.map.needsUpdate = true;
+                }
+                if (material.normalMap) {
+                    material.normalMap.anisotropy = maxAnisotropy;
+                    material.normalMap.needsUpdate = true;
+                }
+                if (material.name === 'chair-back-mesh') {
+                    material.transparent = true;
+                    material.side = THREE.DoubleSide;
+                    material.depthWrite = false;
+                    material.alphaTest = 0;
+                    mesh.renderOrder = 1;
+                }
+            }
+        });
+        chairGroup.add(model);
+
+        this.scene.add(chairGroup);
+        this.groups.push(chairGroup);
+        freezeStatic(chairGroup);
+    }
+
+    // replace the baked low-poly room_pc with the detailed PBR Phanteks NV5 GLB
+    // (scripts/blender/build-pc-nv5.py), aligned to room_pc's exact footprint
+    mountPcTower() {
+        const oldPc = this.scene.getObjectByName('room_pc') || null;
+        const pcGltf = this.application.resources.items.gltfModel.pcTowerModel;
+        if (!pcGltf) {
+            this.pc = oldPc;
+            return;
+        }
+        if (oldPc) {
+            oldPc.visible = false;
+            oldPc.parent?.remove(oldPc);
+            this.groups = this.groups.filter((group) => group !== oldPc);
+        }
+        const pcGroup = new THREE.Group();
+        pcGroup.name = 'room_pc';
+        const anchor = this.anchor('anchor_pc');
+        pcGroup.position.set(anchor.x, FLOOR_Y, anchor.z);
+        pcGroup.scale.setScalar(U);
+
+        const model = pcGltf.scene as THREE.Group;
+        const envMap = this.application.resources.items.cubeTexture?.environmentMapTexture;
+        if (envMap) envMap.colorSpace = THREE.SRGBColorSpace;
+        model.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            const material = mesh.material as THREE.MeshStandardMaterial;
+            if (material.name === 'pc-glass') {
+                mesh.material = new THREE.MeshPhysicalMaterial({
+                    name: 'pc-glass',
+                    color: 0xe6f0fa,
+                    roughness: 0.06,
+                    metalness: 0.05,
+                    transparent: true,
+                    opacity: 0.09,
+                    depthWrite: false,
+                    envMap: envMap || null,
+                    envMapIntensity: 1.35,
+                });
+                mesh.renderOrder = 2;
+                return;
+            }
+            if (material.name === 'pc-glass-edge') {
+                material.transparent = true;
+                material.opacity = 0.34;
+                material.depthWrite = false;
+                material.envMap = envMap || null;
+                material.envMapIntensity = 1.2;
+                mesh.renderOrder = 2;
+                return;
+            }
+            material.envMap = envMap || null;
+            material.envMapIntensity = PC_ENV_INTENSITY;
+            if (material.name === 'pc-led') {
+                material.emissive.copy(PC_LED_EMISSIVE);
+                material.emissiveIntensity = PC_LED_BASE;
+                this.pcLedMaterial = material;
+            }
+        });
+        pcGroup.add(model);
+
+        // soft cool-white interior case fill strictly confined to the PC cavity
+        const interiorLight = new THREE.PointLight(0xd8ecff, 0.22 * Math.PI, 0.46 * U, 0);
+        interiorLight.position.set(-0.04, 0.32, 0.06);
+        pcGroup.add(interiorLight);
+
+        this.scene.add(pcGroup);
+        this.groups.push(pcGroup);
+        freezeStatic(pcGroup);
+        this.pc = pcGroup;
     }
 
     setMaterial(mesh: THREE.Mesh) {
@@ -109,15 +248,20 @@ export default class Room {
     }
 
     setHover(target: FocusTarget | null) {
-        this.ledMaterial.color.copy(target === 'pc' ? LED_HOVER : LED_COLOR);
+        const on = target === 'pc';
+        this.ledMaterial.color.copy(on ? LED_HOVER : LED_COLOR);
+        if (this.pcLedMaterial) {
+            this.pcLedMaterial.emissive.copy(on ? LED_HOVER : PC_LED_EMISSIVE);
+            this.pcLedMaterial.emissiveIntensity = on ? PC_LED_HOVER : PC_LED_BASE;
+        }
     }
 
-    // the pc's panoramic corner, from low in front and to the left
+    // the pc's panoramic corner, close and clear of the chair and desk
     pcPose() {
         const center = this.anchor('anchor_pc');
         return {
-            position: center.clone().add(new THREE.Vector3(-0.75 * U, 0.28 * U, 1.05 * U)),
-            focal: center.clone().add(new THREE.Vector3(0, 0.02 * U, 0)),
+            position: center.clone().add(new THREE.Vector3(-0.64 * U, 0.16 * U, 0.84 * U)),
+            focal: center.clone().add(new THREE.Vector3(0.02 * U, 0.005 * U, 0.01 * U)),
         };
     }
 }

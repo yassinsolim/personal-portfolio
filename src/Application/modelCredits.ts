@@ -97,6 +97,14 @@ export const MODEL_CREDITS: ModelCredit[] = [
         CC_BY_NC_SA,
     ),
     sketchfabCar(
+        'Mercedes-AMG C43 Coupe',
+        '2019 Mercedes-Benz C63 S AMG Coupe',
+        DDIAZ,
+        '2019-mercedes-benz-c63-s-amg-coupe-07f1e84892384aa08891b1f4cf266dd0',
+        CC_BY_NC_SA,
+        `reworked into a C43: new bumpers, lip, grille, smooth fenders, wheels, spoiler, mirror horns, skirts, badges and seat leather; ${carChanges(true)}`,
+    ),
+    sketchfabCar(
         'BMW F82 M4',
         'BMW M4 f82',
         BLACK_SNOW,
@@ -125,7 +133,7 @@ export const MODEL_CREDITS: ModelCredit[] = [
         sourceUrl: null,
         license: null,
         shared: 'shared with him directly',
-        changes: `brake discs simplified, ${carChanges(true)}`,
+        changes: `geometry simplified, ${carChanges(true)}`,
     },
     sketchfabCar(
         'Toyota Crown Platinum',
@@ -133,7 +141,7 @@ export const MODEL_CREDITS: ModelCredit[] = [
         sketchfabAuthor('sultan', 's122'),
         'toyota-crown-2025-9f48fc0a66e44a69a09fda2f864e5944',
         CC_BY,
-        `geometry welded and Draco compressed (it has no textures); a low detail version with simplified geometry; ${GARAGE}`,
+        `geometry welded, simplified and Draco compressed (it has no textures); a low detail version with simplified geometry; ${GARAGE}`,
     ),
     sketchfabCar(
         'Lamborghini Huracán LP 610-4',

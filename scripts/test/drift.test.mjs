@@ -21,6 +21,8 @@ const { ASSIST_PRESETS } = await import(
 );
 const { carOptionsById } = await import('../../src/Application/carOptions.ts');
 const garage = await import('../../src/Application/Racing/Garage/garage.ts');
+const { presetsFor } = await import('../../src/Application/Racing/Garage/presets.ts');
+const DRIFT_TUNE = presetsFor('bmw-f82-m4').find((preset) => preset.id === 'drift').tune;
 
 const geometry = JSON.parse(
     fs.readFileSync(new URL('../race-car-geometry.json', import.meta.url), 'utf8')
@@ -178,9 +180,8 @@ test('a drift held on the throttle keeps its speed, the line stays put', () => {
     assert.ok(car.getSpeed() * 3.6 < 100, `${(car.getSpeed() * 3.6).toFixed(0)} km/h`);
 });
 
-test('lifting straightens the drift build too', () => {
-    const tune = garage.sanitizeTune({ ...garage.STOCK_TUNE, ...garage.DRIFT_BUILD });
-    const car = makeCar('bmw-f82-m4', 'standard', tune);
+test('lifting straightens the drift preset too', () => {
+    const car = makeCar('bmw-f82-m4', 'standard', DRIFT_TUNE);
     const lift = flick(car, () => ({}));
     assert.ok(lift.sideways < 1.5, `lift held ${lift.sideways.toFixed(2)} s`);
     assert.equal(lift.spun, false);
@@ -233,7 +234,7 @@ test('without the handbrake standard keeps its stability control', () => {
     assert.ok(worst < 0.25, `slipped ${worst.toFixed(3)} rad`);
 });
 
-test('the drift build: drift tires, angle kit, a looser rear', () => {
+test('the drift preset: drift tires, angle kit, a looser rear', () => {
     const option = carOptionsById['bmw-f82-m4'];
     const g = geometry['bmw-f82-m4'];
     const spec = buildPhysicsSpec(option, {
@@ -242,12 +243,9 @@ test('the drift build: drift tires, angle kit, a looser rear', () => {
         trackRear: g.trackRear,
         wheelRadius: g.modelWheelRadius,
     });
-    const tune = garage.sanitizeTune({ ...garage.STOCK_TUNE, ...garage.DRIFT_BUILD });
-    assert.equal(tune.tires, 'drift');
-    assert.equal(tune.angleKit, true);
-    assert.equal(garage.isStockTune(tune), false);
-    assert.ok(garage.tuneCode(tune, garage.STOCK_LOOK).endsWith('a'));
-    const built = garage.applyTune(spec, tune, garage.STOCK_LOOK);
+    assert.equal(DRIFT_TUNE.tires, 'drift');
+    assert.equal(DRIFT_TUNE.angleKit, true);
+    const built = garage.applyTune(spec, DRIFT_TUNE, garage.STOCK_LOOK);
     assert.ok(built.maxSteer > spec.maxSteer + 0.3);
     assert.ok(built.tireGrip * built.tireGripRear < spec.tireGrip * spec.tireGripRear * 0.9);
     // old saves without the new fields load as stock

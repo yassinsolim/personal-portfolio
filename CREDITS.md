@@ -5,7 +5,8 @@
 - Outer portfolio baseline and room assets: Henry Heffernan
   - Repo: https://github.com/henryjeff/portfolio-website
   - License: MIT, Copyright 2024 Henry Heffernan (notice below)
-  - Files from that repo, byte for byte: the environment map (`static/textures/environmentMap/`).
+  - From that repo, resized to 512 px and saved as WebP: the environment map
+    (`static/textures/environmentMap/`).
     The old room models and their bakes are gone since room v2; its studio backdrop mesh comes
     from upstream's `environment.glb` (re-baked, inside `static/models/Room/room_v2*.glb`)
   - Upstream doesn't say where the environment map came from. Its room sounds and radio tracks
@@ -91,6 +92,16 @@ original downloads, unmodified, are in `models-src/`.
     simplified to 1 cm, 512 px textures) for weak GPUs, and `.ktx2.glb` twins of both with
     KTX2 (BasisU) textures and meshes merged by gltfpack (`scripts/build-ktx2-cars.mjs`). The
     garage recolours the paint and can fit another car's wheels at runtime
+  - ShareAlike: our adapted versions of this model are distributed under the same license, CC BY-NC-SA 4.0
+- Mercedes-AMG C43 Coupe (`static/models/Cars/2019_mercedes-amg_c43_coupe/`)
+  - Title: "2019 Mercedes-Benz C63 S AMG Coupe" (the same model, reworked into a modified C43)
+  - Author: Ddiaz Design (https://sketchfab.com/ddiaz-design)
+  - Source: https://sketchfab.com/3d-models/2019-mercedes-benz-c63-s-amg-coupe-07f1e84892384aa08891b1f4cf266dd0
+  - License: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/)
+  - Changes: `scripts/blender/build-c43.py` turns the C63 S into a modified C43 modelled from photos
+    of the real car: smooth fenders, C43 front bumper with a splitter, black Panamericana grille,
+    new wheels, silver calipers, mirror caps, skirts, trunk spoiler, diffuser, exhaust tips, badges,
+    plate and seat leather. Then the same optimization, `.lite.glb` and `.ktx2.glb` twins as the C63 S
   - ShareAlike: our adapted versions of this model are distributed under the same license, CC BY-NC-SA 4.0
 - BMW F82 M4 (`static/models/Cars/bmw_m4_f82/`)
   - Title: "BMW M4 f82"
@@ -300,6 +311,18 @@ from tiresize.com), and which figures are estimated, is in `docs/cars-drivetrain
   - URL: https://www.caranddriver.com/mercedes-amg/c63-2019
   - Usage: target top speed and acceleration envelope
 
+- Mercedes-Benz USA specifications: 2018 Mercedes-AMG C43 Coupe
+  - URL: https://media.mbusa.com/news/specs-2018-mercedes-amg-c43-coupe
+  - Usage: dimensions, weight, gear ratios, final drive and redline
+
+- Car and Driver test: 2017 Mercedes-AMG C43 Coupe
+  - URL: https://www.caranddriver.com/reviews/a15093709/2017-mercedes-amg-c43-coupe-test-review
+  - Usage: acceleration of the factory car, to check the drag area and shift time
+
+- D-Sync Works: M276 AMG C 43 tuning
+  - URL: https://d-syncworks.com/tune/m276/amg-c-43
+  - Usage: power and torque range of the tuned engine
+
 - Car and Driver preview/spec reference: 2015 BMW M4 Coupe
   - URL: https://www.caranddriver.com/news/a15110475/2015-bmw-m4-coupe-photos-and-info-news/
   - Usage: target top speed and acceleration envelope
@@ -374,9 +397,9 @@ https://ftpmirror.your.org/pub/misc/ (exact URLs in `scripts/audio/sources.json`
 
 - `scripts/audio/enginesynth.py` renders loops from each engine's real layout (firing order,
   crank, which cylinders share an exhaust path or turbo scroll, runner and pipe lengths):
-  - BMW E92 M3 (S65), Mercedes-AMG One (PU106B-derived V6), Toyota Crown Platinum (T24A-FTS),
-    Bugatti Chiron Super Sport (W16), Koenigsegg Jesko (V8), Pagani Huayra (M158 V12), Aston
-    Martin Valkyrie (Cosworth V12): every engine loop.
+  - BMW E92 M3 (S65), Mercedes-AMG One (PU106B-derived V6), Mercedes-AMG C43 (M276 V6), Toyota
+    Crown Platinum (T24A-FTS), Bugatti Chiron Super Sport (W16), Koenigsegg Jesko (V8), Pagani
+    Huayra (M158 V12), Aston Martin Valkyrie (Cosworth V12): every engine loop.
   - BMW M5 / M8 Competition (S63B44T4 with the cross-bank manifold): driving loops, eq'd toward
     the X5 M exhaust recording.
   - C63 507, C63 S, GT63 S: only the loops below about 3,700 rpm that the recordings don't cover,
@@ -419,6 +442,9 @@ Used to check order structure and tone by spectrum analysis. Nothing from them i
 - Mercedes M177 (C63 S, GT63 S): 3,982 cc twin-turbo V8 with the turbos inside the V; C63 S
   510 PS, 7,000 rpm redline (https://media.mbusa.com/releases/release-ff2180eee6724e568fbf52263b1d37af-2019-mercedes-amg-c-63-coupe-and-c-63-s-coupe-specifications);
   GT63 S 639 PS with twin-scroll turbos (Mercedes-AMG GT 63 S 4-Door brochure).
+- Mercedes M276 (C43): 2,996 cc, 60 degree V6 with a turbo per bank, even 120 degree firing, 6,550
+  rpm redline (https://media.mbusa.com/news/specs-2018-mercedes-amg-c43-coupe). Firing order
+  1-4-3-6-2-5.
 - Mercedes-AMG One: 1.6 V6 turbo from the PU106B, 1,280 rpm idle and 11,000 rpm limit
   (https://en.wikipedia.org/wiki/Mercedes-AMG_One, https://www.mercedes-amg.com/en/technical-briefing-combustion-engine).
   The exact firing order isn't published. The F1 power-unit rules are generally read as

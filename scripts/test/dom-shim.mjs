@@ -67,6 +67,7 @@ if (typeof globalThis.document === 'undefined') {
             tag === 'canvas' ? createCanvas() : { style: {} },
         addEventListener: () => {},
         removeEventListener: () => {},
+        dispatchEvent: () => true,
         body: { classList: { toggle() {}, add() {}, remove() {} } },
     };
 }

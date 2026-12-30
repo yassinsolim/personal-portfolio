@@ -4,10 +4,20 @@ import Application from '../../Application';
 import Resources from '../../Utils/Resources';
 import UIEventBus from '../../UI/EventBus';
 import { applyBmwM5GlassTint } from '../../Utils/BmwM5GlassTint';
-import { applyCarFinish } from '../../Utils/CarFinish';
+import { applyCarFinish, type GlassZone } from '../../Utils/CarFinish';
 import { addContactShadow } from '../../World/CarContactShadow';
-import { getCheapSkyCube, toCheapCarMaterial } from '../Visuals/cheapMaterials';
+import {
+    addCabinLight,
+    createCheapCube,
+    getCheapSkyCube,
+    polish,
+    setCabinLight,
+    showCheapCube,
+    toCheapCarMaterial,
+} from '../Visuals/cheapMaterials';
 import { applyCarLook, isGarageMaterial } from '../Garage/carLook';
+import { matte, upholsteryOf } from '../Garage/interior';
+import { cutUpholstery } from '../Garage/upholsteryCut';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
     applyTune,
@@ -24,11 +34,17 @@ import {
 import {
     CABIN,
     COCKPIT_GLASS_OPACITY,
+    COCKPIT_PITCH,
     groupCabin,
+    groupOutside,
+    OUTSIDE,
     prepareCockpit,
     STEERING_SPIN,
-    type GlassZone,
 } from './cockpit';
+import ClusterReadout, { CLUSTER, SCREENS, type ClusterState } from './clusterReadout';
+import CarShadow from './carShadow';
+import CarLights from './CarLights';
+import { collectLamps } from './carLamps';
 import type { CarLook, CarTune } from '../Garage/garage';
 import { engineSound, type EngineSound } from '../Garage/engines';
 import DrivingInput from '../Input/DrivingInput';
@@ -45,6 +61,7 @@ import {
     type WheelGeometry,
 } from './carPhysics';
 import type { TrackFrame, TrackSurface } from '../Track/NordschleifeTrack';
+import { createGroundHit, groundGridOf, type GroundHit } from '../Track/GroundGrid';
 import {
     ASSIST_PRESETS,
     readAssistSettings,
@@ -60,6 +77,7 @@ import {
 } from '../../carOptions';
 import type { CarOption } from '../../carOptions';
 import { legacyColor } from '../../Utils/LegacyColor';
+import { freeModel } from '../../Utils/freeModel';
 
 const SPAWN_T = 0.003;
 // real gravity for the vertical motion. the old squeezed track needed 32 to
@@ -95,8 +113,6 @@ const GROUND_FOLLOW_STEP_ALLOWANCE = 0.25;
 const MAX_GROUND_VERTICAL_SPEED = 25;
 const WHEEL_PROBE_CLEARANCE_BIAS = 0;
 const MAX_WHEEL_ANTI_SINK_LIFT = 0.018;
-const HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MIN = 0.7;
-const HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MAX = 4.8;
 const SUSPENSION_TRAVEL_METERS = 0.42;
 const SURFACE_NORMAL_BLEND_SPEED_MPS = 16;
 // slow low speed blends left the body trailing the road's pitch from rest,
@@ -135,7 +151,7 @@ const SAFE_STATE_MIN_SNAPSHOT_DISTANCE = 0.6;
 const UPSIDE_DOWN_RECOVERY_UP_THRESHOLD = -0.2;
 const UPSIDE_DOWN_RECOVERY_DELAY_S = 0.6;
 const BMW_E92_M3_ID = 'bmw-e92-m3';
-const AMG_C63S_COUPE_ID = 'amg-c63s-coupe';
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const BMW_F90_M5_COMPETITION_ID = 'bmw-f90-m5-competition';
 const BMW_M8_COMPETITION_COUPE_ID = 'bmw-m8-competition-coupe';
 const MERCEDES_GT63S_EDITION_ONE_ID = 'mercedes-gt63s-edition-one';
@@ -150,10 +166,14 @@ const TOYOTA_SPLIT_REAR_SOURCE_HINTS = ['228_black_0', '276_black_0'];
 const TOYOTA_SPLIT_FRONT_ATTACHMENT_SOURCE_HINTS = [
     '523_refl_black_0',
     '531_refl_black_0',
+    '260_black_0',
+    '252_black_0',
 ];
 const TOYOTA_SPLIT_REAR_ATTACHMENT_SOURCE_HINTS = [
     '539_refl_black_0',
     '547_refl_black_0',
+    '276_black_0',
+    '268_black_0',
 ];
 const TOYOTA_CORNER_FRONT_LEFT_ATTACHMENT_HINTS = ['316_black_0'];
 const TOYOTA_CORNER_FRONT_RIGHT_ATTACHMENT_HINTS = [
@@ -188,11 +208,15 @@ const FIXED_BRAKE_PART_HINT_REGEX = /(brake|caliper|disc|disk|rotor)/i;
 // what the per wheel hub groups take, by material, and which of it is tyre
 const HUB_PART_REGEX = /tire|tyre|tread|rubber|brake|disc|disk|calip|rotor/i;
 const HUB_TYRE_REGEX = /tire|tyre|tread|rubber/i;
+// body, lighting and interior trim meshes near the wheel arches must stay on
+// the body so ride height never detaches headlights, mudflaps or cabin decals
+const NON_HUB_PART_REGEX =
+    /(headlight|taillight|hedlight|mudflap|fender|bumper|grille|window|glass|mirror|emblem|spoiler|diffuser|exhaust|splitter|^int_|_int_|_lights)/i;
 const WHEEL_LINKED_ATTACHMENT_HINT_REGEX = /(rim|spoke)/i;
 const FRONT_HINTS = ['front', '_fl', '_fr', 'head', 'hood', 'grille'];
 const REAR_HINTS = ['rear', '_rl', '_rr', 'tail', 'trunk', 'exhaust'];
 
-type VehicleTelemetry = {
+export type VehicleTelemetry = {
     speedMps: number;
     speedKph: number;
     gear: number;
@@ -255,9 +279,8 @@ type WheelRig = {
     steerAxis: THREE.Vector3;
     spinSign: number;
     radius: number;
-    // brakes inside a front wheel turn with it, about its steering axis in
-    // the model's frame
-    hub?: { object: THREE.Object3D; center: THREE.Vector3; axis: THREE.Vector3 };
+    // brakes inside a front wheel turn with it, about the car's up
+    hub?: { object: THREE.Object3D; center: THREE.Vector3 };
 };
 
 export type LinkedWheelVisualMeta = {
@@ -293,12 +316,22 @@ type SafeStateSnapshot = {
 };
 
 type GroundContact = {
-    hit: any;
+    hit: GroundHit;
     offsetX: number;
     offsetZ: number;
-    compression: number;
-    predictive?: boolean;
 };
+
+type CloseCar = {
+    carId: string;
+    model: THREE.Group | null;
+    loading: Promise<THREE.Group | null>;
+    // its own reflections, which are the cabin's from the driver's seat
+    sky: THREE.CubeTexture;
+};
+
+// cars kept ready to show at once: the picked one, the one before it and one
+// more
+const MAX_CACHED_CARS = 3;
 
 export default class RaceVehicle {
     application: Application;
@@ -307,10 +340,24 @@ export default class RaceVehicle {
     track: NordschleifeTrack;
     // the track's chunked collider, or a flat pad in the test benches
     colliderMesh: THREE.Object3D;
-    raycaster: THREE.Raycaster;
+    // the road under the middle, under each wheel, and for one off checks
+    centerHit = createGroundHit();
+    groundHit = createGroundHit();
+    groundContactPool = Array.from(
+        { length: 4 },
+        (): GroundContact => ({ hit: createGroundHit(), offsetX: 0, offsetZ: 0 })
+    );
+    groundContacts: GroundContact[] = [];
+    frontGround = new THREE.Vector3();
+    rearGround = new THREE.Vector3();
+    leftGround = new THREE.Vector3();
+    rightGround = new THREE.Vector3();
     root: THREE.Group;
     carPivot: THREE.Group;
     carModel: THREE.Group | null;
+    carShadow = new CarShadow();
+    // the car's lamps on the air and the road around it
+    lights: CarLights;
     // the garage's stand while the car is shown there, else the pivot
     modelHolder: THREE.Object3D | null = null;
     // the shown model's steering wheel, turned with the front wheels, for
@@ -318,10 +365,18 @@ export default class RaceVehicle {
     steeringSpin: THREE.Object3D | null = null;
     // the camera is in the driver's seat (Camera/RaceChaseCamera.ts)
     cockpitView = false;
+    cluster = new ClusterReadout();
+    // live race context fed by RaceManager for the cluster's side telemetry pods
+    clusterContext: Partial<ClusterState> = {};
     currentCarId: string;
     currentTuning: CarRaceConfig;
     cachedModels: Map<string, THREE.Group>;
     loadingPromises: Map<string, Promise<THREE.Group>>;
+    closeCar: CloseCar | null = null;
+    // the other cars on track now, which stay ready
+    carsInUse: () => string[] = () => [];
+    // gets a car ready to draw before it's put on screen, null when it is
+    beforeShow: (model: THREE.Group, carId: string) => Promise<void> | null = () => null;
     wheelWarningCarIds: Set<string>;
     active: boolean;
     grounded: boolean;
@@ -410,7 +465,6 @@ export default class RaceVehicle {
     tmpQuatB: THREE.Quaternion;
     tmpQuatC: THREE.Quaternion;
     tmpQuatD: THREE.Quaternion;
-    tmpQuatE: THREE.Quaternion;
     tmpQuatG: THREE.Quaternion;
 
 
@@ -419,7 +473,6 @@ export default class RaceVehicle {
         this.resources = this.application.resources;
         this.track = track;
         this.colliderMesh = this.track.getColliderMesh();
-        this.raycaster = new THREE.Raycaster();
         this.input = new DrivingInput();
 
         this.root = new THREE.Group();
@@ -427,6 +480,8 @@ export default class RaceVehicle {
         this.carPivot = new THREE.Group();
         this.carPivot.name = 'race-vehicle-pivot';
         this.root.add(this.carPivot);
+        this.carPivot.add(this.carShadow.root);
+        this.lights = new CarLights(this.carPivot);
         parent.add(this.root);
         this.smoke = new DriftSmoke(parent);
         this.smokeSpawnCooldown = 0;
@@ -542,7 +597,6 @@ export default class RaceVehicle {
         this.tmpQuatB = new THREE.Quaternion();
         this.tmpQuatC = new THREE.Quaternion();
         this.tmpQuatD = new THREE.Quaternion();
-        this.tmpQuatE = new THREE.Quaternion();
         this.tmpQuatG = new THREE.Quaternion();
 
         this.setCarTuning(this.currentCarId);
@@ -625,18 +679,45 @@ export default class RaceVehicle {
 
     setModel(carId: string) {
         this.setCarTuning(carId);
-        const car = this.getPreparedModel(carId);
-        if (car) {
-            this.swapModel(car);
+        this.showModel(carId);
+    }
+
+    // the light car a weak gpu races falls apart up close
+    seenCloseUp() {
+        return this.cheapMaterials && (this.cockpitView || this.modelHolder !== null);
+    }
+
+    // puts the car on screen in the version for where it's seen from, once
+    // it's loaded
+    showModel(carId: string) {
+        const closeUp = this.seenCloseUp();
+        const close = this.closeCar?.carId === carId ? this.closeCar.model : null;
+        const ready = closeUp ? close : this.getPreparedModel(carId);
+        if (ready) {
+            this.showWhenReady(carId, ready, closeUp);
             return;
         }
 
-        this.ensurePreparedModel(carId).then((model) => {
-            // a load from before a switch between lite and full isn't shown
-            if (!model || Boolean(model.userData.raceLite) !== this.cheapMaterials)
-                return;
-            this.swapModelIfCurrent(carId, model);
+        const loading = closeUp
+            ? this.loadCloseModel(carId).then((model) => model || this.ensurePreparedModel(carId))
+            : this.ensurePreparedModel(carId);
+        void loading.then((model) => {
+            if (model) this.showWhenReady(carId, model, closeUp);
         });
+    }
+
+    // the last car stays on screen while this one gets ready to draw
+    private showWhenReady(carId: string, model: THREE.Group, closeUp: boolean) {
+        const show = () => {
+            // a load from before a switch between lite and full, or before the
+            // camera moved in or out, isn't shown
+            if (Boolean(model.userData.raceLite) !== this.cheapMaterials) return;
+            if (closeUp !== this.seenCloseUp()) return;
+            this.swapModelIfCurrent(carId, model);
+        };
+        const getting = model === this.carModel ? null : this.beforeShow(model, carId);
+        if (getting) void getting.catch(() => undefined).then(show);
+        else show();
     }
 
     // switch to the weak gpu car materials: models already prepared are
@@ -644,7 +725,7 @@ export default class RaceVehicle {
     useCheapMaterials() {
         if (this.cheapMaterials) return;
         this.cheapMaterials = true;
-        this.cachedModels.clear();
+        [...this.cachedModels.keys()].forEach((id) => this.dropModel(id));
         if (this.currentCarId && this.carModel)
             this.setModel(this.currentCarId);
     }
@@ -653,7 +734,8 @@ export default class RaceVehicle {
     useFullMaterials() {
         if (!this.cheapMaterials) return;
         this.cheapMaterials = false;
-        this.cachedModels.clear();
+        [...this.cachedModels.keys()].forEach((id) => this.dropModel(id));
+        this.closeCar = null;
         if (this.currentCarId && this.carModel)
             this.setModel(this.currentCarId);
     }
@@ -693,8 +775,9 @@ export default class RaceVehicle {
         loadPromise
             .then((loadedModel) => {
                 // a full model finishing after the switch to lite isn't kept
-                if (cheap === this.cheapMaterials)
-                    this.cachedModels.set(carId, loadedModel);
+                if (cheap !== this.cheapMaterials) return;
+                this.cachedModels.set(carId, loadedModel);
+                this.trimModels();
             })
             .catch((error) => {
                 console.warn(
@@ -711,11 +794,52 @@ export default class RaceVehicle {
             .catch(() => null);
     }
 
+    // the driven car as a weak gpu shows it up close: in full, or the lighter
+    // close version of the heaviest ones. only one is kept
+    loadCloseModel(carId: string): Promise<THREE.Group | null> {
+        if (this.closeCar?.carId === carId) return this.closeCar.loading;
+        const option = carOptionsById[carId];
+        if (!option) return Promise.resolve(null);
+
+        const last = this.closeCar?.model;
+        if (last && last !== this.carModel) freeModel(last);
+        const preloaded = !option.closeModel && this.resources.items.gltfModel[option.resourceName];
+        const loading = new Promise<GLTF>((resolve, reject) => {
+            if (preloaded) {
+                resolve(preloaded);
+                return;
+            }
+            const ending = option.closeModel ? '.close.glb' : '.glb';
+            this.resources.loadModel(option.modelPath.replace(/\.glb$/, ending), resolve, reject);
+        })
+            .then((gltf) => {
+                // another car was picked, or quality, while it loaded
+                if (this.closeCar !== car) return null;
+                car.model = this.prepareModel(gltf.scene.clone(true), carId, car.sky);
+                car.model.userData.raceLite = true;
+                car.model.userData.raceClose = true;
+                addCabinLight(car.model);
+                return car.model;
+            })
+            .catch((error) => {
+                console.warn(`[RaceVehicle] Failed to load the close model for ${carId}`, error);
+                if (this.closeCar === car) this.closeCar = null;
+                return null;
+            });
+        const car: CloseCar = { carId, model: null, loading, sky: createCheapCube() };
+        this.closeCar = car;
+        return loading;
+    }
+
     getPreparedModel(carId: string) {
         const cached = this.cachedModels.get(carId);
-        if (cached) return cached;
-        // the preloaded model is the full detail one
-        if (this.cheapMaterials) return null;
+        if (cached) {
+            // the newest at the end (trimModels)
+            this.cachedModels.delete(carId);
+            this.cachedModels.set(carId, cached);
+            return cached;
+        }
+        // the parsed file is the full detail one
 
         const option = carOptionsById[carId];
         if (!option) return null;
@@ -725,10 +849,42 @@ export default class RaceVehicle {
 
         const prepared = this.prepareModel(gltf.scene.clone(true), carId);
         this.cachedModels.set(carId, prepared);
+        this.trimModels();
         return prepared;
     }
 
-    prepareModel(model: THREE.Group, carId: string) {
+    // the cars used last stay ready, the others leave memory: a car is up to
+    // 100 MB, and trying them all in the garage kept every one
+    trimModels() {
+        const pinned = new Set([this.currentCarId, this.look.wheels, ...this.carsInUse()]);
+        const spare = [...this.cachedModels.keys()].filter((id) => !pinned.has(id));
+        const extra = Math.max(0, this.cachedModels.size - MAX_CACHED_CARS);
+        // the last one in is about to be used
+        spare.slice(0, -1).slice(0, extra).forEach((id) => {
+            this.dropModel(id);
+            const room = this.application.world?.car?.model;
+            if (room?.userData.roomCarId === id) return;
+            const keep = [...this.cachedModels.values()];
+            if (this.carModel) keep.push(this.carModel);
+            this.resources.freeGltf(carOptionsById[id].resourceName, keep);
+        });
+    }
+
+    dropModel(carId: string) {
+        const model = this.cachedModels.get(carId);
+        this.cachedModels.delete(carId);
+        // one still on screen goes when the next car takes its place
+        if (!model || model === this.carModel) return;
+        const keep = [...this.cachedModels.values()];
+        [this.carModel, this.closeCar?.model, this.application.world?.car?.model].forEach(
+            (other) => {
+                if (other) keep.push(other);
+            }
+        );
+        freeModel(model, keep);
+    }
+
+    prepareModel(model: THREE.Group, carId: string, sky = getCheapSkyCube()) {
         this.preparingCarId = carId;
         model.userData.raceModelRoot = true;
         this.cloneMaterials(model);
@@ -814,20 +970,38 @@ export default class RaceVehicle {
                 shiftedSize.x * shiftedSize.x + shiftedSize.z * shiftedSize.z
             ) * 0.42
         );
+        const lamps = collectLamps(
+            model,
+            carId,
+            -rideHeight + (option?.race.groundOffsetMeters || 0)
+        );
 
         const steering = prepareCockpit(model, carId, shiftedSize.z, rideHeight);
+        cutUpholstery(model, carId);
+        const outside = groupOutside(model, carId);
         let cabin: THREE.Group | null = null;
         if (this.cheapMaterials) {
             cabin = groupCabin(model);
             this.dropHiddenParts(model);
-            const envMap = getCheapSkyCube();
             model.traverse((child) => {
                 const mesh = child as THREE.Mesh;
                 if (!mesh.isMesh || Array.isArray(mesh.material)) return;
-                mesh.material = toCheapCarMaterial(mesh.material, envMap);
+                const cheap = toCheapCarMaterial(mesh.material, sky);
+                if (cheap instanceof THREE.MeshPhongMaterial) {
+                    if (option?.raceFinish?.metal?.includes(cheap.name)) polish(cheap);
+                    else if (
+                        upholsteryOf(carId, cheap.name, mesh.name) ||
+                        option?.raceFinish?.matte?.includes(cheap.name)
+                    )
+                        matte(cheap);
+                }
+                mesh.material = cheap;
             });
         }
-        this.mergeStaticMeshes(model, wheelRig, [steering, cabin]);
+        this.mergeStaticMeshes(model, wheelRig, [steering, cabin, outside]);
+        this.cluster.addTo(model, carId, steering);
+        if (lamps.meshes.length) model.add(...lamps.meshes);
+        model.userData.raceLamps = lamps.anchors;
 
         // soft darkening right under the car, the sun shadow alone reads as
         // floating at the contact patches
@@ -2682,222 +2856,83 @@ export default class RaceVehicle {
             .slice(0, 2);
     }
 
+    // each wheel's own axes: it steers about the car's up, and rolls about its
+    // axle so that its top moves toward the front of the car. positive angles
+    // are a left turn and rolling forward on every car, whichever way its
+    // model's wheels are named, turned or mirrored
     configureWheelSpinAxes(wheels: WheelRig[], model?: THREE.Object3D) {
         if (!wheels.length) return;
-        const spinDirectionMultiplier =
-            this.currentTuning.wheelSpinDirectionMultiplier === -1 ? -1 : 1;
 
-        const modelObject = model || this.carModel;
         const modelQuaternion = this.tmpQuatA.identity();
-        if (modelObject) {
-            modelObject.getWorldQuaternion(modelQuaternion);
-        }
+        (model || this.carModel)?.getWorldQuaternion(modelQuaternion);
 
-        const xValues = wheels.map((wheel) => wheel.localCenter.x);
-        const zValues = wheels.map((wheel) => wheel.localCenter.z);
-        const xRange = Math.max(...xValues) - Math.min(...xValues);
-        const zRange = Math.max(...zValues) - Math.min(...zValues);
-        const longitudinalUsesZ = zRange >= xRange;
-        let leftWheels = wheels.filter((wheel) => wheel.left);
-        let rightWheels = wheels.filter((wheel) => !wheel.left);
-        let frontWheels = wheels.filter((wheel) => wheel.front);
-        let rearWheels = wheels.filter((wheel) => wheel.rear);
-
-        // Fallback when wheel corner flags are missing or invalid.
-        if (
-            leftWheels.length === 0 ||
-            rightWheels.length === 0 ||
-            frontWheels.length === 0 ||
-            rearWheels.length === 0
-        ) {
-            const lateralValues = wheels.map((wheel) =>
-                longitudinalUsesZ ? wheel.localCenter.x : wheel.localCenter.z
+        const average = (front: boolean, axis: 'x' | 'z') => {
+            const axle = wheels.filter((wheel) => wheel.front === front);
+            return (
+                axle.reduce((sum, wheel) => sum + wheel.localCenter[axis], 0) /
+                Math.max(1, axle.length)
             );
-            const longitudinalValues = wheels.map((wheel) =>
-                longitudinalUsesZ ? wheel.localCenter.z : wheel.localCenter.x
-            );
-            const lateralMedian = this.getMedian(lateralValues);
-            const longitudinalMedian = this.getMedian(longitudinalValues);
-
-            wheels.forEach((wheel) => {
-                const lateral = longitudinalUsesZ
-                    ? wheel.localCenter.x
-                    : wheel.localCenter.z;
-                const longitudinal = longitudinalUsesZ
-                    ? wheel.localCenter.z
-                    : wheel.localCenter.x;
-                wheel.left = lateral <= lateralMedian;
-                wheel.front = longitudinal >= longitudinalMedian;
-                wheel.rear = !wheel.front;
-            });
-            leftWheels = wheels.filter((wheel) => wheel.left);
-            rightWheels = wheels.filter((wheel) => !wheel.left);
-            frontWheels = wheels.filter((wheel) => wheel.front);
-            rearWheels = wheels.filter((wheel) => wheel.rear);
-        }
-
-        const modelRightWorld = this.tmpVectorC
-            .set(1, 0, 0)
-            .applyQuaternion(modelQuaternion)
-            .normalize();
-        const modelForwardWorld = this.tmpVectorD
-            .set(0, 0, 1)
-            .applyQuaternion(modelQuaternion)
-            .normalize();
-
-        const averageLocalAxis = (subset: WheelRig[], axis: 'x' | 'z') => {
-            if (!subset.length) return 0;
-            const sum = subset.reduce((acc, wheel) => {
-                return acc + (axis === 'x' ? wheel.localCenter.x : wheel.localCenter.z);
-            }, 0);
-            return sum / subset.length;
         };
-
-        if (leftWheels.length && rightWheels.length) {
-            const lateralDeltaX =
-                averageLocalAxis(rightWheels, 'x') -
-                averageLocalAxis(leftWheels, 'x');
-            const lateralDeltaZ =
-                averageLocalAxis(rightWheels, 'z') -
-                averageLocalAxis(leftWheels, 'z');
-            const lateralUsesX =
-                Math.abs(lateralDeltaX) >= Math.abs(lateralDeltaZ);
-            const lateralDelta = lateralUsesX ? lateralDeltaX : lateralDeltaZ;
-            if (Math.abs(lateralDelta) > 1e-6) {
-                const sign = lateralDelta >= 0 ? 1 : -1;
-                this.tmpVectorA.set(
-                    lateralUsesX ? sign : 0,
-                    0,
-                    lateralUsesX ? 0 : sign
-                );
-                modelRightWorld
-                    .copy(this.tmpVectorA)
-                    .applyQuaternion(modelQuaternion)
-                    .normalize();
-            }
+        const alongX = average(true, 'x') - average(false, 'x');
+        const alongZ = average(true, 'z') - average(false, 'z');
+        const forward = this.tmpVectorA;
+        if (Math.abs(alongX) > Math.abs(alongZ)) {
+            forward.set(Math.sign(alongX), 0, 0);
+        } else {
+            forward.set(0, 0, alongZ < 0 ? -1 : 1);
         }
-
-        if (frontWheels.length && rearWheels.length) {
-            const longitudinalDeltaX =
-                averageLocalAxis(frontWheels, 'x') -
-                averageLocalAxis(rearWheels, 'x');
-            const longitudinalDeltaZ =
-                averageLocalAxis(frontWheels, 'z') -
-                averageLocalAxis(rearWheels, 'z');
-            const longitudinalUsesX =
-                Math.abs(longitudinalDeltaX) >= Math.abs(longitudinalDeltaZ);
-            const longitudinalDelta = longitudinalUsesX
-                ? longitudinalDeltaX
-                : longitudinalDeltaZ;
-            if (Math.abs(longitudinalDelta) > 1e-6) {
-                const sign = longitudinalDelta >= 0 ? 1 : -1;
-                this.tmpVectorB.set(
-                    longitudinalUsesX ? sign : 0,
-                    0,
-                    longitudinalUsesX ? 0 : sign
-                );
-                modelForwardWorld
-                    .copy(this.tmpVectorB)
-                    .applyQuaternion(modelQuaternion)
-                    .normalize();
-            }
-        }
-
-        if (Math.abs(modelRightWorld.dot(modelForwardWorld)) > 0.96) {
-            modelRightWorld.set(1, 0, 0).applyQuaternion(modelQuaternion).normalize();
-            modelForwardWorld
-                .set(0, 0, 1)
-                .applyQuaternion(modelQuaternion)
-                .normalize();
-        }
-
-        const modelDownWorld = this.tmpVectorA
-            .crossVectors(modelRightWorld, modelForwardWorld)
-            .normalize();
-        if (modelDownWorld.lengthSq() <= 1e-8) {
-            modelDownWorld.set(0, -1, 0).applyQuaternion(modelQuaternion).normalize();
-        }
-        const modelUpWorld = this.tmpVectorB.copy(modelDownWorld).multiplyScalar(-1);
-
-        const axisCandidates = [
-            new THREE.Vector3(1, 0, 0),
-            new THREE.Vector3(0, 1, 0),
-            new THREE.Vector3(0, 0, 1),
-        ];
-        const worldAxis = new THREE.Vector3();
-        const bestWorldAxis = new THREE.Vector3();
-        const contactVelocity = new THREE.Vector3();
+        // the car's left side
+        const left = this.tmpVectorC
+            .crossVectors(UP_AXIS, forward)
+            .applyQuaternion(modelQuaternion);
+        const up = this.tmpVectorB.copy(UP_AXIS).applyQuaternion(modelQuaternion);
 
         wheels.forEach((wheel) => {
-            if (!wheel.spinAxis) {
-                wheel.spinAxis = new THREE.Vector3(1, 0, 0);
+            wheel.object.updateWorldMatrix(true, false);
+            if (wheel.object.parent) {
+                this.turnAxisToLocal(wheel.object.parent, up, wheel.steerAxis);
             }
-            if (!wheel.steerAxis) {
-                wheel.steerAxis = new THREE.Vector3(0, 1, 0);
-            }
-            let bestAxis = axisCandidates[0];
-            let bestScore = -Infinity;
-
-            wheel.object.getWorldQuaternion(this.tmpQuatB);
-            axisCandidates.forEach((axis) => {
-                worldAxis.copy(axis).applyQuaternion(this.tmpQuatB).normalize();
-                const lateralAlignment = Math.abs(worldAxis.dot(modelRightWorld));
-                contactVelocity
-                    .crossVectors(worldAxis, modelDownWorld)
-                    .normalize();
-                const forwardAlignment =
-                    contactVelocity.lengthSq() > 1e-8
-                        ? Math.abs(contactVelocity.dot(modelForwardWorld))
-                        : 0;
-                const score = forwardAlignment * 0.82 + lateralAlignment * 0.18;
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestAxis = axis;
-                    bestWorldAxis.copy(worldAxis);
-                }
-            });
-
-            wheel.spinAxis.copy(bestAxis).normalize();
-            this.setObjectParentLocalDirection(
-                wheel.object,
-                modelUpWorld,
-                wheel.steerAxis
-            );
-            let spinSign = wheel.left ? 1 : -1;
-
-            if (bestScore > 0.2) {
-                contactVelocity
-                    .crossVectors(bestWorldAxis, modelDownWorld)
-                    .normalize();
-                if (contactVelocity.lengthSq() > 1e-8) {
-                    spinSign =
-                        contactVelocity.dot(modelForwardWorld) <= 0 ? 1 : -1;
-                }
-            }
-
-            wheel.spinSign = spinSign * spinDirectionMultiplier;
+            // the wheel's axle is whichever of its axes points across the car
+            const axle = this.turnAxisToLocal(wheel.object, left, this.tmpVectorD);
+            const x = Math.abs(axle.x);
+            const y = Math.abs(axle.y);
+            const z = Math.abs(axle.z);
+            const along = x >= y && x >= z ? 'x' : y >= z ? 'y' : 'z';
+            wheel.spinAxis.set(0, 0, 0)[along] = 1;
+            wheel.spinSign = axle[along] < 0 ? -1 : 1;
         });
     }
 
-    setObjectParentLocalDirection(
-        object: THREE.Object3D,
-        worldDirection: THREE.Vector3,
+    // the axis, in a node's own frame, of a turn about a world axis. a
+    // mirrored node (one side of a car is often the other side flipped) turns
+    // the opposite way round, so its axis is reversed
+    turnAxisToLocal(
+        node: THREE.Object3D,
+        worldAxis: THREE.Vector3,
         target: THREE.Vector3
     ) {
-        target.copy(worldDirection).normalize();
-        const parent = object.parent;
-        if (!parent || target.lengthSq() <= 1e-8) {
-            target.set(0, 1, 0);
-            return target;
-        }
+        const matrix = node.matrixWorld;
+        const column = this.tmpVectorG;
+        const x = column.setFromMatrixColumn(matrix, 0).normalize().dot(worldAxis);
+        const y = column.setFromMatrixColumn(matrix, 1).normalize().dot(worldAxis);
+        const z = column.setFromMatrixColumn(matrix, 2).normalize().dot(worldAxis);
+        return target
+            .set(x, y, z)
+            .multiplyScalar(matrix.determinant() < 0 ? -1 : 1)
+            .normalize();
+    }
 
-        parent.getWorldQuaternion(this.tmpQuatB);
-        target.applyQuaternion(this.tmpQuatB.invert()).normalize();
-        if (target.lengthSq() <= 1e-8) {
-            target.set(0, 1, 0);
-        }
-        return target;
+    // and the other way
+    turnAxisToWorld(
+        node: THREE.Object3D,
+        localAxis: THREE.Vector3,
+        target: THREE.Vector3
+    ) {
+        const matrix = node.matrixWorld;
+        return target
+            .copy(localAxis)
+            .transformDirection(matrix)
+            .multiplyScalar(matrix.determinant() < 0 ? -1 : 1);
     }
 
     getDetectedWheelRadius(wheels: WheelRig[]) {
@@ -3059,7 +3094,14 @@ export default class RaceVehicle {
             wheel.linkedVisuals.length = 0;
         });
         const roots = new Set<THREE.Object3D>();
-        this.groupHubParts(model, wheelRig).forEach((hub) => roots.add(hub));
+        const hubParts: string[] = [];
+        this.groupHubParts(model, wheelRig).forEach((hub) => {
+            roots.add(hub);
+            hub.traverse((child) => {
+                if ((child as THREE.Mesh).isMesh && child.name) hubParts.push(child.name);
+            });
+        });
+        model.userData.raceHubParts = hubParts;
         wheelRig.forEach((wheel) => {
             roots.add(wheel.object);
             const names: string[] = [];
@@ -3228,9 +3270,6 @@ export default class RaceVehicle {
                 wheel.hub = {
                     object: hub,
                     center: wheel.spinCenter.clone().applyMatrix4(toModel),
-                    axis: (wheel.steerAxis || new THREE.Vector3(0, 1, 0))
-                        .clone()
-                        .transformDirection(toModel),
                 };
                 steerHubs.push(hub);
             }
@@ -3279,6 +3318,12 @@ export default class RaceVehicle {
         };
         candidates.forEach((mesh) => {
             if (Array.isArray(mesh.material)) return;
+            const materialName = mesh.material.name || '';
+            const partLabel = `${mesh.name || ''} ${materialName}`;
+            const explicitBrakeOrWheel =
+                FIXED_BRAKE_PART_HINT_REGEX.test(partLabel) ||
+                /susp_hub|susp_alever|call?ip|wheel|rim|tyre|tire/i.test(partLabel);
+            if (!explicitBrakeOrWheel && NON_HUB_PART_REGEX.test(partLabel)) return;
             if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
             box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
             box.getCenter(center);
@@ -3296,7 +3341,6 @@ export default class RaceVehicle {
                 home(index, mesh).attach(mesh);
                 return;
             }
-            const materialName = mesh.material.name || '';
             const round = own.findIndex((_, i) =>
                 isWheelPart(i, materialName, box)
             );
@@ -3306,7 +3350,7 @@ export default class RaceVehicle {
             }
             // one tyre or brake mesh for the whole car (the crown's): the
             // triangles in each wheel's space go with that wheel
-            if (!HUB_PART_REGEX.test(mesh.material.name || '')) return;
+            if (!HUB_PART_REGEX.test(materialName)) return;
             if (!boxes.some((wheelBox) => wheelBox && wheelBox.intersectsBox(box))) return;
             this.splitByWheel(mesh, boxes).forEach((piece, i) => {
                 if (piece) home(i, piece).attach(piece);
@@ -3518,27 +3562,30 @@ export default class RaceVehicle {
             // them would scramble that order
             if (mesh.material.transparent) return;
             // plain parts group by how shiny they are, so tires stay matte.
-            // paint and calipers keep their own material for the garage, and
-            // wheels (rims) never go plain
+            // paint, calipers and upholstery keep their own material for the
+            // garage, and wheels (rims) never go plain
             const phong = mesh.material as THREE.MeshPhongMaterial;
-            const garage = isGarageMaterial(this.preparingCarId, mesh.material.name || '');
+            const cabin =
+                !mesh.userData.cabinStock &&
+                Boolean(upholsteryOf(this.preparingCarId, mesh.material.name || '', mesh.name));
+            const garage = cabin || isGarageMaterial(this.preparingCarId, mesh.material.name || '');
             const look =
                 !garage && root.userData.raceModelRoot && this.isPlainCheap(mesh.material)
                     ? `plain:${phong.side}:${Math.round(phong.reflectivity * 10)}:${Math.round(phong.shininess / 30)}`
-                    : this.materialSignature(mesh.material) + (garage ? `|${mesh.material.name}` : '');
+                    : this.materialSignature(mesh.material) +
+                      (garage ? `|${mesh.material.name}` : '') +
+                      // the same material can be on the body too
+                      (cabin ? '|cabin' : '');
             const key = `${look}|${mesh.castShadow}|${mesh.renderOrder}`;
             const list = groups.get(key);
             if (list) list.push(mesh);
             else groups.set(key, [mesh]);
         });
         const matrix = new THREE.Matrix4();
-        groups.forEach((meshes) => {
+        groups.forEach((meshes, key) => {
             if (meshes.length < 2) return;
             const indexed = meshes.every((mesh) => mesh.geometry.index);
-            const plain =
-                Boolean(root.userData.raceModelRoot) &&
-                !isGarageMaterial(this.preparingCarId, (meshes[0].material as THREE.Material).name || '') &&
-                this.isPlainCheap(meshes[0].material as THREE.Material);
+            const plain = key.startsWith('plain:');
             const needed = plain
                 ? { position: 3, normal: 3, color: 3 }
                 : this.attributesFor(meshes[0].material as THREE.Material);
@@ -3568,6 +3615,8 @@ export default class RaceVehicle {
             mesh.castShadow = first.castShadow;
             mesh.receiveShadow = first.receiveShadow;
             mesh.renderOrder = first.renderOrder;
+            // it can take its name from a part the garage recolours
+            if (meshes.some((original) => original.userData.cabinStock)) mesh.userData.cabinStock = true;
             root.add(mesh);
             meshes.forEach((original) => original.removeFromParent());
         });
@@ -3595,19 +3644,33 @@ export default class RaceVehicle {
         applyCarFinish(model, carOptionsById[carId]);
         // a mirror sharp clearcoat turns the sun into a white blowout across
         // the roof. a slightly softer coat still reads as fresh paint
+        const finish = carOptionsById[carId]?.raceFinish;
+        const coat = finish?.coatRoughness ?? 0.22;
+        const base = finish?.coatRoughness ?? 0.26;
         model.traverse((child) => {
             if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) return;
             const material = child.material;
             if (material instanceof THREE.MeshPhysicalMaterial && material.clearcoat > 0) {
-                material.clearcoatRoughness = Math.max(material.clearcoatRoughness, 0.22);
-                material.roughness = Math.max(material.roughness, 0.26);
+                material.clearcoatRoughness = Math.max(material.clearcoatRoughness, coat);
+                material.roughness = Math.max(material.roughness, base);
             }
             if (material instanceof THREE.MeshStandardMaterial) {
-                material.envMapIntensity = RACE_ENV_INTENSITY;
+                const share = finish?.reflect?.[material.name] ?? 1;
+                material.envMapIntensity = RACE_ENV_INTENSITY * share;
+                // three only listens to a material's own intensity when the
+                // map is its own too
+                if (share !== 1) {
+                    material.onBeforeRender = (_renderer, scene) => {
+                        material.envMap = scene.environment;
+                        material.envMapIntensity = scene.environmentIntensity * share;
+                    };
+                }
+                if (finish?.metal?.includes(material.name)) polish(material);
                 // lights and badges are tuned for the unlit room, through
                 // the race bloom they flare into a white haze over the body
                 if (material.emissive && material.emissive.getHex() !== 0) {
-                    material.emissiveIntensity = Math.min(material.emissiveIntensity, RACE_EMISSIVE_MAX);
+                    const most = finish?.glow?.[material.name] ?? RACE_EMISSIVE_MAX;
+                    material.emissiveIntensity = Math.min(material.emissiveIntensity, most);
                 }
             }
         });
@@ -3780,32 +3843,65 @@ export default class RaceVehicle {
 
     swapModel(model: THREE.Group) {
         const holder = this.modelHolder || this.carPivot;
-        if (this.carModel && this.carModel !== model) {
-            this.carModel.removeFromParent();
-        }
+        const last = this.carModel;
         this.carModel = model;
+        if (last && last !== model) {
+            last.removeFromParent();
+            const keep = [...this.cachedModels.values(), model];
+            if (this.closeCar?.model) keep.push(this.closeCar.model);
+            const room = this.application.world?.car?.model;
+            if (room) keep.push(room);
+            if (!keep.includes(last)) freeModel(last, keep);
+        }
         holder.add(model);
         this.applyModelMetadata(model);
         this.steeringSpin = model.getObjectByName(STEERING_SPIN) || null;
         this.applyCockpitView();
+        this.lights?.fit(model);
+        // ready for when the driver's seat or the garage opens
+        if (this.cheapMaterials) void this.loadCloseModel(this.currentCarId);
     }
 
     // from the driver's seat a weak gpu's cabin shows, and tinted glass is no
     // darker than a driver sees through it (the tint is a look from outside)
     setCockpitView(on: boolean) {
         if (on === this.cockpitView) return;
+        const closeUp = this.seenCloseUp();
         this.cockpitView = on;
         this.applyCockpitView();
+        if (closeUp !== this.seenCloseUp()) this.showModel(this.currentCarId);
+    }
+
+    // the garage's stand takes the car, or null puts it back on its pivot
+    setModelHolder(holder: THREE.Object3D | null) {
+        this.modelHolder = holder;
+        if (!this.carModel) return;
+        (holder || this.carPivot).add(this.carModel);
+        this.updateCarShadow();
+        if (this.cheapMaterials) this.showModel(this.currentCarId);
     }
 
     applyCockpitView() {
         const model = this.carModel;
         if (!model) return;
         const cabin = model.getObjectByName(CABIN);
-        if (cabin) cabin.visible = this.cockpitView;
+        if (cabin) cabin.visible = this.cockpitView || this.seenCloseUp();
+        const outside = model.getObjectByName(OUTSIDE);
+        if (outside) outside.visible = !this.cockpitView;
+        const cluster = model.getObjectByName(CLUSTER);
+        if (cluster) cluster.visible = this.cockpitView;
+        if (this.cockpitView) {
+            const { redlineRpm, tachMaxRpm } = this.currentTuning;
+            this.cluster.fit(this.currentCarId, redlineRpm, tachMaxRpm || redlineRpm + 500);
+        }
+        this.updateCluster();
+        // the close model is only drawn from the seat and in the garage
+        if (model === this.closeCar?.model)
+            showCheapCube(this.closeCar.sky, this.cockpitView ? 'cabin' : 'garage');
         model.traverse((child) => {
             const material = (child as THREE.Mesh).material;
             if (!material || Array.isArray(material)) return;
+            setCabinLight(material, this.cockpitView);
             const tinted = material.userData.tintOpacity as number | undefined;
             if (tinted === undefined) return;
             const clear = COCKPIT_GLASS_OPACITY[material.userData.tintZone as GlassZone] ?? tinted;
@@ -3821,6 +3917,11 @@ export default class RaceVehicle {
         target.fromArray(eye);
         target.y += rideOffsetMeters(this.look);
         return target;
+    }
+
+    // how far down the road the driver looks, in radians
+    getCockpitPitch() {
+        return Number(this.carModel?.userData.raceCockpitPitch ?? COCKPIT_PITCH);
     }
 
     applyModelMetadata(model: THREE.Group) {
@@ -3887,19 +3988,55 @@ export default class RaceVehicle {
 
     // rims from another car need that car's model, which may still be loading
     applyLookTo(model: THREE.Object3D, carId: string, look: CarLook) {
-        if (look.wheels === 'stock' || look.wheels === carId) {
-            applyCarLook(model, carId, { ...look, wheels: 'stock' });
-            return;
-        }
-        const donor = this.getPreparedModel(look.wheels);
-        if (donor) {
-            applyCarLook(model, carId, look, { donor });
-            return;
-        }
-        applyCarLook(model, carId, { ...look, wheels: 'stock' });
-        void this.ensurePreparedModel(look.wheels).then((loaded) => {
-            if (loaded) applyCarLook(model, carId, look, { donor: loaded });
+        const donor =
+            look.wheels === 'stock' || look.wheels === carId
+                ? null
+                : this.getPreparedModel(look.wheels);
+        const wear = (rims: THREE.Object3D | null, currentLook: CarLook) => {
+            applyCarLook(
+                model,
+                carId,
+                rims ? currentLook : { ...currentLook, wheels: 'stock' },
+                { donor: rims }
+            );
+            if (model === this.carModel) this.updateCarShadow();
+        };
+        wear(donor, look);
+        if (donor || look.wheels === 'stock' || look.wheels === carId) return;
+        const requestedWheels = look.wheels;
+        void this.ensurePreparedModel(requestedWheels).then((loaded) => {
+            if (!loaded) return;
+            if (model === this.carModel) {
+                if (
+                    this.currentCarId !== carId ||
+                    this.look.wheels !== requestedWheels
+                ) {
+                    return;
+                }
+                wear(loaded, this.look);
+                return;
+            }
+            wear(loaded, look);
         });
+    }
+
+    // the body's stand in for the sun's shadow, made again after any change to
+    // the car's parts. not while the garage has the car: a slider there changes
+    // it on every step, and the garage's light takes the car itself
+    updateCarShadow() {
+        const model = this.carModel;
+        if (!model || model.parent !== this.carPivot) return;
+        const moving = new Set<THREE.Object3D>();
+        ((model.userData.raceWheelRig || []) as WheelRig[]).forEach((wheel) => {
+            moving.add(wheel.object);
+            if (wheel.hub) moving.add(wheel.hub.object);
+            wheel.linkedVisuals.forEach((linked) => moving.add(linked.object));
+        });
+        [STEERING_SPIN, CABIN].forEach((name) => {
+            const part = model.getObjectByName(name);
+            if (part) moving.add(part);
+        });
+        this.carShadow.build(model, moving);
     }
 
     // wheelbase and track from the wheel rig, in the pivot frame (meters)
@@ -4115,13 +4252,7 @@ export default class RaceVehicle {
 
         const hit = this.raycastGroundAt(this.position.x, this.position.z);
         if (hit) {
-            const hitNormal = this.tmpVectorC
-                .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-                .transformDirection(hit.object.matrixWorld)
-                .normalize();
-            if (hitNormal.y < 0) {
-                hitNormal.multiplyScalar(-1);
-            }
+            const hitNormal = this.tmpVectorC.copy(hit.normal);
             if (!force && hitNormal.y < 0.8) {
                 return;
             }
@@ -4206,13 +4337,7 @@ export default class RaceVehicle {
             return false;
         }
 
-        const hitNormal = this.tmpVectorC
-            .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (hitNormal.y < 0) {
-            hitNormal.multiplyScalar(-1);
-        }
+        const hitNormal = this.tmpVectorC.copy(hit.normal);
         if (!this.isValidRecoveryNormal(hitNormal)) {
             return false;
         }
@@ -4290,7 +4415,7 @@ export default class RaceVehicle {
         this.fallAnchorSpeedMps = this.speedMps;
     }
 
-    raycastGroundAt(x: number, z: number) {
+    raycastGroundAt(x: number, z: number, hit = createGroundHit()) {
         const probeStartY =
             Math.max(
                 this.position.y,
@@ -4299,13 +4424,7 @@ export default class RaceVehicle {
             ) +
             RAYCAST_HEIGHT +
             900;
-        this.tmpVectorA.set(x, probeStartY, z);
-        this.tmpVectorB.set(0, -1, 0);
-        this.raycaster.layers.set(this.track.getColliderLayer());
-        this.raycaster.set(this.tmpVectorA, this.tmpVectorB);
-        this.raycaster.far = RAYCAST_DISTANCE + 2000;
-        const hit = this.raycaster.intersectObject(this.colliderMesh, true)[0];
-        return hit || null;
+        return groundGridOf(this.colliderMesh).cast(x, probeStartY, z, RAYCAST_DISTANCE + 2000, hit);
     }
 
     tryRestoreFromFallAnchor() {
@@ -4320,13 +4439,7 @@ export default class RaceVehicle {
             return false;
         }
 
-        const hitNormal = this.tmpVectorC
-            .copy(hit.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (hitNormal.y < 0) {
-            hitNormal.multiplyScalar(-1);
-        }
+        const hitNormal = this.tmpVectorC.copy(hit.normal);
         if (!this.isValidRecoveryNormal(hitNormal)) {
             this.fallRecoveryFailures++;
             return false;
@@ -4542,6 +4655,7 @@ export default class RaceVehicle {
         this.syncDrivetrain();
         this.updateWheelVisuals(dt, controls.throttle);
         this.turnSteeringWheel();
+        this.updateCluster();
         this.updateDriftSmoke(dt);
         this.input.rumble(this.getDriftIntensity(), this.impact);
     }
@@ -4900,16 +5014,22 @@ export default class RaceVehicle {
         ];
     }
 
-    getHitWorldNormal(hit: any, target: THREE.Vector3) {
-        target
-            .copy(hit?.face?.normal || this.tmpVectorD.set(0, 1, 0))
-            .transformDirection(hit.object.matrixWorld)
-            .normalize();
-        if (target.y < 0) {
-            target.multiplyScalar(-1);
+    // the middle of the wheels' ground on one side of the car, null for none
+    averageGround(
+        contacts: GroundContact[],
+        axis: 'offsetX' | 'offsetZ',
+        side: number,
+        past: number,
+        target: THREE.Vector3
+    ) {
+        let count = 0;
+        target.set(0, 0, 0);
+        for (const contact of contacts) {
+            if (contact[axis] * side <= past) continue;
+            target.add(contact.hit.point);
+            count++;
         }
-        this.clampNormalMinY(target, MIN_SURFACE_NORMAL_Y);
-        return target;
+        return count ? target.divideScalar(count) : null;
     }
 
     sampleGroundContacts() {
@@ -4929,51 +5049,26 @@ export default class RaceVehicle {
         }
         side.normalize();
 
-        const contacts: GroundContact[] = [];
-        const offsets = this.getGroundProbeOffsets();
-        this.suspensionCompression = [0, 0, 0, 0];
-
-        offsets.forEach((offset, index) => {
+        // one per wheel that has road under it, reused every step
+        const contacts = this.groundContacts;
+        contacts.length = 0;
+        this.suspensionCompression.fill(0);
+        this.getGroundProbeOffsets().forEach((offset, index) => {
             const x = this.position.x + side.x * offset.x + heading.x * offset.z;
             const z = this.position.z + side.z * offset.x + heading.z * offset.z;
-            const hit = this.raycastGroundAt(x, z);
-            if (!hit) return;
-            const targetY = hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
-            const compression = THREE.MathUtils.clamp(
+            const contact = this.groundContactPool[index];
+            if (!this.raycastGroundAt(x, z, contact.hit)) return;
+            const targetY = contact.hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
+            this.suspensionCompression[index] = THREE.MathUtils.clamp(
                 (targetY + SUSPENSION_TRAVEL_METERS - this.position.y) /
                     SUSPENSION_TRAVEL_METERS,
                 0,
                 1
             );
-            this.suspensionCompression[index] = compression;
-            contacts.push({
-                hit,
-                offsetX: offset.x,
-                offsetZ: offset.z,
-                compression,
-            });
+            contact.offsetX = offset.x;
+            contact.offsetZ = offset.z;
+            contacts.push(contact);
         });
-
-        const lookahead = THREE.MathUtils.clamp(
-            Math.abs(this.speedMps) * 0.045,
-            HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MIN,
-            HIGH_SPEED_PREDICTIVE_LOOKAHEAD_MAX
-        );
-        if (Math.abs(this.speedMps) > 18) {
-            const predictedHit = this.raycastGroundAt(
-                this.position.x + heading.x * lookahead,
-                this.position.z + heading.z * lookahead
-            );
-            if (predictedHit) {
-                contacts.push({
-                    hit: predictedHit,
-                    offsetX: 0,
-                    offsetZ: lookahead,
-                    compression: 0,
-                    predictive: true,
-                });
-            }
-        }
 
         return contacts;
     }
@@ -5045,69 +5140,51 @@ export default class RaceVehicle {
         const lift = centerY - this.position.y;
         const points = this.getWheelContactPoints();
         for (const point of points) {
-            const hit = this.raycastGroundAt(point.x, point.z);
+            const hit = this.raycastGroundAt(point.x, point.z, this.groundHit);
             if (hit && point.y + lift <= hit.point.y + 0.01) return true;
         }
         return false;
     }
 
     groundToCollider(deltaSeconds: number) {
-        this.tmpVectorA.copy(this.position).add(new THREE.Vector3(0, RAYCAST_HEIGHT, 0));
-        this.tmpVectorB.set(0, -1, 0);
-
-        this.raycaster.layers.set(this.track.getColliderLayer());
-        this.raycaster.set(this.tmpVectorA, this.tmpVectorB);
-        this.raycaster.far = RAYCAST_DISTANCE;
-
-        const hits = this.raycaster.intersectObject(this.colliderMesh, true);
-        const hit = hits[0];
+        const hit = groundGridOf(this.colliderMesh).cast(
+            this.position.x,
+            this.position.y + RAYCAST_HEIGHT,
+            this.position.z,
+            RAYCAST_DISTANCE,
+            this.centerHit
+        );
         const wasGrounded = this.grounded;
 
         if (hit) {
             const contacts = this.sampleGroundContacts();
-            contacts.push({
-                hit,
-                offsetX: 0,
-                offsetZ: 0,
-                compression: 1,
-            });
-            const physicalContacts = contacts.filter((contact) => !contact.predictive);
             const centerTargetY = hit.point.y + this.rideHeight + WHEEL_PROBE_CLEARANCE_BIAS;
             // the road under each wheel against the plane the car is tilted to:
             // measured straight up, any slope lifted every wheel off the road
             const normal = this.surfaceNormal;
             const normalY = Math.max(normal.y, MIN_SURFACE_NORMAL_Y);
-            const wheelRise = physicalContacts.map((contact) => {
-                const dx = contact.hit.point.x - hit.point.x;
-                const dz = contact.hit.point.z - hit.point.z;
+            let wheelRise = 0;
+            for (const { hit: wheel } of contacts) {
+                const dx = wheel.point.x - hit.point.x;
+                const dz = wheel.point.z - hit.point.z;
                 const planeY = hit.point.y - (normal.x * dx + normal.z * dz) / normalY;
-                return contact.hit.point.y - planeY;
-            });
-            const antiSinkLift = THREE.MathUtils.clamp(
-                Math.max(0, ...wheelRise),
-                0,
-                MAX_WHEEL_ANTI_SINK_LIFT
-            );
+                wheelRise = Math.max(wheelRise, wheel.point.y - planeY);
+            }
+            const antiSinkLift = Math.min(wheelRise, MAX_WHEEL_ANTI_SINK_LIFT);
             const targetGroundY = centerTargetY + antiSinkLift;
             if (!this.followGround(targetGroundY, deltaSeconds, wasGrounded)) {
                 this.wheelContactCount = 0;
-                this.suspensionCompression = [0, 0, 0, 0];
+                this.suspensionCompression.fill(0);
                 return;
             }
-            this.wheelContactCount = physicalContacts.length;
+            // the one under the middle counts too
+            this.wheelContactCount = contacts.length + 1;
 
-            const frontHits: GroundContact[] = [];
-            const rearHits: GroundContact[] = [];
-            const leftHits: GroundContact[] = [];
-            const rightHits: GroundContact[] = [];
-            physicalContacts.forEach((contact) => {
-                if (contact.offsetZ > 0.2) frontHits.push(contact);
-                if (contact.offsetZ < -0.2) rearHits.push(contact);
-                if (contact.offsetX < -0.1) leftHits.push(contact);
-                if (contact.offsetX > 0.1) rightHits.push(contact);
-            });
-            this.getHitWorldNormal(hit, this.tmpVectorC);
-            this.clampNormalMinY(this.tmpVectorC, MIN_SURFACE_NORMAL_Y);
+            this.clampNormalMinY(this.tmpVectorC.copy(hit.normal), MIN_SURFACE_NORMAL_Y);
+            const front = this.averageGround(contacts, 'offsetZ', 1, 0.2, this.frontGround);
+            const rear = this.averageGround(contacts, 'offsetZ', -1, 0.2, this.rearGround);
+            const left = this.averageGround(contacts, 'offsetX', -1, 0.1, this.leftGround);
+            const right = this.averageGround(contacts, 'offsetX', 1, 0.1, this.rightGround);
 
             const normalSpeedFactor = THREE.MathUtils.clamp(
                 Math.abs(this.speedMps) / SURFACE_NORMAL_BLEND_SPEED_MPS,
@@ -5129,27 +5206,15 @@ export default class RaceVehicle {
                   )
                 : 1;
             let hasGroundOrientationTarget = false;
-            if (frontHits.length && rearHits.length) {
-                const frontPoint = new THREE.Vector3();
-                const rearPoint = new THREE.Vector3();
-                frontHits.forEach((contact) => frontPoint.add(contact.hit.point));
-                rearHits.forEach((contact) => rearPoint.add(contact.hit.point));
-                frontPoint.multiplyScalar(1 / frontHits.length);
-                rearPoint.multiplyScalar(1 / rearHits.length);
-                this.tmpVectorG.subVectors(frontPoint, rearPoint);
+            if (front && rear) {
+                this.tmpVectorG.subVectors(front, rear);
                 if (this.tmpVectorG.lengthSq() > 1e-8) {
                     this.tmpVectorG.normalize();
                     if (this.tmpVectorG.dot(this.forward) < 0) {
                         this.tmpVectorG.multiplyScalar(-1);
                     }
-                    const leftPoint = new THREE.Vector3();
-                    const rightPoint = new THREE.Vector3();
-                    leftHits.forEach((contact) => leftPoint.add(contact.hit.point));
-                    rightHits.forEach((contact) => rightPoint.add(contact.hit.point));
-                    if (leftHits.length && rightHits.length) {
-                        leftPoint.multiplyScalar(1 / leftHits.length);
-                        rightPoint.multiplyScalar(1 / rightHits.length);
-                        this.tmpVectorI.subVectors(rightPoint, leftPoint);
+                    if (left && right) {
+                        this.tmpVectorI.subVectors(right, left);
                     } else {
                         this.tmpVectorI.crossVectors(this.tmpVectorC, this.tmpVectorG);
                     }
@@ -5324,14 +5389,13 @@ export default class RaceVehicle {
     updateWheelVisuals(deltaSeconds: number, throttle = 0) {
         if (!this.wheelRig.length) return;
 
-        if (this.currentCarId === BMW_F90_M5_COMPETITION_ID) {
-            this.updateLegacyWheelVisuals(deltaSeconds);
-            return;
-        }
-
         this.advanceWheelSpin(deltaSeconds);
-        const visualSteerAngle =
-            this.getWheelVisualSteerDirectionMultiplier() * this.steerVisualAngle;
+        const steerAngle = this.steerVisualAngle;
+        const up = this.tmpVectorH.set(0, 1, 0);
+        if (this.wheelRig.some((wheel) => wheel.linkedVisuals.length)) {
+            this.carModel?.updateWorldMatrix(true, false);
+            if (this.carModel) up.transformDirection(this.carModel.matrixWorld);
+        }
 
         this.wheelRig.forEach((wheel) => {
             const spinAngle =
@@ -5340,10 +5404,6 @@ export default class RaceVehicle {
             const spinQuaternion = this.tmpQuatB.setFromAxisAngle(
                 wheel.spinAxis,
                 spinAngle
-            );
-            const steerQuaternion = this.tmpQuatA.setFromAxisAngle(
-                wheel.steerAxis || this.tmpVectorD.set(0, 1, 0),
-                visualSteerAngle
             );
 
             wheel.object.position.copy(wheel.basePosition);
@@ -5352,7 +5412,7 @@ export default class RaceVehicle {
                 this.rotateObjectParentAroundCenter(
                     wheel.object,
                     wheel.spinCenter,
-                    steerQuaternion
+                    this.tmpQuatA.setFromAxisAngle(wheel.steerAxis, steerAngle)
                 );
                 if (wheel.hub) {
                     const hub = wheel.hub.object;
@@ -5361,142 +5421,34 @@ export default class RaceVehicle {
                     this.rotateObjectParentAroundCenter(
                         hub,
                         wheel.hub.center,
-                        this.tmpQuatG.setFromAxisAngle(wheel.hub.axis, visualSteerAngle)
+                        this.tmpQuatG.setFromAxisAngle(UP_AXIS, steerAngle)
                     );
                 }
             }
-            const wheelWorldQuaternionBeforeSpin = wheel.object.getWorldQuaternion(
-                this.tmpQuatE
-            );
-            const wheelSpinAxisWorld = this.tmpVectorE
-                .copy(wheel.spinAxis)
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
-            const wheelSteerAxisWorld = this.tmpVectorH
-                .copy(wheel.steerAxis || this.tmpVectorD.set(0, 1, 0))
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
+            const spinAxisWorld = this.tmpVectorE;
+            if (wheel.linkedVisuals.length) {
+                wheel.object.updateWorldMatrix(true, false);
+                this.turnAxisToWorld(wheel.object, wheel.spinAxis, spinAxisWorld);
+            }
             this.rotateWheelLocalAroundCenter(wheel, spinQuaternion);
 
             wheel.linkedVisuals.forEach((linked) => {
                 linked.object.position.copy(linked.basePosition);
                 linked.object.quaternion.copy(linked.baseQuaternion);
-                if (wheel.front) {
-                    this.setObjectParentLocalDirection(
-                        linked.object,
-                        wheelSteerAxisWorld,
-                        this.tmpVectorI
-                    );
-                    const linkedSteerQuaternion = this.tmpQuatG.setFromAxisAngle(
-                        this.tmpVectorI,
-                        visualSteerAngle
-                    );
+                if (wheel.front && linked.object.parent) {
+                    this.turnAxisToLocal(linked.object.parent, up, this.tmpVectorI);
                     this.rotateObjectParentAroundCenter(
                         linked.object,
                         linked.spinCenter,
-                        linkedSteerQuaternion
+                        this.tmpQuatG.setFromAxisAngle(this.tmpVectorI, steerAngle)
                     );
                 }
-                const linkedWorldOrigin =
-                    linked.object.getWorldPosition(this.tmpVectorA);
-                const linkedWorldAxisTip = this.tmpVectorB
-                    .copy(linkedWorldOrigin)
-                    .add(wheelSpinAxisWorld);
-                const linkedLocalOrigin = linked.object.worldToLocal(
-                    this.tmpVectorC.copy(linkedWorldOrigin)
-                );
-                const linkedLocalAxisTip = linked.object.worldToLocal(
-                    this.tmpVectorD.copy(linkedWorldAxisTip)
-                );
-                const linkedSpinAxisLocal = this.tmpVectorF
-                    .copy(linkedLocalAxisTip)
-                    .sub(linkedLocalOrigin);
-                if (linkedSpinAxisLocal.lengthSq() <= 1e-10) {
-                    linkedSpinAxisLocal.copy(wheel.spinAxis);
-                } else {
-                    linkedSpinAxisLocal.normalize();
-                }
-                const linkedSpinQuaternion = this.tmpQuatG.setFromAxisAngle(
-                    linkedSpinAxisLocal,
-                    spinAngle
-                );
+                linked.object.updateWorldMatrix(true, false);
+                this.turnAxisToLocal(linked.object, spinAxisWorld, this.tmpVectorF);
                 this.rotateObjectLocalAroundCenter(
                     linked.object,
                     linked.spinCenter,
-                    linkedSpinQuaternion
-                );
-            });
-        });
-    }
-
-    updateLegacyWheelVisuals(deltaSeconds: number) {
-        this.advanceWheelSpin(deltaSeconds);
-
-        const steerQuaternion = this.tmpQuatA.setFromAxisAngle(
-            new THREE.Vector3(0, 1, 0),
-            this.steerVisualAngle
-        );
-
-        this.wheelRig.forEach((wheel) => {
-            const spinAngle =
-                (wheel.front ? this.frontSpinAngle : this.rearSpinAngle) *
-                wheel.spinSign;
-            const spinQuaternion = this.tmpQuatB.setFromAxisAngle(
-                wheel.spinAxis,
-                spinAngle
-            );
-
-            wheel.object.position.copy(wheel.basePosition);
-            wheel.object.quaternion.copy(wheel.baseQuaternion);
-            if (wheel.front) {
-                this.rotateWheelLocalAroundCenter(wheel, steerQuaternion);
-            }
-            const wheelWorldQuaternionBeforeSpin = wheel.object.getWorldQuaternion(
-                this.tmpQuatE
-            );
-            const wheelSpinAxisWorld = this.tmpVectorE
-                .copy(wheel.spinAxis)
-                .applyQuaternion(wheelWorldQuaternionBeforeSpin)
-                .normalize();
-            this.rotateWheelLocalAroundCenter(wheel, spinQuaternion);
-
-            wheel.linkedVisuals.forEach((linked) => {
-                linked.object.position.copy(linked.basePosition);
-                linked.object.quaternion.copy(linked.baseQuaternion);
-                if (wheel.front) {
-                    this.rotateObjectLocalAroundCenter(
-                        linked.object,
-                        linked.spinCenter,
-                        steerQuaternion
-                    );
-                }
-                const linkedWorldOrigin =
-                    linked.object.getWorldPosition(this.tmpVectorA);
-                const linkedWorldAxisTip = this.tmpVectorB
-                    .copy(linkedWorldOrigin)
-                    .add(wheelSpinAxisWorld);
-                const linkedLocalOrigin = linked.object.worldToLocal(
-                    this.tmpVectorC.copy(linkedWorldOrigin)
-                );
-                const linkedLocalAxisTip = linked.object.worldToLocal(
-                    this.tmpVectorD.copy(linkedWorldAxisTip)
-                );
-                const linkedSpinAxisLocal = this.tmpVectorF
-                    .copy(linkedLocalAxisTip)
-                    .sub(linkedLocalOrigin);
-                if (linkedSpinAxisLocal.lengthSq() <= 1e-10) {
-                    linkedSpinAxisLocal.copy(wheel.spinAxis);
-                } else {
-                    linkedSpinAxisLocal.normalize();
-                }
-                const linkedSpinQuaternion = this.tmpQuatG.setFromAxisAngle(
-                    linkedSpinAxisLocal,
-                    spinAngle
-                );
-                this.rotateObjectLocalAroundCenter(
-                    linked.object,
-                    linked.spinCenter,
-                    linkedSpinQuaternion
+                    this.tmpQuatG.setFromAxisAngle(this.tmpVectorF, spinAngle)
                 );
             });
         });
@@ -5535,16 +5487,31 @@ export default class RaceVehicle {
         this.steeringSpin.rotation.z = this.steerVisualAngle * STEERING_RATIO;
     }
 
-    getWheelVisualSteerDirectionMultiplier() {
-        if (
-            this.currentCarId === AMG_C63S_COUPE_ID ||
-            this.currentCarId === BMW_F90_M5_COMPETITION_ID ||
-            this.currentCarId === BMW_M8_COMPETITION_COUPE_ID ||
-            this.currentCarId === MERCEDES_GT63S_EDITION_ONE_ID
-        ) {
-            return -1;
-        }
-        return 1;
+    // the live screen on the dash or the wheel
+    updateCluster(override?: Partial<ClusterState>) {
+        if (!this.cockpitView || !SCREENS[this.currentCarId]) return;
+        const { redlineRpm, tachMaxRpm } = this.currentTuning;
+        const input = this.input.getState();
+        const assists = this.physics.assists;
+        this.cluster.update({
+            carId: this.currentCarId,
+            speedKph: Math.hypot(this.physics.vx, this.physics.vy) * 3.6,
+            gear: this.gear,
+            rpm: this.rpm,
+            redlineRpm,
+            maxRpm: tachMaxRpm || redlineRpm + 500,
+            throttle: input.throttle,
+            brake: input.brake,
+            absEnabled: assists.abs,
+            tcEnabled: assists.tractionControl,
+            absActive: this.physics.absActive,
+            tcActive: this.physics.tcsActive,
+            driftMode: assists.drift,
+            boost: this.physics.spec.boost ? this.physics.boost : undefined,
+            limiter: this.physics.limiterActive,
+            ...this.clusterContext,
+            ...override,
+        });
     }
 
     rotateWheelLocalAroundCenter(wheel: WheelRig, localRotation: THREE.Quaternion) {

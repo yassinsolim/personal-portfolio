@@ -5,6 +5,8 @@ import { SEASON_TAG } from '../Leaderboard/season';
 const STORAGE_PREFIX = `yassinverse:raceDelta${SEASON_TAG}:`;
 // about 21 m each on the ring
 const BUCKETS = 1000;
+// the most of a lap one update can cover (about 1 km), as in LapTimer
+const MAX_PROGRESS_STEP = 0.05;
 
 export default class LapDelta {
     key = '';
@@ -34,9 +36,11 @@ export default class LapDelta {
     }
 
     // only moving on counts: backing up or a reset leaves the clock running
-    // until the car is past where it was
+    // until the car is past where it was. backing over the line jumps to the
+    // lap's end, which wasn't driven either
     update(progress: number, lapMs: number) {
         if (progress <= this.lastProgress) return;
+        if (this.filled >= 0 && progress - this.lastProgress > MAX_PROGRESS_STEP) return;
         const bucket = Math.min(BUCKETS, Math.floor(progress * BUCKETS));
         const span = progress - this.lastProgress;
         for (let b = this.filled + 1; b <= bucket; b++) {
@@ -85,7 +89,9 @@ export default class LapDelta {
                 parsed.lap.every(Number.isFinite) &&
                 parsed.lapMs > 0
             ) {
-                this.best = parsed.lap;
+                // laps saved with the clock stuck at the line have no times
+                // to compare with, their lap time is right
+                if (parsed.lap[BUCKETS] > 0) this.best = parsed.lap;
                 this.bestLapMs = parsed.lapMs;
             }
         } catch {

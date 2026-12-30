@@ -107,6 +107,11 @@ const keys: { [key in CameraKey]: CameraKeyframe } = {
         position: new THREE.Vector3(-1500, 300, 2000),
         focalPoint: new THREE.Vector3(-1500, -400, 1300),
     },
+    // the same for World/Thor.ts
+    thor: {
+        position: new THREE.Vector3(1880, 600, 1100),
+        focalPoint: new THREE.Vector3(1880, -800, 760),
+    },
 };
 
 export class FocusKeyframe extends CameraKeyframeInstance {
@@ -160,13 +165,12 @@ export class DeskKeyframe extends CameraKeyframeInstance {
         const fit = CLUSTER_WIDTH / 2 / (halfFovTan * getAspect(this.sizes)) / 0.9;
         const distance = Math.max(direction.length(), fit);
         direction.setLength(distance);
-        this.position
-            .copy(DESK_FOCAL)
-            .add(direction)
-            .add(new THREE.Vector3(this.offset.x * 260, -this.offset.y * 160, 0));
-        this.focalPoint
-            .copy(DESK_FOCAL)
-            .add(new THREE.Vector3(this.offset.x * 380, -this.offset.y * 220, 0));
+        this.position.copy(DESK_FOCAL).add(direction);
+        this.position.x += this.offset.x * 260;
+        this.position.y -= this.offset.y * 160;
+        this.focalPoint.copy(DESK_FOCAL);
+        this.focalPoint.x += this.offset.x * 380;
+        this.focalPoint.y -= this.offset.y * 220;
     }
 }
 
@@ -234,6 +238,17 @@ export class OrbitControlsStart extends CameraKeyframeInstance {
 export class FlipperKeyframe extends CameraKeyframeInstance {
     constructor() {
         super(keys.flipper);
+    }
+
+    setPose(position: THREE.Vector3, focalPoint: THREE.Vector3) {
+        this.position.copy(position);
+        this.focalPoint.copy(focalPoint);
+    }
+}
+
+export class ThorKeyframe extends CameraKeyframeInstance {
+    constructor() {
+        super(keys.thor);
     }
 
     setPose(position: THREE.Vector3, focalPoint: THREE.Vector3) {

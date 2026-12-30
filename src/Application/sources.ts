@@ -35,12 +35,12 @@ const sources: Resource[] = [
         name: 'environmentMapTexture',
         type: 'cubeTexture',
         path: [
-            'textures/environmentMap/px.jpg',
-            'textures/environmentMap/nx.jpg',
-            'textures/environmentMap/py.jpg',
-            'textures/environmentMap/ny.jpg',
-            'textures/environmentMap/pz.jpg',
-            'textures/environmentMap/nz.jpg',
+            'textures/environmentMap/px.webp',
+            'textures/environmentMap/nx.webp',
+            'textures/environmentMap/py.webp',
+            'textures/environmentMap/ny.webp',
+            'textures/environmentMap/pz.webp',
+            'textures/environmentMap/nz.webp',
         ],
     },
     ...carModelSources,
@@ -48,6 +48,31 @@ const sources: Resource[] = [
         name: 'flipperModel',
         type: 'gltfModel',
         path: 'models/Props/handheld.glb',
+    },
+    {
+        name: 'simRigModel',
+        type: 'gltfModel',
+        path: 'models/SimRig/sim_rig.glb',
+    },
+    {
+        name: 'thorModel',
+        type: 'gltfModel',
+        path: 'models/Props/ayn_thor.glb',
+    },
+    {
+        name: 'pcTowerModel',
+        type: 'gltfModel',
+        path: 'models/Props/pc_tower.glb',
+    },
+    {
+        name: 'officeChairModel',
+        type: 'gltfModel',
+        path: 'models/Props/office_chair.glb',
+    },
+    {
+        name: 'quest3Model',
+        type: 'gltfModel',
+        path: 'models/Props/quest3.glb',
     },
 ];
 

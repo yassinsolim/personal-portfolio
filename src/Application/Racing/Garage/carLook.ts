@@ -1,12 +1,16 @@
-// puts a garage look on a prepared car model: paint and finish, rim and
-// caliper colors, rims from another car, a body kit and the ride height. it
+// puts a garage look on a prepared car model: paint and finish, rim, caliper
+// and cabin colors, rims from another car, a body kit and the ride height. it
 // works by material and node names, so it also works on the clones remote
 // cars use, and it can be applied again at any time (live garage preview).
 // materials are copied before they're changed, clones share them otherwise
 import * as THREE from 'three';
 import type { CarLook, PaintFinish, Spoiler } from './garage';
-import { rideOffsetMeters, STOCK_LOOK } from './garage';
-import { buildKitParts, type KitSurface } from './bodyKit';
+import { rideOffsetMeters, STOCK_LOOK, wingAngleTunable } from './garage';
+import { buildKit } from './bodyKit';
+import { setFactoryWing } from './factoryWing';
+import { measureDeck, type RearDeck, type Surface } from './rearDeck';
+import { tintInterior, upholsteryOf } from './interior';
+import { cutUpholstery } from './upholsteryCut';
 
 // body paint material names per car, lowercase substrings
 const PAINT: Record<string, string[]> = {
@@ -14,6 +18,7 @@ const PAINT: Record<string, string[]> = {
     'bmw-e92-m3': ['e92_paint'],
     'amg-c63-507': ['2014paint_material'],
     'amg-c63s-coupe': ['c63mat_amg_c63_base'],
+    'amg-c43-coupe': ['c43mat_paint_graphite'],
     'bmw-f82-m4': ['arm4_main'],
     'bmw-f90-m5-competition': ['m5_metallic'],
     'bmw-m8-competition-coupe': ['m8competition_2020paint'],
@@ -37,8 +42,13 @@ const PAINT_EXACT: Record<string, string[]> = {
     'aston-martin-valkyrie': ['body'],
     'toyota-supra-mk4': ['paint'],
 };
-const CALIPER = /callipergloss|calliperanodised|_caliper|tire_brake|^brakes$/;
+const CALIPER =
+    /callipergloss|calliperanodised|callipera_zone|calipergloss|_caliper|tire_brake|^brakes$/;
 const BRAKE = /disc|disk|brake|calip|rotor/;
+// pure rubber/sidewall tire materials (never split or recolored as rims;
+// deliberately excludes combined Wheel1A_3D meshes and Tire_Hub rim meshes)
+const PURE_TIRE =
+    /^(?:tyre\d*|tire\d*a?|4k_tire|rubber(?:_rough\d*)?|tread|sidewall)$|(?:^|_)(?:tyre\d*|4k_tire|rubber(?:_rough\d*)?|tread|sidewall)(?:$|_)|_tire\d*a?$|michelin/;
 // rims named and finished like nothing in particular (the valkyrie's merged spokes)
 const RIM_EXACT: Record<string, string[]> = {
     'aston-martin-valkyrie': ['material'],
@@ -63,12 +73,25 @@ export const isGarageMaterial = (carId: string, name: string) =>
 
 export const carHasCalipers = (carId: string) =>
     [
+        'amg-one',
         'bmw-e92-m3',
         'amg-c63-507',
         'amg-c63s-coupe',
+        'amg-c43-coupe',
         'bmw-f82-m4',
         'bmw-m8-competition-coupe',
         'mercedes-gt63s-edition-one',
+        'lamborghini-huracan',
+        'lamborghini-aventador-s',
+        'ferrari-laferrari',
+        'mclaren-p1',
+        'porsche-918-spyder',
+        'bugatti-chiron-super-sport',
+        'pagani-huayra',
+        'mclaren-senna',
+        'ferrari-sf90-stradale',
+        'aston-martin-valkyrie',
+        'toyota-supra-mk4',
     ].includes(carId);
 
 type Finish = {
@@ -123,6 +146,7 @@ type Stock = {
     clearcoat?: number;
     clearcoatRoughness?: number;
     iridescence?: number;
+    envMapIntensity?: number;
     map: THREE.Texture | null;
     vertexColors?: boolean;
     shininess?: number;
@@ -158,22 +182,27 @@ const underAny = (
     return null;
 };
 
+// the factory values behind a painted copy. not in its userData: three copies
+// that through json, which writes out the whole texture
+const stockValues = new WeakMap<THREE.Material, Stock>();
+
 // this model's own copy of a mesh's material, with the factory values kept
 // (a copy of another model's copy keeps that one's factory values)
 const ownMaterial = (model: THREE.Object3D, mesh: THREE.Mesh) => {
     const current = mesh.material as THREE.MeshPhysicalMaterial;
     if (current.userData.garageOwner === model.uuid) return current;
     const copy = current.clone();
-    copy.userData = {
-        ...current.userData,
-        garageOwner: model.uuid,
-        garageStock: current.userData.garageStock ?? ({
+    copy.userData.garageOwner = model.uuid;
+    stockValues.set(
+        copy,
+        stockValues.get(current) ?? {
             color: current.color.clone(),
             metalness: current.metalness,
             roughness: current.roughness,
             clearcoat: current.clearcoat,
             clearcoatRoughness: current.clearcoatRoughness,
             iridescence: current.iridescence,
+            envMapIntensity: current.envMapIntensity,
             map: current.map,
             vertexColors: current.vertexColors,
             shininess: (current as unknown as THREE.MeshPhongMaterial)
@@ -181,8 +210,8 @@ const ownMaterial = (model: THREE.Object3D, mesh: THREE.Mesh) => {
             reflectivity: (current as unknown as THREE.MeshPhongMaterial)
                 .reflectivity,
             specular: (current as unknown as THREE.MeshPhongMaterial).specular?.clone(),
-        } as Stock),
-    };
+        }
+    );
     mesh.material = copy;
     return copy;
 };
@@ -199,6 +228,8 @@ const physicalPaint = (model: THREE.Object3D, mesh: THREE.Mesh) => {
     const physical = new THREE.MeshPhysicalMaterial();
     THREE.MeshStandardMaterial.prototype.copy.call(physical, material);
     physical.userData = material.userData;
+    const stock = stockValues.get(material);
+    if (stock) stockValues.set(physical, stock);
     mesh.material = physical;
     return physical;
 };
@@ -232,12 +263,15 @@ const tintMap = (material: THREE.Material, on: boolean) => {
 };
 
 const restore = (material: THREE.MeshPhysicalMaterial) => {
-    const stock = material.userData.garageStock as Stock | undefined;
+    const stock = stockValues.get(material);
     if (!stock) return;
     tintMap(material, false);
     material.color.copy(stock.color);
     if (stock.metalness !== undefined) material.metalness = stock.metalness;
     if (stock.roughness !== undefined) material.roughness = stock.roughness;
+    if (stock.envMapIntensity !== undefined) {
+        material.envMapIntensity = stock.envMapIntensity;
+    }
     if (material.isMeshPhysicalMaterial) {
         material.clearcoat = stock.clearcoat ?? 0;
         material.clearcoatRoughness = stock.clearcoatRoughness ?? 0;
@@ -387,22 +421,24 @@ const pivotBox = (model: THREE.Object3D, roots: Set<THREE.Object3D>) => {
 };
 
 // the body's top surface over the back of the car, looked at from above:
-// the highest point in each 1 cm cell, in the parent frame. one pass over
-// the triangles, where a ray per sample took seconds on the big merged
-// meshes. glass, shadows, wheels and the kit itself don't count
-const topField = (
+// the highest point in each 1 cm cell, in the parent frame, and the same for
+// the glass and lamp covers. one pass over the triangles, where a ray per
+// sample took seconds on the big merged meshes. shadows, wheels, hidden parts
+// and the kit itself don't count
+const topFields = (
     model: THREE.Object3D,
     roots: Set<THREE.Object3D>,
     width: number,
-    length: number,
-    center: THREE.Vector3
-) => {
+    middle: number,
+    tail: number
+): { body: Surface; glass: Surface } => {
     const cell = 0.01;
-    const x0 = center.x - width / 2;
-    const z0 = center.z - length / 2 - 0.5;
+    const x0 = middle - width / 2;
+    const z0 = tail - 0.5;
     const nx = Math.ceil(width / cell) + 1;
     const nz = Math.ceil(2.1 / cell) + 1;
-    const top = new Float32Array(nx * nz).fill(-Infinity);
+    const body = new Float32Array(nx * nz).fill(-Infinity);
+    const glass = new Float32Array(nx * nz).fill(-Infinity);
     model.updateMatrixWorld(true);
     const toParent = new THREE.Matrix4();
     const inverseParent = model.parent
@@ -415,8 +451,8 @@ const topField = (
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh || !mesh.visible || Array.isArray(mesh.material)) return;
         if (child.userData.garageKit || /shadow/i.test(mesh.name)) return;
-        if ((mesh.material as THREE.Material).transparent) return;
         if (underAny(mesh, roots, model)) return;
+        const top = (mesh.material as THREE.Material).transparent ? glass : body;
         const position = mesh.geometry.getAttribute('position');
         if (!position) return;
         toParent.multiplyMatrices(inverseParent, mesh.matrixWorld);
@@ -448,86 +484,93 @@ const topField = (
             }
         }
     });
-    return (x: number, z: number) => {
-        const ix = Math.round((x - x0) / cell);
-        const iz = Math.round((z - z0) / cell);
-        if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return null;
-        const y = top[iz * nx + ix];
-        return Number.isFinite(y) ? y : null;
-    };
+    const reader =
+        (top: Float32Array): Surface =>
+        (x, z) => {
+            const ix = Math.round((x - x0) / cell);
+            const iz = Math.round((z - z0) / cell);
+            if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) return null;
+            const y = top[iz * nx + ix];
+            return Number.isFinite(y) ? y : null;
+        };
+    return { body: reader(body), glass: reader(glass) };
 };
 
-// a ducktail or a gt wing shaped on the boot (bodyKit.ts). the boot is found
-// with rays straight down on the body, in the parent frame, and the kit is
-// moved into the model's frame
-const buildKit = (
-    model: THREE.Object3D,
-    roots: Set<THREE.Object3D>,
-    kind: CarLook['spoiler'],
-    wingAngle = 0
-) => {
-    // mesh boxes blow up under the models' rotations, so width and length
-    // come from the measured body size
-    const body = model.userData.raceBodySize as number[] | undefined;
-    const bounds = pivotBox(model, roots);
-    const fallback = bounds.getSize(new THREE.Vector3());
-    const width = body ? body[0] : fallback.x;
-    const length = body ? body[2] : fallback.z;
-    // not every model sits centered on its pivot (the crown's starts at its
-    // nose), so the boot is looked for around the body's own middle
-    const center = bounds.getCenter(new THREE.Vector3());
-    const field = topField(model, roots, width, length, center);
-    const surface: KitSurface = (x, z) => field(x + center.x, z + center.z);
-    const group = buildKitParts(kind, surface, width, length, wingAngle);
-    group.traverse((child) => {
-        child.userData.garageKit = true;
-    });
-    group.position.set(center.x, 0, center.z);
-    group.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert());
-    group.name = 'garage-kit';
-    return group;
-};
+// one measurement per model, gone with it
+const decks = new WeakMap<THREE.Object3D, RearDeck | null>();
 
-// the kits that can be shaped on this car's boot (a hypercar's tail has no
-// lid for a ducktail), worked out once per model
-export const kitsThatFit = (model: THREE.Object3D) => {
-    const known = model.userData.garageKitsFit as Spoiler[] | undefined;
-    if (known) return known;
+// the lid a wing stands on (rearDeck.ts), without the car's own wing on it
+export const deckOf = (model: THREE.Object3D) => {
+    const known = decks.get(model);
+    if (known !== undefined) return known;
     const roots = new Set([
         ...wheelRoots(model),
         ...model.children.filter((child) => child.userData.raceHub),
     ]);
-    const fits = (['ducktail', 'wing'] as Spoiler[]).filter((kind) => {
-        const kit = buildKit(model, roots, kind);
-        let meshes = 0;
-        kit.traverse((child) => {
-            const mesh = child as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            meshes++;
-            mesh.geometry.dispose();
-        });
-        return meshes > 0;
-    });
-    model.userData.garageKitsFit = fits;
-    return fits;
+    // mesh boxes blow up under the models' rotations, so the length comes from
+    // the measured body size. not every model sits centered on its pivot (the
+    // crown's starts at its nose), so the tail is found from the body's middle
+    const body = model.userData.raceBodySize as number[] | undefined;
+    const bounds = pivotBox(model, roots);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    // the p1 is measured with its doors up
+    const width = Math.min(2.1, body ? body[0] : size.x);
+    const tail = center.z - (body ? body[2] : size.z) / 2;
+    const fields = topFields(model, roots, width, center.x, tail);
+    const deck = measureDeck(fields.body, fields.glass, center.x, width / 2, tail);
+    decks.set(model, deck);
+    return deck;
 };
 
+const disposeClonedMaterials = (node: THREE.Object3D) => {
+    node.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.userData.garageClonedMaterial) return;
+        const mats = Array.isArray(mesh.material)
+            ? mesh.material
+            : [mesh.material];
+        mats.forEach((m) => m?.dispose());
+    });
+};
+
+const materialNameOf = (material: THREE.Material | THREE.Material[]) =>
+    Array.isArray(material)
+        ? material.map((m) => m?.name || '').join(' ')
+        : material?.name || '';
+
+// a wing shaped on the car's own lid (bodyKit.ts), in place of the one it
+// came with. it's built in the parent frame and moved into the model's
 const setKit = (
     model: THREE.Object3D,
-    roots: Set<THREE.Object3D>,
-    kind: CarLook['spoiler'],
+    carId: string,
+    kind: Spoiler,
     wingAngle: number
 ) => {
-    // the wing is built again when its angle moves
-    const key = kind === 'wing' ? `wing:${wingAngle}` : kind;
+    // a race wing is built again when its angle moves
+    const key = wingAngleTunable(kind) ? `${kind}:${wingAngle}` : kind;
     const old = model.getObjectByName('garage-kit');
     if (old && old.userData.kind === key) return;
     if (old) {
         old.removeFromParent();
-        old.traverse((child) => (child as THREE.Mesh).geometry?.dispose());
+        disposeClonedMaterials(old);
+        if (!old.userData.garageCopiedKit) {
+            old.traverse((child) => (child as THREE.Mesh).geometry?.dispose());
+        }
     }
+    const toCar = new THREE.Matrix4();
+    if (model.parent) toCar.copy(model.parent.matrixWorld).invert();
+    setFactoryWing(model, carId, kind === 'none', toCar);
     if (kind === 'none') return;
-    const kit = buildKit(model, roots, kind, wingAngle);
+    const deck = deckOf(model);
+    if (!deck) return;
+    const kit = buildKit(kind, deck, wingAngle);
+    if (!kit) return;
+    kit.traverse((child) => {
+        child.userData.garageKit = true;
+    });
+    kit.applyMatrix4(new THREE.Matrix4().copy(model.matrix).invert());
+    kit.name = 'garage-kit';
     kit.userData.kind = key;
     model.add(kit);
 };
@@ -538,7 +581,7 @@ type Part = {
     castShadow: boolean;
     // mesh to its model's frame
     matrix: THREE.Matrix4;
-    // rim or tire, once the wheel is marked (markWheels)
+    // rim, tire or brake, once the wheel is marked (markWheels)
     part?: string;
 };
 
@@ -551,7 +594,10 @@ const wheelParts = (model: THREE.Object3D, root: THREE.Object3D) => {
         if (!mesh.isMesh || child.userData.garageRim) return;
         parts.push({
             geometry: mesh.geometry,
-            material: mesh.material,
+            // a mesh-root donor that currently wears swapped wheels holds an
+            // invisible clone on mesh.material; read its real stock material
+            material:
+                hiddenOwn.get(mesh.material as THREE.Material) || mesh.material,
             castShadow: mesh.castShadow,
             matrix: new THREE.Matrix4().multiplyMatrices(toModel, mesh.matrixWorld),
             part: child.userData.garagePart,
@@ -560,24 +606,34 @@ const wheelParts = (model: THREE.Object3D, root: THREE.Object3D) => {
     return parts;
 };
 
-// a wheel node's own parts under swapped rims: all hidden, or all but the
-// tire when the swapped wheel brings none of its own
+// the invisible stand-in a wheel node's own mesh gets under swapped rims, and
+// the material it stands in for. by the material, which a clone of the car
+// shares, so either can put it back
+const hiddenOwn = new WeakMap<THREE.Material, THREE.Material>();
+
+// a wheel node's own parts under swapped rims: all hidden except any brake
+// rotor inside the wheel node, and the tire when the swapped wheel brings
+// none of its own
 const hideOwn = (root: THREE.Object3D, keepTire: boolean) => {
     root.traverse((child) => {
         if (child === root || child.userData.garageRim) return;
         if (!(child as THREE.Mesh).isMesh) return;
+        if (child.userData.garagePart === 'brake') return;
         if (keepTire && child.userData.garagePart === 'tire') return;
         if (child.userData.garageVisible === undefined)
             child.userData.garageVisible = child.visible;
         child.visible = false;
     });
     const rootMesh = root as THREE.Mesh;
-    const keepRoot = keepTire && root.userData.garagePart === 'tire';
-    if (rootMesh.isMesh && !root.userData.garageOwnMaterial && !keepRoot) {
+    const keepRoot =
+        root.userData.garagePart === 'brake' ||
+        (keepTire && root.userData.garagePart === 'tire');
+    const own = rootMesh.material as THREE.Material;
+    if (rootMesh.isMesh && !hiddenOwn.has(own) && !keepRoot) {
         // hiding the mesh would hide the new rims under it too
-        root.userData.garageOwnMaterial = rootMesh.material;
-        const hidden = (rootMesh.material as THREE.Material).clone();
+        const hidden = own.clone();
         hidden.visible = false;
+        hiddenOwn.set(hidden, own);
         rootMesh.material = hidden;
     }
 };
@@ -590,10 +646,8 @@ const showOwn = (root: THREE.Object3D) => {
     });
     // a root that's a mesh itself (the e92's) got an invisible material
     const rootMesh = root as THREE.Mesh;
-    if (rootMesh.isMesh && root.userData.garageOwnMaterial) {
-        rootMesh.material = root.userData.garageOwnMaterial;
-        delete root.userData.garageOwnMaterial;
-    }
+    const own = rootMesh.isMesh && hiddenOwn.get(rootMesh.material as THREE.Material);
+    if (own) rootMesh.material = own;
 };
 
 const partsBox = (parts: Part[]) => {
@@ -775,22 +829,29 @@ const setWheels = (
             (child) => child.userData.garageRim
         );
         if (root.userData.garageDonor === donorId) return;
-        swapped.forEach((child) => child.removeFromParent());
+        swapped.forEach((child) => {
+            child.removeFromParent();
+            disposeClonedMaterials(child);
+        });
         showOwn(root);
         root.userData.garageDonor = 'stock';
     });
     if (!donor) return;
     const donorRoots = wheelRoots(donor);
     if (!donorRoots.length) return;
-    // which of the donor's parts are tire, told in its own frame
+    // which of the donor's parts are tire, rim or brake, told in its own frame
     markWheels(donor, donorRoots);
     model.updateMatrixWorld(true);
     donor.updateMatrixWorld(true);
     const toParent = (m: THREE.Object3D) =>
         new THREE.Matrix4().compose(new THREE.Vector3(), m.quaternion, m.scale);
+    const nonBrake = (parts: Part[]) => {
+        const kept = parts.filter((part) => part.part !== 'brake');
+        return kept.length ? kept : parts;
+    };
     roots.forEach((root) => {
         if (root.userData.garageDonor === donorId) return;
-        const own = wheelParts(model, root);
+        const own = nonBrake(wheelParts(model, root));
         const ownBox = partsBox(own);
         if (ownBox.isEmpty()) return;
         // a node holding a whole axle (the amg one's) takes a wheel each side
@@ -812,11 +873,15 @@ const setWheels = (
             const myParts = sides.length > 1 ? sidePart(model, own, mySide) : own;
             if (partsBox(myParts).isEmpty()) return;
             // the donor wheel on the same side, cut to that side when the donor
-            // keeps a whole axle in one node
+            // keeps a whole axle in one node; skip donor brake rotors so the
+            // host keeps its own brakes without double discs
             let theirParts: Part[] = [];
             let theirRoot: THREE.Object3D | null = null;
             for (const candidate of donorRoots) {
-                theirParts = sidePart(donor, wheelParts(donor, candidate), mySide);
+                const candidateParts = wheelParts(donor, candidate).filter(
+                    (part) => part.part !== 'brake'
+                );
+                theirParts = sidePart(donor, candidateParts, mySide);
                 theirRoot = candidate;
                 if (theirParts.length) break;
             }
@@ -900,36 +965,55 @@ const setWheels = (
     });
 };
 
-// the model's rotation and scale: x across the car, lengths in meters
+// the model's rotation and scale in its parent's frame
 const parentFrame = (model: THREE.Object3D) =>
     new THREE.Matrix4().compose(new THREE.Vector3(), model.quaternion, model.scale);
 
-type WheelCircle = { y: number; z: number; r: number };
+type WheelCircle = { center: THREE.Vector3; axis: THREE.Vector3; r: number };
 
-// a wheel's circle in the parent frame: the middle of its own parts, and the
-// tire's radius. a node that comes near the race model's wheel radius has its
-// tire, one well short holds only the rim and the race radius is the tire's
+// a wheel's circle about its true spin axis in the parent frame: works at any
+// model rotation (race +Z forward, room -90 deg Y, cambered or steered).
+// a node that comes near the race model's wheel radius has its tire, one well
+// short holds only the rim and the race radius is the tire's
 const wheelCircle = (model: THREE.Object3D, root: THREE.Object3D) => {
     const cached = root.userData.garageCircle as WheelCircle | undefined;
     if (cached) return cached;
-    const box = partsBox(wheelParts(model, root));
-    if (box.isEmpty()) return null;
-    box.applyMatrix4(parentFrame(model));
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3());
-    const own = Math.max(size.y / 2, size.z / 2);
+    const own = wheelParts(model, root);
+    const nonBrake = own.filter(
+        (part) => !BRAKE.test(materialNameOf(part.material).toLowerCase())
+    );
+    const parts = nonBrake.length ? nonBrake : own;
+    if (!parts.length) return null;
+    const frame = parentFrame(model);
+    let line = spinLine(model, root);
+    if (!line) {
+        const box = partsBox(parts).applyMatrix4(frame);
+        if (box.isEmpty()) return null;
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        // a single wheel is narrower along its axle than its diameter; a
+        // full-axle node spanning both sides is wider along its axle
+        const spanAxle = Math.max(size.x, size.z) > size.y * 1.5;
+        const axisAlongX = spanAxle ? size.x >= size.z : size.x <= size.z;
+        line = {
+            center,
+            axis: axisAlongX ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1),
+        };
+    }
+    const measured = measureWheel(parts, frame, line);
+    if (!(measured.radius > 1e-6)) return null;
     const tire = Number(model.userData.raceWheelRadius) || 0;
-    const circle = {
-        y: center.y,
-        z: center.z,
-        r: own >= tire * RIM_ONLY_SHARE ? own : tire,
+    const circle: WheelCircle = {
+        center: measured.center,
+        axis: measured.axis,
+        r: measured.radius >= tire * RIM_ONLY_SHARE ? measured.radius : tire,
     };
     root.userData.garageCircle = circle;
     return circle;
 };
 
 type WheelSplit = {
-    part: 'rim' | 'tire' | 'both';
+    part: 'rim' | 'tire' | 'both' | 'brake';
     tire?: THREE.BufferGeometry;
     rim?: THREE.BufferGeometry;
 };
@@ -981,13 +1065,17 @@ const piecesOf = (geometry: THREE.BufferGeometry, corners: Uint32Array) => {
     return piece;
 };
 
-// rim or tire by where the triangles sit on the wheel. a mesh with both
-// (one textured material for the pair) is cut in two
+// rim, tire or brake by material and radial distance perpendicular to the
+// wheel's spin axis. a mesh with both (one textured material for rim+tire)
+// is cut in two along the radial band, independent of model rotation
 const splitOf = (
     model: THREE.Object3D,
     circle: WheelCircle,
     mesh: THREE.Mesh
 ): WheelSplit => {
+    const lower = materialNameOf(mesh.material).toLowerCase();
+    if (BRAKE.test(lower)) return { part: 'brake' };
+    if (PURE_TIRE.test(lower)) return { part: 'tire' };
     const known = wheelSplits.get(mesh.geometry);
     if (known) return known;
     const geometry = mesh.geometry;
@@ -999,8 +1087,12 @@ const splitOf = (
     const radius = new Float32Array(position.count);
     let max = 0;
     for (let i = 0; i < position.count; i++) {
-        v.fromBufferAttribute(position, i).applyMatrix4(toFrame);
-        radius[i] = Math.hypot(v.y - circle.y, v.z - circle.z) / circle.r;
+        v.fromBufferAttribute(position, i)
+            .applyMatrix4(toFrame)
+            .sub(circle.center);
+        const along = v.dot(circle.axis);
+        radius[i] =
+            Math.sqrt(Math.max(0, v.lengthSq() - along * along)) / circle.r;
         max = Math.max(max, radius[i]);
     }
     const index = geometry.index;
@@ -1103,6 +1195,8 @@ export type LookOptions = {
     donor?: THREE.Object3D | null;
     // meters in one of the model's units, when its parent isn't in meters (the room)
     unit?: number;
+    // extra non-body roots (room brake hubs / copied wheels) that ride height skips
+    extraRoots?: THREE.Object3D[];
 };
 
 export const applyCarLook = (
@@ -1114,7 +1208,11 @@ export const applyCarLook = (
     const rootList = wheelRoots(model);
     // brakes and the like grouped per wheel stay with the wheels too
     const hubs = model.children.filter((child) => child.userData.raceHub);
-    const roots = new Set([...rootList, ...hubs]);
+    const roots = new Set([
+        ...rootList,
+        ...hubs,
+        ...(options.extraRoots || []),
+    ]);
     const spinning = new Set(rootList);
     markWheels(model, rootList);
     setWheels(
@@ -1128,29 +1226,27 @@ export const applyCarLook = (
         if (
             !mesh.isMesh ||
             Array.isArray(mesh.material) ||
-            child.userData.garageKit
+            child.userData.garageKit ||
+            hiddenOwn.has(mesh.material)
         )
             return;
         const name = (mesh.material as THREE.Material).name || '';
         const lower = name.toLowerCase();
         const wheel = underAny(mesh, spinning, model);
         if (!wheel && isPaint(carId, name)) {
-            const touched =
-                (mesh.material as THREE.Material).userData.garageOwner ===
-                model.uuid;
+            // painted by this model, or by the one it was cloned from
+            const touched = (mesh.material as THREE.Material).userData.garageOwner;
             if (!touched && !look.paint && look.finish === 'stock') return;
             paintMaterial(physicalPaint(model, mesh), look.paint, look.finish);
             return;
         }
-        if (CALIPER.test(lower) && !/badge/.test(lower)) {
-            const material =
-                (mesh.material as THREE.Material).userData.garageOwner ===
-                model.uuid
-                    ? (mesh.material as THREE.MeshPhysicalMaterial)
-                    : look.calipers
-                      ? ownMaterial(model, mesh)
-                      : null;
-            if (!material) return;
+        if (CALIPER.test(lower) && !/badge|_at$/.test(lower)) {
+            if (
+                !look.calipers &&
+                !(mesh.material as THREE.Material).userData.garageOwner
+            )
+                return;
+            const material = ownMaterial(model, mesh);
             restore(material);
             if (look.calipers) {
                 material.color.set(look.calipers);
@@ -1159,7 +1255,23 @@ export const applyCarLook = (
             material.needsUpdate = true;
             return;
         }
-        if (wheel && mesh.userData.garagePart === 'rim' && !BRAKE.test(lower)) {
+        const upholstery = wheel || mesh.userData.cabinStock ? null : upholsteryOf(carId, name, mesh.name);
+        if (upholstery) {
+            const owner = (mesh.material as THREE.Material).userData.garageOwner;
+            // never touched and staying stock keeps the shared material
+            if (!owner && !look.interiorColor) return;
+            const material = ownMaterial(model, mesh);
+            restore(material);
+            tintInterior(material, upholstery, look.interiorColor || null);
+            return;
+        }
+        if (
+            wheel &&
+            mesh.userData.garagePart === 'rim' &&
+            !BRAKE.test(lower) &&
+            !PURE_TIRE.test(lower) &&
+            !/badge/.test(lower)
+        ) {
             const m = mesh.material as THREE.MeshStandardMaterial;
             const metal = m.metalness ?? m.userData.garageMetalness ?? 0;
             const rimCar = mesh.userData.garageRim ? wheel.userData.garageDonor : carId;
@@ -1169,14 +1281,8 @@ export const applyCarLook = (
                 Boolean(RIM_EXACT[rimCar]?.includes(lower));
             if (!rimLike) return;
             // swapped rims can arrive in the donor car's own colors
-            const owner = m.userData.garageOwner;
-            const material =
-                owner === model.uuid
-                    ? (m as THREE.MeshPhysicalMaterial)
-                    : look.rims || owner
-                      ? ownMaterial(model, mesh)
-                      : null;
-            if (!material) return;
+            if (!look.rims && !m.userData.garageOwner) return;
+            const material = ownMaterial(model, mesh);
             restore(material);
             if (look.rims) {
                 material.color.set(look.rims);
@@ -1184,6 +1290,8 @@ export const applyCarLook = (
                 if (material.isMeshStandardMaterial) {
                     material.metalness = RIM_PAINT.metalness;
                     material.roughness = RIM_PAINT.roughness;
+                    // bare metal mirrors more than paint does
+                    material.envMapIntensity = Math.min(material.envMapIntensity, 1.35);
                 }
                 if (material.isMeshPhysicalMaterial) {
                     material.clearcoat = RIM_PAINT.clearcoat;
@@ -1202,38 +1310,228 @@ export const applyCarLook = (
     });
     // the kit is sized on the car at stock height, then moves with the body
     applyRide(model, roots, 0);
-    setKit(model, roots, look.spoiler, look.wingAngle);
+    setKit(model, carId, look.spoiler, look.wingAngle);
     applyRide(model, roots, rideOffsetMeters(look), options.unit);
+};
+
+// Toyota Crown's raw axle-pair wheel meshes in the room GLB, replaced by the
+// race model's split corner wheels during copyCarLook
+const TOYOTA_CROWN_RAW_WHEEL_NAMES = [
+    '220_black_0',
+    '228_black_0',
+    '260_black_0',
+    '276_black_0',
+    '252_black_0',
+    '268_black_0',
+    '523_refl_black_0',
+    '531_refl_black_0',
+    '539_refl_black_0',
+    '547_refl_black_0',
+    '151_Rubber_Rough222_0',
+    '316_black_0',
+    '356_black_0',
+    '340_black_0',
+    '348_black_0',
+    '523_refl_black_0_1',
+    '539_refl_black_0_1',
+];
+
+const findRoomEnv = (target: THREE.Object3D) => {
+    let found: { envMap: THREE.Texture; intensity: number } | null = null;
+    target.traverse((child) => {
+        if (found) return;
+        const mesh = child as THREE.Mesh;
+        if (
+            !mesh.isMesh ||
+            Array.isArray(mesh.material) ||
+            child.userData.garageRim ||
+            child.userData.garageKit ||
+            child.userData.garageCopiedWheel
+        ) {
+            return;
+        }
+        const m = mesh.material as THREE.MeshStandardMaterial;
+        if (m.isMeshStandardMaterial && m.envMap) {
+            found = { envMap: m.envMap, intensity: m.envMapIntensity || 0.95 };
+        }
+    });
+    return found as { envMap: THREE.Texture; intensity: number } | null;
+};
+
+// clones materials on parts copied from the race car into the room car so the
+// two models never share mutable materials and the room's envMap lights them
+const adoptRoomMaterials = (
+    node: THREE.Object3D,
+    roomEnv: { envMap: THREE.Texture; intensity: number } | null
+) => {
+    node.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const cloneMat = (mat: THREE.Material) => {
+            const copy = mat.clone();
+            const std = copy as THREE.MeshStandardMaterial;
+            if (roomEnv && std.isMeshStandardMaterial) {
+                std.envMap = roomEnv.envMap;
+                std.envMapIntensity = roomEnv.intensity;
+                std.needsUpdate = true;
+            }
+            return copy;
+        };
+        mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(cloneMat)
+            : cloneMat(mesh.material);
+        mesh.userData.garageClonedMaterial = true;
+    });
+};
+
+const related = (a: THREE.Object3D, b: THREE.Object3D) => {
+    for (let node: THREE.Object3D | null = a; node; node = node.parent)
+        if (node === b) return true;
+    for (let node: THREE.Object3D | null = b; node; node = node.parent)
+        if (node === a) return true;
+    return false;
 };
 
 // the homepage's car takes the look off the race's prepared model of the same
 // car: its wheel node names, then paint and ride height done here, and the
 // rims and body kit copied over. both are clones of one gltf scene, so a
 // part's transform under the root, or under a wheel node, means the same
-// thing in both. without every wheel node (the crown's split wheels are made
-// by the race) it gets the paint only
+// thing in both.
 export const copyCarLook = (
     source: THREE.Object3D,
     target: THREE.Object3D,
     carId: string,
     look: CarLook
 ) => {
+    if (target.userData.roomCarId && target.userData.roomCarId !== carId) return;
     const meta = (source.userData.raceWheelMeta || []) as Array<{
         objectName: string;
+        basePosition?: number[];
+        baseQuaternion?: number[];
         parts?: string[];
     }>;
+    // remove any previously copied split-wheel groups (Toyota Crown) BEFORE
+    // checking whether target natively holds the wheel nodes
+    target.children
+        .filter((child) => child.userData.garageCopiedWheel)
+        .forEach((child) => {
+            child.removeFromParent();
+            disposeClonedMaterials(child);
+        });
     const names = meta.map((entry) => entry.objectName);
-    const complete = names.length > 0 && names.every((name) => target.getObjectByName(name));
+    const complete =
+        names.length > 0 && names.every((name) => target.getObjectByName(name));
+    const roomEnv = findRoomEnv(target);
+
     target.userData.raceWheelMeta = complete ? meta : [];
     // the tire's radius, from the race model's frame into this one's
     const radius = Number(source.userData.raceWheelRadius);
     if (radius > 0 && source.scale.x > 0)
-        target.userData.raceWheelRadius = (radius * target.scale.x) / source.scale.x;
+        target.userData.raceWheelRadius =
+            (radius * target.scale.x) / source.scale.x;
     target.traverse((child) => {
         if (!child.userData.garageHiddenPart) return;
         child.visible = true;
         delete child.userData.garageHiddenPart;
     });
+
+    target.updateMatrixWorld(true);
+
+    // attach external stock wheel parts (separate tires on e92/m4/m5/m8,
+    // separate spokes on m5/c63s/gt63s) into their wheel root once so rim
+    // coloring, ride height and wheel hiding stay unified in the room
+    if (complete) {
+        meta.forEach((entry) => {
+            const to = target.getObjectByName(entry.objectName);
+            if (!to) return;
+            let attached = false;
+            (entry.parts || []).forEach((partName) => {
+                const part = target.getObjectByName(partName);
+                if (!part || !part.parent || part === to || related(part, to))
+                    return;
+                to.attach(part);
+                part.userData.garageWheelPart = true;
+                attached = true;
+            });
+            if (attached) delete to.userData.garageCircle;
+        });
+        target.updateMatrixWorld(true);
+    }
+
+    // collect brake discs, calipers and suspension hubs so ride height in the
+    // room leaves them centered inside the wheels just like race mode
+    const extraRoots: THREE.Object3D[] = [];
+    const seenRoots = new Set<THREE.Object3D>();
+    const addRoot = (node: THREE.Object3D | null | undefined) => {
+        if (!node || node === target || seenRoots.has(node)) return;
+        seenRoots.add(node);
+        extraRoots.push(node);
+    };
+    ((source.userData.raceHubParts || []) as string[]).forEach((name) =>
+        addRoot(target.getObjectByName(name))
+    );
+    target.traverse((child) => {
+        if (child === target) return;
+        if (/^(caliper_|g_susp_hub_|g_susp_alever_)/i.test(child.name)) {
+            addRoot(child);
+            return;
+        }
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+        const lower = (mesh.material.name || '').toLowerCase();
+        if (
+            (CALIPER.test(lower) || /brake_dis[ck]|amdb11_brake|^brake disc$/i.test(lower)) &&
+            !/light|lamp|tail/.test(child.name.toLowerCase())
+        ) {
+            addRoot(mesh);
+        }
+    });
+
+    // Toyota Crown splits axle-pair meshes dynamically in RaceVehicle; copy
+    // those four corner wheels (stock or swapped) into the room model and hide
+    // the raw axle meshes so Crown supports rims, wheel swaps, ride & kits too
+    let crownCopied = false;
+    if (!complete && carId === 'toyota-crown-platinum' && meta.length === 4) {
+        const copies: THREE.Object3D[] = [];
+        for (const entry of meta) {
+            const from = source.getObjectByName(entry.objectName);
+            if (!from) continue;
+            const copy = from.clone(true);
+            if (entry.basePosition) copy.position.fromArray(entry.basePosition);
+            if (entry.baseQuaternion)
+                copy.quaternion.fromArray(entry.baseQuaternion);
+            copy.userData.garageCopiedWheel = true;
+            copy.userData.raceHub = true;
+            adoptRoomMaterials(copy, roomEnv);
+            copies.push(copy);
+        }
+        if (copies.length === 4) {
+            TOYOTA_CROWN_RAW_WHEEL_NAMES.forEach((rawName) => {
+                const raw = target.getObjectByName(rawName);
+                if (!raw) return;
+                raw.visible = false;
+                raw.userData.garageHiddenPart = true;
+                addRoot(raw);
+            });
+            copies.forEach((copy) => {
+                target.add(copy);
+                addRoot(copy);
+            });
+            crownCopied = true;
+        }
+    }
+
+    // the cabin and the car's own wing are measured in the race's frame, where
+    // the same part of the source model sits
+    target.updateMatrixWorld(true);
+    const toCar = new THREE.Matrix4()
+        .copy(target.matrixWorld)
+        .invert()
+        .premultiply(source.matrix);
+    cutUpholstery(target, carId, toCar);
+    const hasWheels = complete || crownCopied;
     applyCarLook(
         target,
         carId,
@@ -1241,35 +1539,41 @@ export const copyCarLook = (
             ...look,
             wheels: 'stock',
             spoiler: 'none',
-            ride: complete ? look.ride : 0,
+            ride: hasWheels ? look.ride : 0,
         },
-        { unit: source.scale.y || 1 }
+        { unit: source.scale.y || 1, extraRoots }
     );
-    if (!complete) return;
-    const related = (a: THREE.Object3D, b: THREE.Object3D) => {
-        for (let node: THREE.Object3D | null = a; node; node = node.parent) if (node === b) return true;
-        for (let node: THREE.Object3D | null = b; node; node = node.parent) if (node === a) return true;
-        return false;
-    };
-    meta.forEach((entry) => {
-        const from = source.getObjectByName(entry.objectName)!;
-        const to = target.getObjectByName(entry.objectName)!;
-        const rims = from.children.filter((child) => child.userData.garageRim);
-        if (!rims.length) return;
-        rims.forEach((rim) => to.add(rim.clone()));
-        const withTire = rims.some((rim) => rim.userData.garagePart === 'tire');
-        hideOwn(to, !withTire);
-        to.userData.garageDonor = look.wheels;
-        if (!withTire) return;
-        // the race merged its wheel from parts this copy keeps apart (the
-        // m5's tire and spokes), which would show through the new wheel
-        (entry.parts || []).forEach((name) => {
-            const part = target.getObjectByName(name);
-            if (!part || !part.visible || related(part, to)) return;
-            part.visible = false;
-            part.userData.garageHiddenPart = true;
+    if (!hasWheels) return;
+    if (complete) {
+        meta.forEach((entry) => {
+            const from = source.getObjectByName(entry.objectName)!;
+            const to = target.getObjectByName(entry.objectName)!;
+            const rims = from.children.filter((child) => child.userData.garageRim);
+            if (!rims.length) return;
+            rims.forEach((rim) => {
+                const copy = rim.clone();
+                adoptRoomMaterials(copy, roomEnv);
+                to.add(copy);
+            });
+            const withTire = rims.some((rim) => rim.userData.garagePart === 'tire');
+            hideOwn(to, !withTire);
+            to.userData.garageDonor = look.wheels;
+            if (!withTire) return;
+            // hide any remaining unattached source wheel parts so nothing shows through
+            (entry.parts || []).forEach((name) => {
+                const part = target.getObjectByName(name);
+                if (!part || !part.visible || related(part, to)) return;
+                part.visible = false;
+                part.userData.garageHiddenPart = true;
+            });
         });
-    });
+    }
     const kit = source.getObjectByName('garage-kit');
-    if (kit) target.add(kit.clone());
+    if (kit) {
+        setFactoryWing(target, carId, false, toCar);
+        const copy = kit.clone(true);
+        copy.userData.garageCopiedKit = true;
+        adoptRoomMaterials(copy, roomEnv);
+        target.add(copy);
+    }
 };
