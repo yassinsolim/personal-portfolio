@@ -1,12 +1,23 @@
+// drives the race in headless chromium against build/ and fails on a page or
+// console error, or when steering, the wheels, the lap flow or drifting break.
+//
+//   npm run build
+//   npm run validate:race
+//
+// it serves build/ itself. RACE_VALIDATION_URL points it at a server that's
+// already up instead. it completes a fake lap, so multiplayer and the board
+// stay on the in-browser mock and nothing outside the site is reachable.
 const { chromium } = require('playwright');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, '.tmp-validation');
-const URL =
-    process.env.RACE_VALIDATION_URL || 'http://127.0.0.1:8137/?raceDebug=1';
-const LOCAL_LEADERBOARD_KEY = 'yassinverse:nordschleife:leaderboard:v1';
+const LAPS_KEY_PREFIX = 'yassinverse:nordschleife:leaderboard:';
+const GHOST_KEY_PREFIX = 'yassinverse:nordschleife:ghost:';
+// over the shortest lap the timer accepts (3 min)
+const FORCED_LAP_MS = 400000;
 
 function ensureOutDir() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -19,43 +30,74 @@ function normalizeAngleDelta(from, to) {
     return delta;
 }
 
-async function ensureRaceStarted(page) {
-    await page.goto(URL, {
+// build/ with site.json's headers, on a free port
+function serveBuild() {
+    if (!fs.existsSync(path.join(ROOT, 'build', 'index.html'))) {
+        throw new Error('build/ is missing, run "npm run build" first.');
+    }
+    const server = spawn(
+        process.execPath,
+        [
+            path.join(__dirname, 'perf', 'serve-build.mjs'),
+            '--http',
+            '--host',
+            '127.0.0.1',
+            '--port',
+            '0',
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] }
+    );
+    return new Promise((resolve, reject) => {
+        let output = '';
+        server.once('error', reject);
+        server.once('exit', (code) =>
+            reject(new Error(`The build server exited with code ${code}.`))
+        );
+        server.stdout.on('data', (chunk) => {
+            output += chunk;
+            const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(output)?.[0];
+            if (url) resolve({ url, stop: () => server.kill() });
+        });
+    });
+}
+
+async function ensureRaceStarted(page, url) {
+    await page.addInitScript(() => {
+        document.addEventListener('loadingScreenDone', () => {
+            window.__raceValidationRoomReady = true;
+        });
+    });
+    await page.goto(url, {
         waitUntil: 'domcontentloaded',
         timeout: 180000,
     });
-
-    await page.waitForFunction(
-        () =>
-            Array.from(document.querySelectorAll('button')).some((button) =>
-                /^(Start Nordschleife race|Play Solo)$/i.test(
-                    (button.innerText || button.textContent || '').trim()
-                )
-            ),
-        null,
-        {
-            timeout: 180000,
-        }
-    );
-    await page.waitForTimeout(1200);
-    await page.evaluate(() => {
-        const startButton = Array.from(document.querySelectorAll('button')).find(
-            (button) =>
-                /^(Start Nordschleife race|Play Solo)$/i.test(
-                    (button.innerText || button.textContent || '').trim()
-                )
-        );
-        startButton?.click();
+    await page.waitForFunction(() => window.__raceValidationRoomReady, null, {
+        timeout: 180000,
     });
 
+    // the room's top screen has a Play Solo too, which does nothing until
+    // that screen is focused, so only the panel's counts
+    const panel = page.locator('.look-hint');
+    await panel.hover({ timeout: 60000 });
+    await panel
+        .getByRole('button', { name: 'Play Solo', exact: true })
+        .click({ timeout: 60000 });
+
     await page.waitForFunction(
-        () => Boolean(window.Application?.world?.raceManager),
+        () => {
+            const manager = window.Application?.world?.raceManager;
+            return Boolean(manager?.active && manager.vehicle?.carModel);
+        },
         null,
         {
             timeout: 180000,
         }
     );
     await page.waitForTimeout(1200);
+    // the first visit asks for a name, over the whole view
+    await page
+        .getByRole('button', { name: 'Drive', exact: true })
+        .click({ timeout: 60000 });
     await page.mouse.click(960, 540);
 }
 
@@ -274,15 +316,20 @@ async function collectWheelMetrics(page, carId, screenshotName) {
         });
 
         vehicle.resetWheelVisuals();
-        vehicle.wheelSpinAngle = 0;
+        // the wheels turn with the physics' wheel speeds (rad/s), kept under
+        // half a turn a step so the direction is readable
+        const { wheelOmega } = vehicle.physics;
         vehicle.steerAngle = 0;
         vehicle.steerVisualAngle = 0;
 
+        // a reset keeps the angle driven so far, so start from it at rest
+        wheelOmega.fill(0);
+        vehicle.updateWheelVisuals(0);
         const qStart = wheels.map((wheel) => wheel.object.quaternion.clone());
-        vehicle.speedMps = 14;
+        wheelOmega.fill(5);
         vehicle.updateWheelVisuals(0.2);
         const qForward = wheels.map((wheel) => wheel.object.quaternion.clone());
-        vehicle.speedMps = -14;
+        wheelOmega.fill(-5);
         vehicle.updateWheelVisuals(0.2);
         const qReverse = wheels.map((wheel) => wheel.object.quaternion.clone());
 
@@ -312,7 +359,7 @@ async function collectWheelMetrics(page, carId, screenshotName) {
         });
 
         vehicle.resetWheelVisuals();
-        vehicle.wheelSpinAngle = 0;
+        wheelOmega.fill(0);
         vehicle.steerAngle = 0;
         vehicle.steerVisualAngle = 0;
         vehicle.updateWheelVisuals(0.016);
@@ -349,7 +396,7 @@ async function collectWheelMetrics(page, carId, screenshotName) {
         rm.vehicle.resetToStart();
         rm.setPaused(false);
         rm.vehicle.steerAngle = 0.45;
-        rm.vehicle.speedMps = 12;
+        rm.vehicle.physics.wheelOmega.fill(5);
         rm.vehicle.updateWheelVisuals(0.2);
     });
     await page.waitForTimeout(220);
@@ -368,14 +415,23 @@ async function collectToyotaOrientation(page) {
         const vehicle = rm.vehicle;
         vehicle.resetToStart();
 
-        const modelQuaternion = vehicle.carPivot.quaternion.clone();
-        if (vehicle.carModel) {
-            vehicle.carModel.getWorldQuaternion(modelQuaternion);
-        }
-        const bodyForward = vehicle.forward
-            .clone()
-            .set(0, 0, 1)
-            .applyQuaternion(modelQuaternion)
+        // rear axle to front axle: models differ in which local axis is their nose
+        const axleCenter = (front) => {
+            const wheels = vehicle.wheelRig.filter((wheel) => wheel.front === front);
+            return wheels
+                .reduce((sum, { object }) => {
+                    object.updateWorldMatrix(true, false);
+                    object.geometry.computeBoundingSphere();
+                    return sum.add(
+                        object.geometry.boundingSphere.center
+                            .clone()
+                            .applyMatrix4(object.matrixWorld)
+                    );
+                }, vehicle.forward.clone().set(0, 0, 0))
+                .divideScalar(wheels.length);
+        };
+        const bodyForward = axleCenter(true)
+            .sub(axleCenter(false))
             .setY(0)
             .normalize();
         const vehicleForward = vehicle.forward.clone().setY(0).normalize();
@@ -404,26 +460,32 @@ async function collectToyotaOrientation(page) {
 }
 
 async function collectLapAndLeaderboardEvidence(page) {
-    await page.evaluate(() => {
-        const rm = window.Application.world.raceManager;
-        if (window.__raceValidationCapture) {
+    await page.evaluate(
+        ([lapsPrefix, ghostPrefix]) => {
+            const rm = window.Application.world.raceManager;
             window.__raceValidationCapture.lapCompleted = [];
             window.__raceValidationCapture.leaderboardUpdates = [];
             window.__raceValidationCapture.lapSubmitted = [];
-        }
 
-        window.localStorage.removeItem('yassinverse:nordschleife:ghost:v1');
-        window.localStorage.removeItem('yassinverse:nordschleife:leaderboard:v1');
-        rm.localLeaderboard.entries = [];
-        rm.localLeaderboard.write();
-        rm.pendingLapTimeMs = 0;
-        rm.multiplayer.setLocalPlayerName('RegressionBot');
-        rm.setPaused(false);
-    });
+            Object.keys(window.localStorage)
+                .filter(
+                    (key) =>
+                        key.startsWith(lapsPrefix) ||
+                        key.startsWith(ghostPrefix)
+                )
+                .forEach((key) => window.localStorage.removeItem(key));
+            rm.localLeaderboard.entries = [];
+            rm.localLeaderboard.write();
+            rm.pendingLapTimeMs = 0;
+            rm.multiplayer.setLocalPlayerName('RegressionBot');
+            rm.setPaused(false);
+        },
+        [LAPS_KEY_PREFIX, GHOST_KEY_PREFIX]
+    );
 
     await page.waitForTimeout(150);
 
-    const lapCompletion = await page.evaluate(() => {
+    const lapCompletion = await page.evaluate((lapMs) => {
         const application = window.Application;
         const rm = application.world.raceManager;
         const vehicle = rm.vehicle;
@@ -431,8 +493,12 @@ async function collectLapAndLeaderboardEvidence(page) {
 
         vehicle.active = false;
         const now = application.time.elapsed;
+        // an unseen reset to the start would restart the timer mid lap
+        rm.lastStartResets = vehicle.startResets;
+        rm.lapDirty = false;
+        timer.armed = false;
         timer.lapRunning = true;
-        timer.lapStartMs = now - 36000;
+        timer.lapStartMs = now + 16 - lapMs;
         timer.maxProgress = 0.985;
         timer.previousDistance = -8;
         timer.lastCrossTimestampMs = now - 5000;
@@ -453,7 +519,7 @@ async function collectLapAndLeaderboardEvidence(page) {
             pendingLapTimeMs: rm.pendingLapTimeMs,
             pausedAfterLap: rm.paused,
         };
-    });
+    }, FORCED_LAP_MS);
 
     await page.waitForFunction(
         () => {
@@ -475,23 +541,16 @@ async function collectLapAndLeaderboardEvidence(page) {
         path: path.join(OUT_DIR, 'lap_leaderboard_regression.png'),
     });
 
-    const flowState = await page.evaluate(() => {
+    const flowState = await page.evaluate((lapsPrefix) => {
         const rm = window.Application.world.raceManager;
-        const capture = window.__raceValidationCapture || {
-            lapCompleted: [],
-            leaderboardUpdates: [],
-            lapSubmitted: [],
-        };
+        const capture = window.__raceValidationCapture;
 
-        let localEntries = [];
-        try {
-            localEntries = JSON.parse(
-                window.localStorage.getItem('yassinverse:nordschleife:leaderboard:v1') ||
-                    '[]'
-            );
-        } catch {
-            localEntries = [];
-        }
+        const lapsKey = Object.keys(window.localStorage).find((key) =>
+            key.startsWith(lapsPrefix)
+        );
+        const localEntries = JSON.parse(
+            (lapsKey && window.localStorage.getItem(lapsKey)) || '[]'
+        );
 
         const leaderboardRows = Array.from(
             document.querySelectorAll('.race-hud-board ol li')
@@ -513,7 +572,7 @@ async function collectLapAndLeaderboardEvidence(page) {
             localLeaderboardCount: localEntries.length,
             localLeaderboardTop: localEntries[0] || null,
         };
-    });
+    }, LAPS_KEY_PREFIX);
 
     return {
         forcedLapCompletion: lapCompletion,
@@ -529,11 +588,16 @@ async function collectDriftMetrics(page) {
 
         rm.setPaused(false);
         vehicle.resetToStart();
-        vehicle.speedMps = 20;
-        vehicle.lateralSpeed = 0;
-        vehicle.driftAmount = 0;
         vehicle.smoke.clear();
         vehicle.smokeSpawnCooldown = 0;
+        // rolling at 20 m/s, then full throttle, full left and the handbrake
+        const { physics } = vehicle;
+        physics.vx = 20;
+        physics.wheelOmega.fill(20 / physics.spec.wheelRadius);
+        vehicle.input.reset();
+        ['KeyW', 'KeyA', 'Space'].forEach((code) => {
+            vehicle.input.keyState[code] = true;
+        });
 
         const dt = 1 / 60;
         let maxSlipDeg = 0;
@@ -542,11 +606,7 @@ async function collectDriftMetrics(page) {
         let wrongFacingFrames = 0;
 
         for (let i = 0; i < 280; i++) {
-            vehicle.updateSteering(dt, 1, 1, 1);
-            vehicle.updatePosition(dt);
-            vehicle.groundToCollider(dt);
-            vehicle.updateTransform(dt);
-            vehicle.updateDriftSmoke(dt);
+            vehicle.update(dt);
 
             const velocityPlanar = vehicle.velocity
                 .clone()
@@ -594,12 +654,13 @@ async function collectDriftMetrics(page) {
             );
         }
 
+        vehicle.input.reset();
         return {
             maxSlipDeg,
             maxVisualDeg,
             maxDriftIntensity,
             wrongFacingFrames,
-            smokeParticleCount: vehicle.smoke.root.children.length,
+            smokeParticleCount: vehicle.smoke.alive,
         };
     });
 
@@ -609,33 +670,86 @@ async function collectDriftMetrics(page) {
     return drift;
 }
 
+// what has to hold, by name. returns the names that don't
+function failedChecks({ steering, wheelChecks, toyotaOrientation, lapFlow, drift }) {
+    const checks = {
+        'steering left and right turns the car opposite ways':
+            Math.abs(steering.yawDeltaA) > 0.05 &&
+            Math.abs(steering.yawDeltaD) > 0.05 &&
+            steering.yawDeltaA * steering.yawDeltaD < 0,
+        'the Toyota faces down the track':
+            toyotaOrientation.bodyVsTrackDot > 0.95 &&
+            toyotaOrientation.bodyVsVehicleDot > 0.95,
+        'a completed lap is announced with its time': lapFlow.lapCompletedEvents.some(
+            (lap) => Math.abs(lap.lapTimeMs - FORCED_LAP_MS) < 1
+        ),
+        'the lap is submitted under the player name': lapFlow.lapSubmittedEvents.some(
+            (lap) => lap.name === 'RegressionBot'
+        ),
+        'the lap is on the hud board': lapFlow.leaderboardRows.some((row) =>
+            row.join(' ').includes('RegressionBot')
+        ),
+        'the lap is stored on the device':
+            lapFlow.localLeaderboardTop?.name === 'RegressionBot',
+        'the handbrake starts a drift': drift.maxSlipDeg > 10 && drift.maxDriftIntensity > 0.1,
+        'a drift makes smoke': drift.smokeParticleCount > 0,
+    };
+    for (const [carId, wheels] of Object.entries(wheelChecks)) {
+        checks[`${carId} has four wheels and no brake parts in them`] =
+            wheels.wheelRigCount === 4 && wheels.nonBrakeNodes;
+        checks[`${carId} wheels spin both ways`] =
+            wheels.spinChecks.length > 0 &&
+            wheels.spinChecks.every((wheel) => wheel.oppositeDirection);
+        checks[`${carId} front wheels steer`] =
+            wheels.frontSteerDelta.length > 0 && wheels.frontSteerAllChanged;
+    }
+    return Object.keys(checks).filter((name) => !checks[name]);
+}
+
 (async () => {
     ensureOutDir();
+
+    const server = process.env.RACE_VALIDATION_URL ? null : await serveBuild();
+    const url = new URL(process.env.RACE_VALIDATION_URL || server.url);
+    url.searchParams.set('raceDebug', '1');
+    url.searchParams.set('mpmock', '1');
 
     const browser = await chromium.launch({
         headless: true,
         args: ['--use-angle=swiftshader', '--disable-gpu'],
     });
-    const context = await browser.newContext({
-        viewport: { width: 1920, height: 1080 },
-    });
-    const page = await context.newPage();
-
-    const logs = {
-        pageErrors: [],
-        consoleErrors: [],
-        consoleWarnings: [],
-    };
-
-    page.on('pageerror', (error) => logs.pageErrors.push(String(error)));
-    page.on('console', (msg) => {
-        const text = msg.text();
-        if (msg.type() === 'error') logs.consoleErrors.push(text);
-        if (msg.type() === 'warning') logs.consoleWarnings.push(text);
-    });
 
     try {
-        await ensureRaceStarted(page);
+        const context = await browser.newContext({
+            viewport: { width: 1920, height: 1080 },
+        });
+        const blockedUrls = new Set();
+        await context.route(
+            (requestUrl) => requestUrl.origin !== url.origin,
+            (route) => {
+                blockedUrls.add(route.request().url());
+                return route.abort();
+            }
+        );
+        const page = await context.newPage();
+
+        const logs = {
+            pageErrors: [],
+            consoleErrors: [],
+            consoleWarnings: [],
+        };
+
+        page.on('pageerror', (error) => logs.pageErrors.push(String(error)));
+        page.on('console', (msg) => {
+            const text = msg.text();
+            // the browser's own report of a request blocked above
+            if (msg.type() === 'error' && !blockedUrls.has(msg.location().url)) {
+                logs.consoleErrors.push(text);
+            }
+            if (msg.type() === 'warning') logs.consoleWarnings.push(text);
+        });
+
+        await ensureRaceStarted(page, url.toString());
         await setupRaceEventCapture(page);
 
         const steering = await collectSteeringMetrics(page);
@@ -653,18 +767,21 @@ async function collectDriftMetrics(page) {
         const lapFlow = await collectLapAndLeaderboardEvidence(page);
         const drift = await collectDriftMetrics(page);
 
-        const results = {
-            url: URL,
-            metrics: {
-                steering,
-                wheelChecks: {
-                    'amg-c63s-coupe': wheelC63s,
-                    'toyota-crown-platinum': wheelToyota,
-                },
-                toyotaOrientation,
-                lapFlow,
-                drift,
+        const metrics = {
+            steering,
+            wheelChecks: {
+                'amg-c63s-coupe': wheelC63s,
+                'toyota-crown-platinum': wheelToyota,
             },
+            toyotaOrientation,
+            lapFlow,
+            drift,
+        };
+        const failed = failedChecks(metrics);
+        const results = {
+            url: url.toString(),
+            failedChecks: failed,
+            metrics,
             logs: {
                 pageErrorCount: logs.pageErrors.length,
                 consoleErrorCount: logs.consoleErrors.length,
@@ -672,6 +789,7 @@ async function collectDriftMetrics(page) {
                 pageErrors: logs.pageErrors,
                 consoleErrors: logs.consoleErrors,
                 consoleWarnings: logs.consoleWarnings,
+                blockedUrls: [...blockedUrls],
             },
             screenshots: [
                 'steering_A_regression.png',
@@ -684,18 +802,26 @@ async function collectDriftMetrics(page) {
             ],
         };
 
-        fs.writeFileSync(
-            path.join(OUT_DIR, 'regression-validation-results.json'),
-            JSON.stringify(results, null, 2)
-        );
+        const resultsPath = path.join(OUT_DIR, 'regression-validation-results.json');
+        fs.writeFileSync(resultsPath, JSON.stringify(results, null, 2));
 
+        failed.forEach((name) => console.error(`FAIL: ${name}`));
         if (logs.pageErrors.length > 0 || logs.consoleErrors.length > 0) {
             console.error(
                 `Regression validation observed ${logs.pageErrors.length} page error(s) and ${logs.consoleErrors.length} console error(s).`
             );
+            [...logs.pageErrors, ...logs.consoleErrors].forEach((text) => console.error(`  ${text}`));
+        }
+        if (failed.length > 0 || logs.pageErrors.length > 0 || logs.consoleErrors.length > 0) {
             process.exitCode = 1;
+        } else {
+            console.log(`Race validation passed, metrics in ${path.relative(ROOT, resultsPath)}.`);
         }
     } finally {
         await browser.close();
+        server?.stop();
     }
-})();
+})().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});

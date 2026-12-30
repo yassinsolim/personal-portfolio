@@ -6,11 +6,15 @@
 //
 //   node scripts/perf/serve-build.mjs [--dir build] [--config site.json]
 //     [--port 8443] [--host 0.0.0.0] [--cert cert.pem --key key.pem] [--log]
+//     [--http]
 //
 // headless chromium on macos can't reach 127.0.0.1, use the lan ip. the
 // certificate is self signed, so browsers need --ignore-certificate-errors.
+// --http drops tls and http/2 (no openssl needed), for checks that don't
+// measure loading. --port 0 picks a free port, printed once it listens.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import http2 from 'node:http2';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -27,6 +31,7 @@ const dir = path.resolve(root, arg('dir', 'build'));
 const port = Number(arg('port', '8443'));
 const host = arg('host', '0.0.0.0');
 const log = args.includes('--log');
+const plain = args.includes('--http');
 
 const ensureCert = () => {
     const cert = arg('cert', '');
@@ -161,7 +166,9 @@ const resolveFile = (pathname) => {
 };
 
 const rules = loadRules();
-const server = http2.createSecureServer({ ...ensureCert(), allowHTTP1: true });
+const server = plain
+    ? http.createServer()
+    : http2.createSecureServer({ ...ensureCert(), allowHTTP1: true });
 
 server.on('request', (req, res) => {
     try {
@@ -225,5 +232,5 @@ const handle = (req, res) => {
 };
 
 server.listen(port, host, () => {
-    console.log(`[serve-build] https://${host}:${port}/ from ${path.relative(root, dir) || '.'} (${rules.length} header rules)`);
+    console.log(`[serve-build] ${plain ? 'http' : 'https'}://${host}:${server.address().port}/ from ${path.relative(root, dir) || '.'} (${rules.length} header rules)`);
 });
