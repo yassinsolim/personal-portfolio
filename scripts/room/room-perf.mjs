@@ -20,8 +20,9 @@ const opt = (name, fallback) => {
 const builds = [];
 args.forEach((arg, i) => {
     if (arg === '--build') {
-        const [label, url] = args[i + 1].split('=');
-        builds.push({ label, url });
+        // the url can have an = of its own, in its query
+        const [label, ...url] = args[i + 1].split('=');
+        builds.push({ label, url: url.join('=') });
     }
 });
 const runs = Number(opt('runs', 2));
