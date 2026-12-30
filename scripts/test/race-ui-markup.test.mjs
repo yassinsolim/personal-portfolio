@@ -36,7 +36,7 @@ test('the pause menu says which options are on', () => {
     const html = renderToStaticMarkup(
         createElement(PauseMenu, {
             track: 'drift',
-            tab: 'race',
+            tab: 'quick',
             building: false,
             carId: '',
             bestLapMs: 0,
@@ -62,9 +62,9 @@ test('the pause menu says which options are on', () => {
         })
     );
     const pressed = (label) => html.match(new RegExp(`<button[^>]*aria-pressed="(true|false)"[^>]*>(?:<[^>]*>)*${label}`))?.[1];
-    assert.equal(pressed('Drift park'), 'true');
+    assert.equal(pressed('Drift Park'), 'true');
     assert.equal(pressed('Nordschleife'), 'false');
-    assert.equal(pressed('Sport \\(drift\\)'), 'true');
+    assert.equal(pressed('Sport'), 'true');
     assert.equal(pressed('Standard'), 'false');
 });
 

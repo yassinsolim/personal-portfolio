@@ -8,9 +8,8 @@ import './dom-shim.mjs';
 import './ts-hooks.mjs';
 
 const THREE = await import('three');
-const { buildKitParts } = await import(
-    '../../src/Application/Racing/Garage/bodyKit.ts'
-);
+const { buildKit } = await import('../../src/Application/Racing/Garage/bodyKit.ts');
+const { measureDeck } = await import('../../src/Application/Racing/Garage/rearDeck.ts');
 
 const WIDTH = 1.9;
 const LENGTH = 4.6;
@@ -19,7 +18,8 @@ const lid = (x, z) =>
     Math.abs(x) < WIDTH / 2 && z > -LENGTH / 2 && z < LENGTH / 2 ? 1 : null;
 
 const ducktail = () => {
-    const { children } = buildKitParts('ducktail', lid, WIDTH, LENGTH);
+    const deck = measureDeck(lid, () => null, 0, WIDTH / 2, -LENGTH / 2);
+    const { children } = buildKit('ducktail', deck);
     assert.equal(children.length, 1);
     return children[0].geometry;
 };
