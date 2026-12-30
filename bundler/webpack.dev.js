@@ -1,6 +1,5 @@
 const path = require('path')
 const fs = require('fs')
-const os = require('os')
 const { merge } = require('webpack-merge')
 const commonConfiguration = require('./webpack.common.js')
 const portFinderSync = require('portfinder-sync')
@@ -8,39 +7,23 @@ const workerHeaders = require('../scripts/worker-headers.js')
 
 const shouldExportScene = process.env.EXPORT_SCENE === '1'
 const MAX_EXPORT_BYTES = 100 * 1024 * 1024
+// the server only listens on this machine; the first is the one it binds
+const HOSTS = ['127.0.0.1', 'localhost']
+const PORT = portFinderSync.getPort(8080)
+// the live reload socket, on whichever port was free
+const liveReload = HOSTS.map((host) => `ws://${host}:${PORT}`).join(' ')
 const devSecurityHeaders = {
     'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
     'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; font-src 'self' data:; connect-src 'self' blob: ws://127.0.0.1:8080 ws://localhost:8080 https://qdepbyxxzbdknkfgpwyl.supabase.co wss://qdepbyxxzbdknkfgpwyl.supabase.co; frame-src https://os.yassin.app http://localhost:3000; worker-src 'self'; form-action 'self'; frame-ancestors 'none'"
+    'Content-Security-Policy': `default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; font-src 'self' data:; connect-src 'self' blob: ${liveReload} https://qdepbyxxzbdknkfgpwyl.supabase.co wss://qdepbyxxzbdknkfgpwyl.supabase.co; frame-src https://os.yassin.app http://localhost:3000; worker-src 'self'; form-action 'self'; frame-ancestors 'none'`
 }
 
 const infoColor = (_message) =>
 {
     return `\u001b[1m\u001b[34m${_message}\u001b[39m\u001b[22m`
-}
-
-const getLocalIpAddress = () =>
-{
-    const interfaces = os.networkInterfaces()
-    for (const entries of Object.values(interfaces))
-    {
-        if (!entries)
-        {
-            continue
-        }
-        for (const entry of entries)
-        {
-            if (entry && entry.family === 'IPv4' && !entry.internal)
-            {
-                return entry.address
-            }
-        }
-    }
-
-    return '127.0.0.1'
 }
 
 module.exports = merge(
@@ -55,11 +38,11 @@ module.exports = merge(
         },
         devServer:
         {
-            host: '127.0.0.1',
-            port: portFinderSync.getPort(8080),
+            host: HOSTS[0],
+            port: PORT,
             open: shouldExportScene ? '/?export=1&save=1' : true,
             server: 'http',
-            allowedHosts: ['127.0.0.1', 'localhost'],
+            allowedHosts: HOSTS,
             headers: (req) =>
             {
                 const pathname = new URL(req.url, 'http://localhost').pathname
@@ -147,11 +130,13 @@ module.exports = merge(
                         const nextTotal = totalBytes + chunk.length
                         if (nextTotal > MAX_EXPORT_BYTES)
                         {
+                            // the rest of the upload is read and dropped: closing
+                            // the socket here can lose the answer
                             aborted = true
+                            chunks.length = 0
                             res.statusCode = 413
                             res.setHeader('Content-Type', 'application/json')
                             res.end(JSON.stringify({ ok: false, error: 'Payload too large' }))
-                            req.destroy()
                             return
                         }
 
@@ -161,6 +146,11 @@ module.exports = merge(
 
                     req.on('error', (error) =>
                     {
+                        if (aborted)
+                        {
+                            return
+                        }
+
                         res.statusCode = 500
                         res.setHeader('Content-Type', 'application/json')
                         res.end(JSON.stringify({ ok: false, error: error.message }))
@@ -173,11 +163,9 @@ module.exports = merge(
             {
                 const address = devServer.server.address()
                 const port = address && typeof address === 'object' ? address.port : devServer.options.port
-                const localIp = getLocalIpAddress()
-                const domain1 = `http://${localIp}:${port}`
-                const domain2 = `http://localhost:${port}`
-                
-                console.log(`Project running at:\n  - ${infoColor(domain1)}\n  - ${infoColor(domain2)}`)
+                const urls = HOSTS.map((host) => infoColor(`http://${host}:${port}`))
+
+                console.log(`Project running at:\n  - ${urls.join('\n  - ')}`)
             }
         }
     }
