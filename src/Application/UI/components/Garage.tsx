@@ -626,9 +626,13 @@ const Garage = ({
                 >
                     <div className="garage-stage-hint">
                         <span>
-                            {inside
-                                ? 'Cabin View · Drag to look around · Hold W to rev cluster'
-                                : 'Drag to orbit · Q/E tabs · V cabin · Hold W to rev'}
+                            {inside ? 'Cabin View · Drag to look around' : 'Drag to orbit'}
+                            <span className="garage-stage-keys">
+                                {' · '}
+                                {inside
+                                    ? 'Hold W to rev cluster'
+                                    : 'Q/E tabs · V cabin · Hold W to rev'}
+                            </span>
                         </span>
                     </div>
                 </div>
