@@ -3561,6 +3561,20 @@ button:hover:not(:disabled) > .track-map {
     pointer-events: auto;
 }
 
+/* the smallest phone (320px) must hold the whole bottom row: two steer
+   buttons, then Reset, Brake and Gas, with the paddings and the gaps.
+   floors 46/50/54 at a 8px cluster gap and a 16px row gap leave 18px spare */
+@media (max-width: 374px) {
+    .race-touch-controls {
+        gap: 16px;
+        padding: 0 10px;
+    }
+
+    .race-touch-cluster {
+        gap: 8px;
+    }
+}
+
 .race-touch-button {
     min-width: clamp(54px, 13vw, 86px);
     min-height: clamp(48px, 12vw, 72px);
@@ -3588,6 +3602,21 @@ button:hover:not(:disabled) > .track-map {
     min-width: clamp(58px, 12vw, 80px);
     min-height: clamp(40px, 10vw, 58px);
     font-size: clamp(11px, 2.1vw, 14px);
+}
+
+/* at 320px the small floors keep every button, and Gas, inside the screen */
+@media (max-width: 374px) {
+    .race-touch-button {
+        min-width: clamp(50px, 13vw, 86px);
+    }
+
+    .race-touch-secondary {
+        min-width: clamp(46px, 11vw, 70px);
+    }
+
+    .race-touch-reset {
+        min-width: clamp(54px, 12vw, 80px);
+    }
 }
 
 .race-rotate-hint,
@@ -5295,6 +5324,22 @@ body.race-mode-touch .race-minimap {
 
 @media (max-width: 1320px) {
     .garage-bars-inline {
+        display: none;
+    }
+}
+
+/* no keyboard on a phone: the Q/E and V hints mean nothing there, and the
+   tabs and the view toggle are buttons the finger presses instead */
+@media (pointer: coarse) {
+    .garage-nav-key,
+    .garage-view-key {
+        display: none;
+    }
+}
+
+/* the stage hint's keyboard part goes with them; dragging works everywhere */
+@media (pointer: coarse) {
+    .garage-stage-keys {
         display: none;
     }
 }
