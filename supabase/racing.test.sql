@@ -54,6 +54,7 @@ declare
   ok boolean;
   lap uuid;
   bad record;
+  saved text;
 begin
   set local role anon;
   for bad in
@@ -66,21 +67,23 @@ begin
       ('QA', 400000, 'bmw-e92-m3@v3~tNOT_ok', 'a bad tune code'),
       ('QA', 400000, 'bmw-e92-m3@v3; drop', 'junk after the car id'),
       ('   ', 400000, 'bmw-e92-m3@v3', 'a blank name'),
-      (E'QA\u0007x', 400000, 'bmw-e92-m3@v3', 'a control character in the name'),
       ('seventeen chars!!', 400000, 'bmw-e92-m3@v3', 'a 17 character name')
     ) as t(name, ms, car, what)
   loop
     begin
       insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values (bad.name, bad.ms, bad.car);
       ok := true;
-    exception when check_violation or insufficient_privilege then ok := false;
+    exception when check_violation or insufficient_privilege or invalid_parameter_value then ok := false;
     end;
     if ok then raise exception '% was accepted', bad.what; end if;
   end loop;
 
   -- the edges and a tuned lap are fine
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA', 180000, 'toyota-crown-platinum@v3');
-  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA hyper', 180000, 'porsche-918-spyder@v4~t0a1b2c3d4ex4');
+  -- a control character is stripped from the name, not refused
+  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values (E'QA\u0007 hyper', 180000, 'porsche-918-spyder@v4~t0a1b2c3d4ex4') returning name into saved;
+  if saved <> 'QA hyper' then raise exception 'a control character stayed in the name'; end if;
+  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA c43', 400000, 'amg-c43-coupe@v3');
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA w16', 180000, 'bugatti-chiron-super-sport@v4~t0a1b2c3d4exj21');
   insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA tuned', 400000, 'amg-one@v3~t0a1b2c3d4e') returning id into lap;
 
@@ -210,7 +213,7 @@ begin
     begin
       insert into public.drift_park_scores (name, score, lap_time_ms, car_id) values (bad.name, bad.score, bad.ms, bad.car);
       ok := true;
-    exception when check_violation or insufficient_privilege then ok := false;
+    exception when check_violation or insufficient_privilege or invalid_parameter_value then ok := false;
     end;
     if ok then raise exception '% was accepted', bad.what; end if;
   end loop;
@@ -795,6 +798,28 @@ begin
     raise exception 'the drift board was %', got;
   end if;
   reset role;
+
+
+  -- Column grant check: anon cannot insert or update created_at on ghost replays
+  if has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'created_at', 'INSERT')
+     or has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'created_at', 'UPDATE') then
+    raise exception 'anon must not have insert/update privilege on ghost created_at';
+  end if;
+  if not has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'samples', 'INSERT')
+     or not has_column_privilege('anon', 'public.nordschleife_ghost_replays', 'samples', 'UPDATE') then
+    raise exception 'anon must retain insert/update privilege on ghost samples';
+  end if;
+
+  -- Guest name with zero-width / bidi characters cannot bypass taken-name check
+  perform set_config('request.headers', '{"sb-forwarded-for":"198.51.100.77"}', true);
+  begin
+    insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id)
+      values (E'QA Pro\u200b', 410000, 'bmw-e92-m3@v99');
+    raise exception 'zero-width guest name bypassed taken-name check';
+  exception when unique_violation then
+    null;
+  end;
+  perform set_config('request.headers', '', true);
 
   delete from public.nordschleife_leaderboard where car_id like '%@v9%';
   delete from public.drift_park_scores where car_id like '%@d99%';

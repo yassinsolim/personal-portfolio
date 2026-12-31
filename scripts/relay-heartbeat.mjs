@@ -44,9 +44,12 @@ export async function probeRelay(host = HOST, port = PORT, { tries = 3, wait = 3
         for (let attempt = 0; attempt < tries; attempt++) {
             const answered = new Promise((resolve) => {
                 const timer = setTimeout(() => resolve(false), wait);
-                socket.once('message', (packet) => { clearTimeout(timer); resolve(isChallenge(packet)); });
+                const done = (ok) => { clearTimeout(timer); resolve(ok); };
+                // anything else that reaches the port isn't the answer: keep listening
+                socket.on('message', (packet) => { if (isChallenge(packet)) done(true); });
+                // a send that fails (no route) is a try without an answer, not a crash
+                socket.send(hello(), port, address, (error) => { if (error) done(false); });
             });
-            socket.send(hello(), port, address);
             if (await answered) return true;
             socket.removeAllListeners('message');
         }

@@ -13,24 +13,14 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pickCars } from './lib/car-ids.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'docs', 'audio-samples');
 const harnessDir = path.join(root, '.tmp-validation', 'audio-harness');
 
-const ALL_CARS = [
-    'amg-one',
-    'bmw-e92-m3',
-    'amg-c63-507',
-    'amg-c63s-coupe',
-    'bmw-f82-m4',
-    'bmw-f90-m5-competition',
-    'bmw-m8-competition-coupe',
-    'mercedes-gt63s-edition-one',
-    'toyota-crown-platinum',
-];
-const cars = process.argv.slice(2).length ? process.argv.slice(2) : ALL_CARS;
+const cars = pickCars(process.argv.slice(2));
 
 const buildHarness = () =>
     new Promise((resolve, reject) => {

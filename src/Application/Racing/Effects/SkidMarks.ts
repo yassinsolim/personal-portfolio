@@ -31,6 +31,8 @@ const fragmentShader = /* glsl */ `
         // softer at the tread edges
         float edge = 1.0 - pow(abs(vSide - 0.5) * 2.0, 3.0);
         gl_FragColor = vec4(vec3(0.012, 0.012, 0.014), vAlpha * edge * 0.72);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
     }
 `;
 
@@ -126,21 +128,18 @@ export default class SkidMarks {
         this.cursor = (this.cursor + 1) % SEGMENTS;
         const positions = this.positions.array as Float32Array;
         const marks = this.marks.array as Float32Array;
-        const base = i * 12;
-        const lift = up.clone().multiplyScalar(LIFT);
-        const corners = [
-            previous.clone().add(this.across).add(lift),
-            previous.clone().sub(this.across).add(lift),
-            contact.clone().add(this.across).add(lift),
-            contact.clone().sub(this.across).add(lift),
-        ];
-        corners.forEach((corner, k) => {
-            positions[base + k * 3] = corner.x;
-            positions[base + k * 3 + 1] = corner.y;
-            positions[base + k * 3 + 2] = corner.z;
+        const mark = Math.min(1, 0.35 + slide * 0.8);
+        const { across } = this;
+        for (let k = 0; k < 4; k++) {
+            const end = k < 2 ? previous : contact;
+            const side = k % 2 ? -1 : 1;
+            const p = i * 12 + k * 3;
+            positions[p] = end.x + across.x * side + up.x * LIFT;
+            positions[p + 1] = end.y + across.y * side + up.y * LIFT;
+            positions[p + 2] = end.z + across.z * side + up.z * LIFT;
             marks[i * 8 + k * 2] = this.time;
-            marks[i * 8 + k * 2 + 1] = Math.min(1, 0.35 + slide * 0.8);
-        });
+            marks[i * 8 + k * 2 + 1] = mark;
+        }
         previous.copy(contact);
         this.dirty = true;
     }

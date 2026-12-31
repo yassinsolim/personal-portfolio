@@ -209,6 +209,22 @@ def koenigsegg_v8():
     )
 
 
+def mercedes_m276():
+    # mercedes m276 de 30 al (amg c43): 3.0 60 degree v6, even 120 degree
+    # firing, order 1-4-3-6-2-5 (1-3 right bank), a turbo close to each bank.
+    # a tuned car on an open system: less silencing and more rasp than stock
+    fire = firing_angles([1, 4, 3, 6, 2, 5], [120])
+    right = Path([1, 2, 3], [0.38, 0.40, 0.42], pipe_m=1.5, tail_m=0.25, gain=1.0)
+    left = Path([4, 5, 6], [0.42, 0.40, 0.39], pipe_m=1.56, tail_m=0.25, delay_ms=0.2, gain=0.97)
+    return EngineSpec(
+        name="mercedes-m276", cylinders=6, fire_deg=fire, paths=[right, left],
+        redline=6550, idle=700, turbo=0.5, muffler_hz=2100, pipe_reflect=-0.32,
+        runner_reflect=-0.42, blowdown_ms=0.95, intake=0.07, intake_hz=850,
+        rasp=0.12, rasp_hz=3300, mech=0.028, jitter_amp=0.045, jitter_deg=0.24,
+        cyl_spread=0.035, low_boost_db=2.0, crowding=0.3, seed=276,
+    )
+
+
 def amg_m158():
     # mercedes-amg m158 (pagani huayra): 6.0 twin turbo 60 degree v12, even
     # 60 degree firing, a turbo per bank. the firing order is taken from

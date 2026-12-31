@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import eventBus from '../EventBus';
+import { createDrag } from '../drag';
 import { carOptions } from '../../carOptions';
 import { formatTime } from './RaceHudGauges';
 import { WATCH_RATES, type WatchControl } from '../../Racing/Ghost/watchClock';
@@ -19,7 +20,9 @@ const control = (state: WatchControl) => eventBus.dispatch('race:watchControl', 
 // the view but this bar. drag looks around the car, scroll zooms, space
 // pauses, the arrows skip 10 s and esc goes back to the lap's card
 const WatchMode = ({ entry, durationMs, onBack }: Props) => {
-    const drag = useRef<{ x: number; y: number } | null>(null);
+    const [drag] = useState(() =>
+        createDrag((dx, dy) => eventBus.dispatch('race:watchOrbit', { dx, dy }))
+    );
     const [hud, setHud] = useState<WatchHud>({ timeMs: 0, speedKph: 0, playing: true, rate: 1 });
     const playing = useRef(true);
     playing.current = hud.playing;
@@ -49,21 +52,7 @@ const WatchMode = ({ entry, durationMs, onBack }: Props) => {
         <div
             className="race-photo race-watch"
             data-prevent-click
-            onPointerDown={(e) => {
-                drag.current = { x: e.clientX, y: e.clientY };
-                (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-            }}
-            onPointerMove={(e) => {
-                if (!drag.current) return;
-                eventBus.dispatch('race:watchOrbit', {
-                    dx: e.clientX - drag.current.x,
-                    dy: e.clientY - drag.current.y,
-                });
-                drag.current = { x: e.clientX, y: e.clientY };
-            }}
-            onPointerUp={() => {
-                drag.current = null;
-            }}
+            {...drag}
             onWheel={(e) => eventBus.dispatch('race:watchZoom', { delta: e.deltaY })}
         >
             <div className="race-watch-tag" onPointerDown={(e) => e.stopPropagation()}>

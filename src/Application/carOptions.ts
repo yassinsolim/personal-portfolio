@@ -3,10 +3,14 @@ export type CarOption = {
     label: string;
     resourceName: string;
     modelPath: string;
+    // too heavy for a weak gpu even up close, which gets <model>.close.glb
+    // there instead (scripts/optimize-models.mjs --close)
+    closeModel?: boolean;
     lengthMeters: number;
     race: CarRaceConfig;
     windowTint?: CarWindowTint;
     paint?: CarPaint;
+    raceFinish?: CarRaceFinish;
     preload?: boolean;
 };
 
@@ -24,6 +28,23 @@ export type CarPaint = {
     metalness: number;
     roughness: number;
     clearcoatRoughness?: number;
+};
+
+// what the race and the garage would otherwise soften (RaceVehicle.ts)
+export type CarRaceFinish = {
+    // how sharp the clearcoats may stay. dark paint takes a sharp one: it has
+    // no white blowout in the sun to soften, and a soft one turns black grey
+    coatRoughness: number;
+    // lights that stay brighter than the usual cap, by material name
+    glow?: Record<string, number>;
+    // how much of the surroundings a material mirrors, by name. black gloss
+    // turns grey under a ceiling of lamps with all of it
+    reflect?: Record<string, number>;
+    // cabin parts a weak gpu shouldn't shine: ones whose metal is only in
+    // their picture, which it can't read, and ones the cabin lamp washes grey
+    matte?: string[];
+    // bare metal, by name: it mirrors a studio's lamps, not the place it's in
+    metal?: string[];
 };
 
 export type DrivetrainType = 'RWD' | 'AWD' | 'FWD';
@@ -82,7 +103,6 @@ export type CarRaceConfig = {
     cameraFollowDistanceOffsetMeters?: number;
     startForwardOffsetMeters?: number;
     allowRwdDrift?: boolean;
-    wheelSpinDirectionMultiplier?: 1 | -1;
     wheelNodeMap?: {
         frontLeft?: string[];
         frontRight?: string[];
@@ -122,6 +142,129 @@ export type CarRaceConfig = {
 };
 
 export const carOptions: CarOption[] = [
+    // the owner's own car: a 2019 C43 with a stage 2 style tune, 5 split spoke
+    // wheels, a lip, skirts, a high kick spoiler and quad tips. gearing and
+    // limiter are mercedes', the engine figures are an estimate
+    {
+        id: 'amg-c43-coupe',
+        label: 'Mercedes-AMG C43 Coupe',
+        resourceName: 'carModelAmgC43Coupe',
+        modelPath:
+            'models/Cars/2019_mercedes-amg_c43_coupe/source/2019_mercedes-amg_c43_coupe.glb',
+        // the lip and the spoiler add 3 cm to the C63's body it's built on
+        lengthMeters: 4.787,
+        windowTint: {
+            materials: ['c43mat_glass1'],
+            opacity: 0.93,
+            windshieldOpacity: 0.4,
+            color: 0x010102,
+        },
+        raceFinish: {
+            coatRoughness: 0.05,
+            // the lamps' own light sources are named for what switches them:
+            // Headlight_DRL and _Beam, Taillight_Tail, _Stop and _Reverse
+            glow: {
+                c43MAT_Ambient: 1.6,
+                c43MAT_Lights1: 1,
+                c43MAT_Headlight_DRL: 1,
+                c43MAT_Taillight_Tail: 0.8,
+            },
+            reflect: {
+                c43MAT_Spoiler_Black: 0.4,
+                c43MAT_Gloss_Black: 0.5,
+                c43MAT_Piano_Black: 0.28,
+                c43MAT_Glass1: 0.42,
+                c43MAT_Lamp_Lens_Clear: 3,
+                c43MAT_Taillight_Lens: 1.2,
+            },
+            matte: ['c43MAT_Trim', 'c43MAT_Details_MAT1', 'c43MAT_Details_INT1', 'c43MAT_Piano_Black', 'c43MAT_Ambient'],
+            metal: [
+                'c43MAT_Rim_Silver',
+                'c43MAT_Rim_Lip',
+                'c43MAT_Badge_Chrome',
+                'c43MAT_Headlight_Chrome',
+            ],
+        },
+        race: {
+            visualForwardAxis: 'positiveZ',
+            wheelNodeMap: {
+                frontLeft: ['3DWheel_Front_L', 'polySurface1_whee'],
+                frontRight: ['3DWheel_Front_R', 'polySurface237_whee'],
+                rearLeft: ['3DWheel_Rear_L', 'polySurface473_whee'],
+                rearRight: ['3DWheel_Rear_R', 'polySurface671_whee'],
+            },
+            drivetrain: 'AWD',
+            topSpeedKph: 250,
+            // no test of the tuned car: what the game's physics gives
+            zeroToHundredSec: 3.6,
+            speedLimitKph: 250,
+            massKg: 1800,
+            wheelRadiusMeters: 0.345,
+            // the optional factory 19s
+            tyres: { front: '225/40 R19', rear: '255/35 R19' },
+            transmission: {
+                type: 'automatic',
+                name: 'AMG SPEEDSHIFT TCT 9G, torque converter',
+                shiftTime: 0.15,
+                shiftTorque: 0.4,
+                launchRpm: 2800,
+                converterRatio: 1.8,
+            },
+            idleRpm: 700,
+            redlineRpm: 6550,
+            tachMaxRpm: 8000,
+            shiftUpRpm: 6400,
+            shiftDownRpm: 2300,
+            finalDrive: 3.07,
+            gearRatios: [5.35, 3.24, 2.25, 1.64, 1.21, 1.0, 0.86, 0.72, 0.6],
+            reverseRatio: 4.8,
+            steerRateLow: 0.74,
+            steerRateHigh: 1.56,
+            maxSteerAngleDeg: 33,
+            brakeDecel: 42,
+            physics: {
+                powerKw: 350,
+                powerRpm: 6000,
+                torqueNm: 640,
+                torqueRpm: 2500,
+                // between the published stage 1 (450 hp, 600 Nm) and stage 2
+                // (480 hp, 650 Nm) tunes, on the stock engine's shape
+                torqueCurve: [
+                    [700, 260],
+                    [1000, 330],
+                    [1500, 440],
+                    [2000, 560],
+                    [2500, 640],
+                    [5000, 640],
+                    [5500, 603],
+                    [6000, 557],
+                    [6250, 530],
+                    [6550, 490],
+                ],
+                weightFront: 0.55,
+                cgHeight: 0.49,
+                tireGrip: 1.15,
+                // fitted with the stock curve to Car and Driver's times
+                cdA: 0.8,
+                frontTorqueShare: 0.31,
+            },
+            references: [
+                {
+                    label: 'Mercedes-Benz USA 2018 C43 Coupe specifications',
+                    url: 'https://media.mbusa.com/news/specs-2018-mercedes-amg-c43-coupe',
+                },
+                {
+                    label: 'Mercedes-AMG C43 Coupe facelift press data',
+                    url: 'https://emercedesbenz.com/autos/mercedes-benz/c-class/mercedes_amg_c43_coupe_cabriolet',
+                },
+                {
+                    label: 'M276 stage 1 and 2 figures',
+                    url: 'https://d-syncworks.com/tune/m276/amg-c-43',
+                },
+            ],
+        },
+        preload: true,
+    },
     {
         id: 'amg-one',
         label: 'Mercedes-AMG One',
@@ -218,7 +361,6 @@ export const carOptions: CarOption[] = [
                 },
             ],
         },
-        preload: true,
     },
     {
         id: 'bmw-e92-m3',
@@ -413,7 +555,6 @@ export const carOptions: CarOption[] = [
                 rearLeft: ['3DWheel_Rear_L', 'polySurface473_whee'],
                 rearRight: ['3DWheel_Rear_R', 'polySurface671_whee'],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'RWD',
             topSpeedKph: 290,
             zeroToHundredSec: 3.9,
@@ -583,7 +724,6 @@ export const carOptions: CarOption[] = [
                     'polySurface939',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 305,
             zeroToHundredSec: 3.3,
@@ -674,7 +814,6 @@ export const carOptions: CarOption[] = [
                     '3DWheel Rear R',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 305,
             zeroToHundredSec: 3.2,
@@ -749,6 +888,7 @@ export const carOptions: CarOption[] = [
         resourceName: 'carModelMercedesGt63sEditionOne',
         modelPath:
             'models/Cars/mercedes_benz_gt63s_edition_one/source/gt63s_edition1.glb',
+        closeModel: true,
         lengthMeters: 5.054,
         windowTint: {
             materials: ['window tint 20', 'glass'],
@@ -774,7 +914,6 @@ export const carOptions: CarOption[] = [
                     'Mesh.010',
                 ],
             },
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             topSpeedKph: 315,
             zeroToHundredSec: 3.2,
@@ -844,13 +983,13 @@ export const carOptions: CarOption[] = [
         resourceName: 'carModelToyotaCrownPlatinum',
         modelPath:
             'models/Cars/toyota_crown_2025/source/toyota_crown_2025.glb',
+        closeModel: true,
         lengthMeters: 4.98,
         race: {
             visualForwardAxis: 'negativeZ',
             visualYawOffsetDeg: 0,
             groundOffsetMeters: 0,
             startForwardOffsetMeters: 0,
-            wheelSpinDirectionMultiplier: -1,
             drivetrain: 'AWD',
             wheelNodeMap: {
                 frontLeft: ['316_black_0'],
@@ -1974,12 +2113,13 @@ export const carOptions: CarOption[] = [
     },
 ];
 
-export const defaultCarId = 'amg-one';
+export const defaultCarId = 'amg-c43-coupe';
 
+// no prototype: ids also come from other players, and "constructor" isn't a car
 export const carOptionsById = carOptions.reduce((acc, option) => {
     acc[option.id] = option;
     return acc;
-}, {} as Record<string, CarOption>);
+}, Object.create(null) as Record<string, CarOption>);
 
 const CAR_STORAGE_KEY = 'yassinverse:selectedCar';
 

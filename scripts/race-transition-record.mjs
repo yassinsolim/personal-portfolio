@@ -22,6 +22,7 @@
 
 import { chromium, webkit } from 'playwright';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -262,7 +263,7 @@ const findCar = async (page) => {
         await page.mouse.move(c.x + dx, c.y + dy);
         await sleep(250);
         // the screens show a pointer too: it has to be the car's hover
-        if (await page.evaluate(() => document.body.style.cursor === 'pointer' && window.Application.world.raceTransition.hovering)) {
+        if (await page.evaluate(() => document.body.style.cursor === 'pointer' && window.Application.world.raceTransition.hoverTarget === 'car')) {
             return { x: c.x + dx, y: c.y + dy };
         }
     }
@@ -415,7 +416,7 @@ const recordTiming = async () => {
             timeout: 60000,
         });
         await sleep(hoverSeconds * 1000);
-        const load = execFileSync('sysctl', ['-n', 'vm.loadavg']).toString().trim();
+        const load = os.loadavg().map((n) => n.toFixed(2)).join(' ');
         const clickAt = await page.evaluate(() => performance.now() - window.__frames.t0);
         await page.mouse.down();
         await page.mouse.up();

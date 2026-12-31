@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import Application from '../../Application';
 import Resources from '../../Utils/Resources';
 import { drain, type Steps } from '../slicing';
+import { createGroundHit, groundGridOf } from './GroundGrid';
 import {
     createAsphaltTextures,
     createConcreteTexture,
@@ -219,6 +220,8 @@ export default class NordschleifeTrack {
     application: Application;
     resources: Resources;
     scene: THREE.Scene;
+    // from its data: the ring's, or the drift park's
+    name: string;
     root: THREE.Group;
     visualMesh: THREE.Mesh;
     vergeMesh: THREE.Mesh;
@@ -229,9 +232,7 @@ export default class NordschleifeTrack {
     visualCurve: THREE.CatmullRomCurve3;
     colliderCurve: THREE.CatmullRomCurve3;
     colliderRaycaster: THREE.Raycaster;
-    groundRaycaster: THREE.Raycaster;
-    groundProbe: THREE.Vector3;
-    groundDown: THREE.Vector3;
+    groundHit = createGroundHit();
     debugColliderRayEnabled: boolean;
     debugRayLine: THREE.Line | null;
     debugRayPoints: THREE.Vector3[];
@@ -274,11 +275,6 @@ export default class NordschleifeTrack {
         this.resources = this.application.resources;
         this.scene = this.application.scene;
         this.colliderRaycaster = new THREE.Raycaster();
-        this.groundRaycaster = new THREE.Raycaster();
-        this.groundRaycaster.layers.set(COLLIDER_LAYER);
-        this.groundRaycaster.far = GROUND_PROBE_HEIGHT * 2;
-        this.groundProbe = new THREE.Vector3();
-        this.groundDown = new THREE.Vector3(0, -1, 0);
         this.debugRayLine = null;
         this.debugHitMarker = null;
         this.debugRayPoints = [new THREE.Vector3(), new THREE.Vector3()];
@@ -292,6 +288,7 @@ export default class NordschleifeTrack {
             urlParams.has('debugRay');
 
         const data = given || this.getTrackAsset('nordschleifeData');
+        this.name = data.name;
 
         this.root = new THREE.Group();
         this.root.name = given
@@ -370,6 +367,9 @@ export default class NordschleifeTrack {
         yield 'track:split';
         this.root.add(this.colliderMesh);
         parent.add(this.root);
+        yield 'track:root';
+        // sorted now, behind the loading screen, not on the first physics step
+        groundGridOf(this.colliderMesh);
 
         this.warnIfDuplicateTrackRoots();
         this.setupDebugColliderRay();
@@ -1348,26 +1348,16 @@ export default class NordschleifeTrack {
     // road height (and surface normal) under a point, for things that ride the
     // track without their own physics, like ghost replays
     sampleGround(x: number, z: number, normal?: THREE.Vector3) {
-        this.groundRaycaster.set(
-            this.groundProbe.set(x, GROUND_PROBE_HEIGHT, z),
-            this.groundDown
+        const hit = groundGridOf(this.colliderMesh).cast(
+            x,
+            GROUND_PROBE_HEIGHT,
+            z,
+            GROUND_PROBE_HEIGHT * 2,
+            this.groundHit
         );
-        const hit = this.groundRaycaster.intersectObject(
-            this.colliderMesh,
-            true
-        )[0];
         if (!hit) return null;
-        if (normal) {
-            normal
-                .copy(hit.face?.normal || this.groundDown)
-                .transformDirection(hit.object.matrixWorld);
-            if (normal.y < 0) normal.negate();
-        }
+        if (normal) normal.copy(hit.normal);
         return hit.point.y;
-    }
-
-    getColliderLayer() {
-        return COLLIDER_LAYER;
     }
 
     getCurve() {

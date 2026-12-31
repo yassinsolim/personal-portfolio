@@ -44,10 +44,11 @@ blender -b --factory-startup --python scripts/room/build_room.py -- --repo . --o
 # 2. bake (cycles, metal): light and colour per atlas, oidn, composed into 8 bit srgb atlases
 blender -b ~/Assets/portfolio-room/v2/room_v2_high.blend --python scripts/room/bake.py -- --repo . --out ~/Assets/portfolio-room/v2 --tier high
 blender -b ~/Assets/portfolio-room/v2/room_v2_low.blend --python scripts/room/bake.py -- --repo . --out ~/Assets/portfolio-room/v2 --tier low
-# 3. raw glbs, then the site files (draco + webp, draco + ktx2)
+# 3. raw glbs, then the site files (draco + webp)
 blender -b ~/Assets/portfolio-room/v2/room_v2_high.blend --python scripts/room/export.py -- --out ~/Assets/portfolio-room/v2 --tier high
 blender -b ~/Assets/portfolio-room/v2/room_v2_low.blend --python scripts/room/export.py -- --out ~/Assets/portfolio-room/v2 --tier low
 node scripts/room/pack-room.mjs
+node scripts/optimize-props.mjs room
 # 4. budgets, node names, screen corners, car box
 node scripts/room/check-room.mjs
 # review renders (baked look, the amg one placed like World/Car.ts)
@@ -70,11 +71,12 @@ about 8. A full high bake takes about a minute and a half on the M5's GPU.
 
 ## Output
 
-- `static/models/Room/room_v2.glb` and `room_v2.ktx2.glb` (high), `room_v2.low.glb` and
-  `room_v2.low.ktx2.glb` (low). Top level nodes: `room_shell`, `room_desk` (desk, frame, arms,
-  monitor bodies; children `m1_screen`, `m2_screen`, `m3_screen`), `room_pc` (children `pc_glass`,
-  `pc_leds`, `anchor_pc`), `room_chair`, `room_props` (keyboard, mouse, pad, headphones, mug, card;
-  children `anchor_keyboard`, `anchor_mouse`, `anchor_mug`, `flipper_spot`).
+- `static/models/Room/room_v2.glb` (high) and `room_v2.low.glb` (low). Top level nodes:
+  `room_shell`, `room_desk` (desk, frame, arms,
+  monitor bodies; children `m1_screen`, `m2_screen`, `m3_screen`), `room_props` (keyboard, mouse,
+  pad, headphones, mug, card; children `anchor_keyboard`, `anchor_mouse`, `anchor_mug`,
+  `anchor_pc`, `flipper_spot`). The export's `room_pc` and `room_chair` are taken out by
+  `optimize-props.mjs room`: `World/Room.ts` puts the detailed models there.
 - Materials: `bake_setup`, `bake_pc`, `bake_shell` (atlas as base colour, KHR_materials_unlit),
   `screen` (black), `led` (cool white, unlit), `glass` (blended, alpha 0.12, the only mesh with
   normals).

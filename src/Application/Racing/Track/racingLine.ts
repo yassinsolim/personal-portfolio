@@ -32,6 +32,7 @@ export type RacingLine = {
 const EDGE_MARGIN = 1.4;
 const LEVELS = [16, 8, 4, 2, 1];
 const PASSES = [400, 300, 250, 200, 150];
+const PASSES_A_STEP = 10;
 const NEIGHBOURS = [
     [-2, -1],
     [-1, 4],
@@ -39,7 +40,8 @@ const NEIGHBOURS = [
     [2, -1],
 ] as const;
 
-export const buildRacingLine = (frames: LineFrames): RacingLine => {
+// about 100 ms on the ring, in steps for slice() or drain()
+export function* buildRacingLine(frames: LineFrames): Generator<void, RacingLine, void> {
     const count = frames.frameWidth.length;
     const points = frames.framePoints;
     const tangents = frames.frameTangents;
@@ -58,6 +60,7 @@ export const buildRacingLine = (frames: LineFrames): RacingLine => {
             }
         }
         for (let pass = 0; pass < PASSES[level]; pass++) {
+            if (pass % PASSES_A_STEP === 0) yield;
             for (let k = 0; k < n; k++) {
                 const i = k * stride;
                 const lx = tangents[i * 2 + 1];
@@ -117,4 +120,4 @@ export const buildRacingLine = (frames: LineFrames): RacingLine => {
         line.curvature[i] = turn / Math.max(1, along);
     }
     return line;
-};
+}

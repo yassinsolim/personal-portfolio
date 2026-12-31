@@ -7,6 +7,7 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
+import { findChromium } from './find-chromium.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -20,9 +21,6 @@ const out = opt('out', '.tmp-validation/mp-traffic.json');
 const DRIVE_MS = 30000;
 const PARK_MS = 15000;
 
-const cache = path.join(process.env.HOME, 'Library/Caches/ms-playwright');
-const dir = fs.readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-const exe = path.join(cache, dir, 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
 const url = `${base}?raceDebug=1&mpmock=1&raceTier=low${netsim ? `&netsim=${netsim}` : ''}`;
 
 const statsOf = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window.__mpStats || { sent: { broadcast: 0, presence: 0 }, received: { broadcast: 0, presence: 0 }, byEvent: {} })));
@@ -46,7 +44,7 @@ const perMinute = (s, ms) => {
 };
 
 const runCase = async (n) => {
-    const browser = await chromium.launch({ executablePath: exe, headless: false, args: ['--use-angle=metal', '--window-size=640,400', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
+    const browser = await chromium.launch({ executablePath: findChromium(), headless: false, args: ['--use-angle=metal', '--window-size=640,400', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
     const context = await browser.newContext({ viewport: { width: 640, height: 360 } });
     // belt and braces: nothing may reach a real supabase project
     let blocked = 0;

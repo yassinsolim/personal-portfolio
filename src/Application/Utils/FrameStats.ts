@@ -68,9 +68,7 @@ export default class FrameStats {
             gl instanceof WebGL2RenderingContext
         ) {
             this.gl = gl;
-            this.timer = gl.getExtension(
-                'EXT_disjoint_timer_query_webgl2'
-            ) as TimerExt | null;
+            this.timer = this.getTimer(gl);
         }
     }
 
@@ -134,6 +132,20 @@ export default class FrameStats {
         this.cpu.clear();
         this.gpu.clear();
         this.lastFrame = 0;
+    }
+
+    // a restored context has none of the old one's queries (they never turn
+    // available, and a full queue stops new ones) or extensions
+    contextRestored() {
+        if (!this.gl) return;
+        this.query = null;
+        this.pending = [];
+        this.gpu.clear();
+        this.timer = this.getTimer(this.gl);
+    }
+
+    private getTimer(gl: WebGL2RenderingContext) {
+        return gl.getExtension('EXT_disjoint_timer_query_webgl2') as TimerExt | null;
     }
 
     summary(newest = 120): FrameSummary {

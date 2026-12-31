@@ -4,11 +4,13 @@
 // renders with the chrome for testing that playwright installed
 //
 //   node scripts/icons.mjs            writes the icons into static/
-//   node scripts/icons.mjs --preview  only writes /tmp/icons-preview.png
+//   node scripts/icons.mjs --preview  only writes icons-preview.png, in the temp folder
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { findChromium } from './find-chromium.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
@@ -64,14 +66,9 @@ const svg = (tile, scale = 1) => {
     );
 };
 
-const cft = fs
-    .readdirSync(`${process.env.HOME}/Library/Caches/ms-playwright`)
-    .filter((d) => /^chromium-\d+$/.test(d))
-    .sort()
-    .pop();
 const browser = await chromium.launch({
     headless: true,
-    executablePath: `${process.env.HOME}/Library/Caches/ms-playwright/${cft}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+    executablePath: findChromium(),
 });
 const page = await browser.newPage({ deviceScaleFactor: 1 });
 
@@ -127,8 +124,9 @@ if (process.argv.includes('--preview')) {
         '</div>';
     await page.setViewportSize({ width: 800, height: 400 });
     await page.setContent(`<body style="margin:0">${strip('#f1f3f4')}${strip('#202124')}</body>`);
-    await page.screenshot({ path: '/tmp/icons-preview.png', fullPage: true });
-    console.log('wrote /tmp/icons-preview.png');
+    const preview = path.join(os.tmpdir(), 'icons-preview.png');
+    await page.screenshot({ path: preview, fullPage: true });
+    console.log(`wrote ${preview}`);
 } else {
     const images = path.join(root, 'static/images');
     fs.writeFileSync(path.join(images, 'favicon.svg'), svg('rounded') + '\n');

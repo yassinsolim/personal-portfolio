@@ -294,7 +294,11 @@ export default class RaceTracksideExtras {
             let along = 0;
             const first = panels.length / 3;
             run.forEach(([x, z], i) => {
-                const y = terrain.heightAt(x, z) - 0.15;
+                // on the ground as drawn, except where the fence crosses a
+                // bridge: the drawn ground there is far below the deck
+                const height = terrain.heightAt(x, z);
+                const drawn = terrain.groundAt(x, z);
+                const y = (height - drawn > 3 ? height : drawn) - 0.15;
                 if (i > 0)
                     along += Math.hypot(x - run[i - 1][0], z - run[i - 1][1]);
                 panels.push(x, y, z, x, y + FENCE_HEIGHT, z);
@@ -346,7 +350,7 @@ export default class RaceTracksideExtras {
         if (!track.landmarks.length) return;
         const parts: THREE.BufferGeometry[] = [];
         track.landmarks.forEach((mark) => {
-            const ground = terrain.heightAt(mark.x, mark.z);
+            const ground = terrain.groundAt(mark.x, mark.z);
             if (mark.kind === 'castle') {
                 // the curtain wall along the osm outline, and the round keep
                 const outline = mark.outline;
@@ -355,7 +359,7 @@ export default class RaceTracksideExtras {
                 outline.forEach(([dx, dz], i) => {
                     const x = mark.x + dx;
                     const z = mark.z + dz;
-                    const y = terrain.heightAt(x, z) - 1.5;
+                    const y = terrain.groundAt(x, z) - 1.5;
                     wall.push(x, y, z, x, y + 8.5, z);
                     if (i > 0) {
                         const a = (i - 1) * 2;

@@ -54,7 +54,9 @@ module.exports = {
             minify: true,
         }),
         new MiniCSSExtractPlugin({
-            chunkFilename: '[id].[contenthash].css',
+            // the name site.json caches for a year, and chunks with the same
+            // css share one file
+            chunkFilename: 'bundle.[contenthash].css',
             filename: 'bundle.[contenthash].css',
         }),
     ],
@@ -66,6 +68,13 @@ module.exports = {
     },
     module: {
         rules: [
+            // three's own copies of the draco and basis decoders: ours load
+            // from draco/ and basis/ (Utils/draco.ts, Utils/ktx2.ts)
+            {
+                test: /[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/](draco|basis)[\\/]/,
+                type: 'asset/resource',
+                generator: { emit: false },
+            },
             // HTML
             {
                 test: /\.(html)$/,

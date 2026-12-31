@@ -69,6 +69,7 @@ The mean is 0.970. Rolling radius = circumference / 2 pi. Sizes used by the cars
 | E92 M3 | 265/40 ZR18 | 0.3242 m | P: 790 revs/mile |
 | C63 507 | 255/30 R19 | 0.3083 m | D: 0.970 x 635.6 mm / 2 |
 | C63 S Coupe | 285/30 ZR19 | 0.3182 m | P: 805 revs/mile |
+| C43 Coupe | 255/35 R19 | 0.3206 m | D: 0.970 x 661.1 mm / 2 |
 | F82 M4 | 275/40 ZR18 | 0.3284 m | D: 0.970 x 677.2 mm / 2 |
 | M5 Competition | 285/35 ZR20 | 0.3433 m | P: 746 revs/mile |
 | M8 Competition | 285/35 ZR20 | 0.3433 m | P: 746 revs/mile |
@@ -182,6 +183,30 @@ area (0.85 m2, not published, fitted to Car and Driver's high speed times).
 Chrome data disagrees on the facelift's axle (2.82, 3.07, 3.27 on different pages); the VIN build
 records are the most specific source. Estimated: below 2,000 rpm, past 6,250 rpm, the drag area
 (0.72 m2).
+
+### Mercedes-AMG C 43 4MATIC Coupe (C205 facelift, 2019), tuned
+
+A specific modified car, so the engine figures are a tune on the published factory car.
+
+| Figure | Value | Mark | Source |
+| --- | --- | --- | --- |
+| Engine | M276 3.0 (2,996 cc) twin turbo V6, 1.1 bar from the factory | P | [Mercedes](https://emercedesbenz.com/autos/mercedes-benz/c-class/mercedes_amg_c43_coupe_cabriolet) |
+| Transmission | AMG SPEEDSHIFT TCT 9G, torque converter | P | Mercedes |
+| Drive | 4MATIC, 31% front, 69% rear | P | [Mercedes](https://media.mercedes-benz.com/en/article/61ea60c9-179f-415f-8788-ef21fef4b114) |
+| Ratios | 5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.86, 0.72, 0.60, R 4.80 | P | [Mercedes-Benz USA specs](https://media.mbusa.com/news/specs-2018-mercedes-amg-c43-coupe) |
+| Final drive | 3.07 | P | Mercedes-Benz USA specs |
+| Weight | 1,800 kg (3,968 lb) | P | Mercedes-Benz USA specs |
+| Tyres | 225/40 R19, 255/35 R19 (factory 19 inch set) | P | [fitment document](https://www.kunzmann.de/produkt/18-inch-amg-wheels-c-class-c205-coupe-5-double-spokes-genuine-mercedes-amg,28716,BR205CoupeN3.pdf) |
+| Idle | 700 rpm | E | not published |
+| Redline, limiter | 6,550 rpm | P | Mercedes-Benz USA specs |
+| Power | 350 kW at 6,000 rpm (factory: 287 kW at 6,100) | E | between a [stage 1 and a stage 2 tune](https://d-syncworks.com/tune/m276/amg-c-43) (450 and 480 hp) |
+| Torque | 640 Nm at 2,500 to 5,000 rpm (factory: 520 Nm, same range) | E | the same tunes (600 and 650 Nm) |
+| Top speed | 250 km/h, limited | P | Mercedes; the limiter is kept |
+
+Nobody has published a test of this tune, so the drag area (0.80 m2) and shift time were checked with
+the factory curve instead. That gives 0-97 in 3.93 s, 0-161 in 9.80 s and 0-209 in 17.28 s, against
+4.4, 11.0 and 19.5 s in [Car and Driver's test](https://www.caranddriver.com/reviews/a15093709/2017-mercedes-amg-c43-coupe-test-review)
+(0.3 s rollout added): about 11% quick, inside the 12% the road test check allows.
 
 ### BMW M4 Coupe (F82)
 
@@ -534,6 +559,7 @@ Estimated from the gearbox type, not measured on these cars:
 | MCT 9G | C63 S, GT 63 S | 0.10 s | 30% | 3,000 |
 | M DCT | M4 | 0.10 s | 70% | 2,500 (T) |
 | ZF 8HP, converter | M5, M8 | 0.15 s | 40% | 3,000, converter 1.8 |
+| TCT 9G, converter | C43 | 0.15 s | 40% | 2,800, converter 1.8 |
 | Direct Shift-6AT | Crown | 0.30 s | 40% | 2,400 |
 | Dual clutch | Huracán | 0.10 s | 70% | 4,200 (T) |
 | Dual clutch with a motor filling the gap | LaFerrari, P1, 918 | 0.10 s | 80% | 3,000 to 3,500 |
@@ -576,6 +602,7 @@ top speeds to the hundredth. Road test times include the 0.3 s rollout.
 | E92 M3 | 4.78 / 4.8 | 15.70 / 16.3 T | 249.9 / 250 | 2,748 / 2,744 | 0-241: 24.20 / 24.6 T |
 | C63 507 | 4.22 / 4.2 | 12.78 / - | 279.5 / 280 | 1,775 / 1,771 | 0-97: 3.95 / 4.2 T, 0-161: 8.63 / 9.5 T, 0-257: 24.27 / 27.3 T |
 | C63 S Coupe | 4.02 / 3.9 | 12.15 / - | 289.6 / 290 | 1,413 / 1,411 | 0-161: 8.10 / 8.4 T, 0-209: 13.27 / 13.8 T, 0-241: 18.43 / 19.0 T |
+| C43 Coupe (tuned) | 3.55 / - | 12.38 / - | 249.9 / 250 | 1,526 / 1,524 | |
 | F82 M4 | 3.93 / 4.1 | 12.68 / - | 249.9 / 250 | 1,879 / 1,876 | 0-161: 8.33 / 8.8 T, 0-209: 14.05 / 14.8 T |
 | M5 Competition | 3.13 / 3.3 | 10.12 / 10.8 | 304.6 / 305 | 1,559 / 1,558 | |
 | M8 Competition | 3.13 / 3.2 | 10.17 / 10.6 | 304.6 / 305 | 1,561 / 1,559 | |
@@ -604,6 +631,7 @@ in the low gears because the wheels slip. A dash is a gear the car can't reach t
 | E92 M3 | 65/66, 111/113, 166/169, 221/224, 264/267, 303/306 |
 | C63 507 | 66/68, 102/104, 152/155, 213/217, 293/297, -/362, -/406 |
 | C63 S Coupe | 55/56, 90/92, 130/132, 179/182, 243/246, 294/298, -/346, -/414, -/496 |
+| C43 Coupe | 48/48, 79/80, 113/115, 156/157, 211/213, 256/258, -/300, -/358, -/430 |
 | F82 M4 | 56/57, 103/105, 157/160, 210/213, 268/272, -/322, -/405 |
 | M5 Competition | 59/59, 91/92, 137/138, 170/172, 223/225, 293/296, -/359, -/462 |
 | M8 Competition | 59/59, 91/92, 136/138, 170/172, 223/225, 293/295, -/359, -/462 |
@@ -649,6 +677,7 @@ Top speed with the limiter out, km/h, in game (drag and gearing prediction):
 | E92 M3 | 302.6 (306.2, 6th gear redline) | 302.1 (redline) | 302.9 |
 | C63 507 | 305.6 (306.8 drag) | 321.2 | 299.4 |
 | C63 S Coupe | 322.7 (326.9 drag) | 340.9 | 316.7 |
+| C43 Coupe | 307.2 (307.9 drag) | 322.2 | 300.8 |
 | F82 M4 | 302.6 (304.0 drag) | 316.9 | 296.3 |
 | M5 Competition | 337.2 (338.3 drag) | 352.6 | 331.1 |
 | M8 Competition | 339.2 (340.3 drag) | 356.5 | 333.0 |
@@ -722,6 +751,8 @@ What changed and why:
   governed.
 - The AMG One's combined torque curve and drag, the C63 507's, C63 S's, GT 63 S's and Crown's drag
   areas: estimated or fitted to the times above.
+- The C43's tuned power and torque (estimated from tuner figures, not a dyno run of the car), its
+  tyre size (the factory 19 inch set is used) and its drag area.
 - Shift times and the torque kept while shifting, and the converter's torque ratio.
 - The shape of every torque curve outside the published plateau and peak points.
 - The E92's 16.3 s 0-200 is from a magazine table quoted on a forum; the magazine isn't named.

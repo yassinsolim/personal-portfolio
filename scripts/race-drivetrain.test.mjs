@@ -6,12 +6,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runDrivetrainChecks, formatReport } from './race-drivetrain-check.mjs';
 import { REFERENCE } from './race-drivetrain-reference.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = (file) => path.join(here, '../src/Application', file);
+const src = (file) => pathToFileURL(path.join(here, '../src/Application', file)).href;
 
 for (const id of Object.keys(REFERENCE)) {
     test(`${id}: rpm, speed per gear, times and tunes`, () => {

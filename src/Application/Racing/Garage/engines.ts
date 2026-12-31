@@ -27,6 +27,7 @@ export const ENGINES: Record<string, EngineDef> = {
     s63: { label: 'BMW S63 V8', detail: '4.4 L twin turbo', sound: 'bmw-f90-m5-competition', turbo: true, massKg: 229, car: 'bmw-f90-m5-competition' },
     m156: { label: 'AMG M156 V8', detail: '6.2 L, naturally aspirated', sound: 'amg-c63-507', turbo: false, massKg: 199, car: 'amg-c63-507' },
     m177: { label: 'AMG M177 V8', detail: '4.0 L twin turbo', sound: 'amg-c63s-coupe', turbo: true, massKg: 209, car: 'amg-c63s-coupe' },
+    m276: { label: 'AMG M276 V6', detail: '3.0 L twin turbo', sound: 'amg-c43-coupe', turbo: true, massKg: 180, car: 'amg-c43-coupe' },
     pu106: { label: 'AMG One F1 V6', detail: '1.6 L turbo hybrid, 11,000 rpm', sound: 'amg-one', turbo: true, massKg: 260, car: 'amg-one' },
     t24a: { label: 'Toyota T24A four', detail: '2.4 L turbo hybrid', sound: 'toyota-crown-platinum', turbo: true, massKg: 160, car: 'toyota-crown-platinum' },
     v10: { label: 'Lamborghini V10', detail: '5.2 L, naturally aspirated, 8,500 rpm', sound: 'lamborghini-huracan', turbo: false, massKg: 220, car: 'lamborghini-huracan' },
@@ -51,6 +52,7 @@ export const STOCK_ENGINE: Record<string, string> = {
     'bmw-e92-m3': 's65',
     'amg-c63-507': 'm156',
     'amg-c63s-coupe': 'm177',
+    'amg-c43-coupe': 'm276',
     'bmw-f82-m4': 's55',
     'bmw-f90-m5-competition': 's63',
     'bmw-m8-competition-coupe': 's63',
@@ -200,7 +202,8 @@ export const engineSound = (carId: string, tune: EngineTune): EngineSound => {
     else if (tune.induction === 'twin' && !turbo) mode = 'twin';
     else if (tune.induction === 'quad') mode = 'quad';
     return {
-        sound: def?.sound || carId,
+        // the m8 and the gt63 s share an engine family but have their own recordings
+        sound: swapped && def ? def.sound : carId,
         idleRpm: swapped ? shape.idleRpm : carOptionsById[carId]?.race.idleRpm || shape.idleRpm,
         redlineRpm: swapped ? shape.redlineRpm : carOptionsById[carId]?.race.redlineRpm || shape.redlineRpm,
         turbo: mode,

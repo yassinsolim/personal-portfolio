@@ -49,7 +49,7 @@ returns boolean
 language sql
 immutable
 as $$
-  select p_car_id ~ ('^(amg-one|bmw-e92-m3|amg-c63-507|amg-c63s-coupe|bmw-f82-m4|'
+  select p_car_id ~ ('^(amg-one|bmw-e92-m3|amg-c63-507|amg-c63s-coupe|amg-c43-coupe|bmw-f82-m4|'
     || 'bmw-f90-m5-competition|bmw-m8-competition-coupe|mercedes-gt63s-edition-one|'
     || 'toyota-crown-platinum|lamborghini-huracan|lamborghini-aventador-s|'
     || 'ferrari-laferrari|mclaren-p1|porsche-918-spyder|bugatti-chiron-super-sport|'
@@ -424,7 +424,7 @@ returns boolean
 language sql
 immutable
 as $$
-  select p_car_id ~ ('^(amg-one|bmw-e92-m3|amg-c63-507|amg-c63s-coupe|bmw-f82-m4|'
+  select p_car_id ~ ('^(amg-one|bmw-e92-m3|amg-c63-507|amg-c63s-coupe|amg-c43-coupe|bmw-f82-m4|'
     || 'bmw-f90-m5-competition|bmw-m8-competition-coupe|mercedes-gt63s-edition-one|'
     || 'toyota-crown-platinum|lamborghini-huracan|lamborghini-aventador-s|'
     || 'ferrari-laferrari|mclaren-p1|porsche-918-spyder|bugatti-chiron-super-sport|'
@@ -834,6 +834,10 @@ begin
   if v_headers is null then
     return new;
   end if;
+  new.name := btrim(regexp_replace(coalesce(new.name, ''), '[[:cntrl:]\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]', '', 'g'));
+  if char_length(new.name) not between 1 and 16 then
+    raise exception 'bad name' using errcode = '22023';
+  end if;
   new.player_id := null;
   v_key := coalesce(v_headers ->> 'x-player-key', '');
   begin
@@ -984,7 +988,10 @@ end $$;
 revoke all on public.nordschleife_leaderboard, public.nordschleife_ghost_replays, public.nordschleife_rate_events
   from anon, authenticated;
 grant select, insert on public.nordschleife_leaderboard to anon, authenticated;
-grant select, insert, update on public.nordschleife_ghost_replays to anon, authenticated;
+grant select on public.nordschleife_ghost_replays to anon, authenticated;
+grant insert (lap_id, lap_time_ms, car_id, samples),
+      update (lap_id, lap_time_ms, car_id, samples)
+  on public.nordschleife_ghost_replays to anon, authenticated;
 revoke all on public.drift_park_scores from anon, authenticated;
 grant select, insert on public.drift_park_scores to anon, authenticated;
 revoke all on public.nordschleife_removed_laps from anon, authenticated;

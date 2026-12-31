@@ -206,6 +206,7 @@ export default class PipelineIntro {
     private grainOpacity = 0;
     private styles = new Map<HTMLElement, string>();
     private standIns: Promise<unknown> | null = null;
+    private standInMaterials = new Map<string, THREE.ShaderMaterial>();
     private standInsPrimed = false;
     private dressWait: Promise<void> | null = null;
     private dressed = false;
@@ -469,6 +470,37 @@ export default class PipelineIntro {
         this.apply();
     }
 
+    // meshes that look the same as a stand in share its material: one program
+    // lookup and one set of uniforms, not one a mesh. a sweep gives every mesh
+    // of a stand in the same role, so that's shared as well
+    private standIn(
+        rep: (typeof STAND_IN_REPS)[number],
+        look: { side?: THREE.Side; transparent?: boolean; [key: string]: unknown },
+        fragmentShader: string,
+        vertexShader: string,
+        uniforms: Record<string, THREE.IUniform>
+    ) {
+        const key = rep + JSON.stringify(look);
+        let material = this.standInMaterials.get(key);
+        if (!material) {
+            material = new THREE.ShaderMaterial({
+                vertexShader,
+                fragmentShader,
+                uniforms: {
+                    ...uniforms,
+                    uFront: shared.uFront,
+                    uResolution: shared.uResolution,
+                    uRole: { value: 0 },
+                },
+                transparent: Boolean(look.transparent),
+                depthWrite: !look.transparent,
+                side: look.side ?? THREE.FrontSide,
+            });
+            this.standInMaterials.set(key, material);
+        }
+        return material;
+    }
+
     private manage(mesh: THREE.Mesh, kind: Kind) {
         const real = mesh.material;
         const base = firstMaterial(real);
@@ -481,47 +513,39 @@ export default class PipelineIntro {
             kind === 'car' || kind === 'prop'
                 ? (base?.color?.clone?.() ?? FLAT_COLOR.clone())
                 : FLAT_COLOR.clone();
-        const make = (fragmentShader: string, vertexShader: string, uniforms: Record<string, THREE.IUniform>) => {
-            const material = new THREE.ShaderMaterial({
-                vertexShader,
-                fragmentShader,
-                uniforms: {
-                    ...uniforms,
-                    uFront: shared.uFront,
-                    uResolution: shared.uResolution,
-                    uRole: { value: 0 },
-                },
-                transparent,
-                depthWrite: !transparent,
-                side: base?.side ?? THREE.FrontSide,
-            });
-            return material;
-        };
-        const pointsMaterial = make(SOLID_FRAGMENT, POINTS_VERTEX, {
+        const side = base?.side ?? THREE.FrontSide;
+        const map = (base as THREE.MeshStandardMaterial | undefined)?.map || null;
+        const tint = base?.color?.clone?.() ?? new THREE.Color(1, 1, 1);
+        // an instanced mesh and a plain one swap one material's program back
+        // and forth, so they get one each
+        const instanced = (mesh as THREE.InstancedMesh).isInstancedMesh === true;
+        const blend = { opacity, transparent, side, instanced };
+        const pointsMaterial = this.standIn('points', {}, SOLID_FRAGMENT, POINTS_VERTEX, {
             uColor: { value: POINT_COLOR },
             uOpacity: { value: 1 },
             uSize: { value: 2 * Math.min(2, window.devicePixelRatio || 1) },
         });
-        pointsMaterial.transparent = false;
-        pointsMaterial.depthWrite = true;
-        const wire = make(SOLID_FRAGMENT, VERTEX, {
+        const wire = this.standIn('wire', { side, instanced }, SOLID_FRAGMENT, VERTEX, {
             uColor: { value: WIRE_COLOR },
             uOpacity: { value: 1 },
         });
         wire.wireframe = true;
-        wire.transparent = false;
-        wire.depthWrite = true;
-        const flat = make(FLAT_FRAGMENT, VERTEX, {
+        const flat = this.standIn('flat', { ...blend, color: color.getHex() }, FLAT_FRAGMENT, VERTEX, {
             uColor: { value: color },
             uOpacity: { value: opacity },
         });
-        const map = (base as THREE.MeshStandardMaterial | undefined)?.map || null;
-        const albedo = make(ALBEDO_FRAGMENT, VERTEX, {
-            uColor: { value: base?.color?.clone?.() ?? new THREE.Color(1, 1, 1) },
-            uOpacity: { value: opacity },
-            uMap: { value: map },
-            uHasMap: { value: map ? 1 : 0 },
-        });
+        const albedo = this.standIn(
+            'albedo',
+            { ...blend, color: tint.getHex(), map: map?.uuid },
+            ALBEDO_FRAGMENT,
+            VERTEX,
+            {
+                uColor: { value: tint },
+                uOpacity: { value: opacity },
+                uMap: { value: map },
+                uHasMap: { value: map ? 1 : 0 },
+            }
+        );
         const points = new THREE.Points(mesh.geometry, pointsMaterial);
         points.userData.pipelineIntroPart = true;
         points.raycast = () => {};
@@ -584,7 +608,6 @@ export default class PipelineIntro {
 
     private drop(m: Managed) {
         m.mesh.remove(m.points, m.twin);
-        [m.pointsMaterial, m.wire, m.flat, m.albedo].forEach((material) => material.dispose());
         this.managed.delete(m.mesh);
     }
 
@@ -787,16 +810,14 @@ export default class PipelineIntro {
         this.managed.forEach((m) => {
             m.mesh.material = m.real;
             m.mesh.remove(m.points, m.twin);
-            m.pointsMaterial.dispose();
-            m.wire.dispose();
-            m.flat.dispose();
-            m.albedo.dispose();
             if (m.kind === 'late') {
                 const material = firstMaterial(m.real);
                 if (material && 'opacity' in material) material.opacity = m.realOpacity;
             }
         });
         this.managed.clear();
+        this.standInMaterials.forEach((material) => material.dispose());
+        this.standInMaterials.clear();
         this.screenContainers().forEach((el) => (el.style.opacity = ''));
         if (this.grain) this.grain.style.opacity = String(this.grainOpacity);
         this.hidden.dispose();

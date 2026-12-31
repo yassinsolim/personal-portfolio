@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { CarOption, CarPaint, CarWindowTint } from '../carOptions';
 import { setLegacyHex } from './LegacyColor';
 
-type GlassZone = 'windshield' | 'surround';
+export type GlassZone = 'windshield' | 'surround';
 
 const DEFAULT_TINT_COLOR = 0x05070b;
 // windows sit above the beltline and are big. lamp lenses and sensor covers
@@ -278,12 +278,28 @@ export const applyPaint = (model: THREE.Object3D, paint: CarPaint) => {
     });
 };
 
+// panes left as the model has them. a clear car still has two of them stacked
+// in the windscreen, which from the seat hides nearly half the road
+const markClearGlass = (model: THREE.Object3D) =>
+    model.traverse((child) => {
+        const material = (child as THREE.Mesh).material as
+            | THREE.MeshStandardMaterial
+            | THREE.MeshStandardMaterial[]
+            | undefined;
+        if (!material || Array.isArray(material)) return;
+        if (!material.transparent || material.map || material.userData.tintZone) return;
+        if (!/glass|window/i.test(material.name)) return;
+        material.userData.tintZone = 'windshield';
+        material.userData.tintOpacity = material.opacity;
+    });
+
 export const applyCarFinish = (model: THREE.Object3D, option?: CarOption) => {
     if (!option) return;
     const forwardSign = option.race.visualForwardAxis === 'negativeZ' ? -1 : 1;
     if (option.windowTint) {
         applyWindowTint(model, option.windowTint, forwardSign);
     }
+    markClearGlass(model);
     if (option.paint) {
         applyPaint(model, option.paint);
     }
