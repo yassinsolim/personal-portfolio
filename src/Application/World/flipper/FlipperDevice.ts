@@ -9,6 +9,7 @@
 
 import FlipperLcd from './FlipperLcd';
 import { assetUrl } from '../../Utils/assetUrl';
+import type { FlipperActionKind } from './flipperRoomActions';
 
 export type FlipperButton = 'up' | 'down' | 'right' | 'left' | 'ok' | 'back';
 export type FlipperState = 'idle' | 'booting' | 'running' | 'paused' | 'off' | 'crashed';
@@ -49,6 +50,7 @@ type WorkerMessage =
       }
     | { type: 'speaker'; frequency: number; volume: number }
     | { type: 'power'; what: 'off' | 'reset' }
+    | { type: 'action'; kind: FlipperActionKind; action: string }
     | { type: 'crash' | 'error'; text: string; where?: string }
     | { type: 'stats'; busy: number }
     | { type: 'log'; text: string };
@@ -286,6 +288,9 @@ export default class FlipperDevice extends EventTarget {
                     this.stopWorker();
                     this.setState('off');
                 }
+                break;
+            case 'action':
+                this.emit('action', { kind: msg.kind, action: msg.action });
                 break;
             case 'crash':
             case 'error':

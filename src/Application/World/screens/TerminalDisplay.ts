@@ -749,6 +749,42 @@ export function createTerminalDisplay(
         subscribe(ctx, 'loadingScreenDone', () =>
             pushEvent('loader done', 'ok')
         ),
+        subscribe<{ badge?: string; summary?: string } | undefined>(
+            ctx,
+            'flipper:action',
+            (ev) => {
+                if (!ev?.summary) return;
+                pushEvent(
+                    ev.badge ? `[${ev.badge}] ${ev.summary}` : ev.summary,
+                    'ok'
+                );
+            }
+        ),
+        subscribe<
+            {
+                script?: string;
+                lines?: Array<{ text: string; kind?: LogKind }>;
+            } | undefined
+        >(ctx, 'flipper:badusb', (payload) => {
+            if (!payload?.lines?.length || disposed) return;
+            pushEvent(`badusb: ${payload.script || 'payload'}`, 'warn');
+            payload.lines.forEach((entry, idx) => {
+                window.setTimeout(() => {
+                    if (disposed) return;
+                    write(
+                        [
+                            line(
+                                entry.text,
+                                entry.kind && KINDS[entry.kind]
+                                    ? entry.kind
+                                    : 'info'
+                            ),
+                        ],
+                        true
+                    );
+                }, idx * 240);
+            });
+        }),
     ];
 
     return {

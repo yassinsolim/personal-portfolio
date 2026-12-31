@@ -68,6 +68,7 @@ export default class Car {
     model: THREE.Group | null;
     currentCarId: string;
     loadingPromises: Map<string, Promise<THREE.Group>>;
+    private studioLights: Array<{ light: THREE.Light; base: number }> = [];
 
     constructor() {
         this.application = new Application();
@@ -709,6 +710,17 @@ export default class Car {
         this.scene.add(keyLight.target);
         this.scene.add(rimLight);
         this.scene.add(rimLight.target);
+        this.studioLights = [
+            { light: hemiLight, base: hemiLight.intensity },
+            { light: keyLight, base: keyLight.intensity },
+            { light: rimLight, base: rimLight.intensity },
+        ];
+    }
+
+    setLightScale(scale: number) {
+        for (const entry of this.studioLights) {
+            entry.light.intensity = entry.base * scale;
+        }
     }
 
     setupInteraction() {
