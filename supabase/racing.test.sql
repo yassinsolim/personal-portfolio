@@ -12,14 +12,37 @@ declare
   lap uuid;
   ok boolean;
   samples jsonb := (select jsonb_agg(jsonb_build_object('t', g * 100, 'x', g, 'y', 0, 'z', 0, 'qx', 0, 'qy', 0, 'qz', 0, 'qw', 1)) from generate_series(0, 9) g);
+  player uuid := gen_random_uuid();
+  headers text := json_build_object('sb-forwarded-for', '203.0.113.9', 'x-player-id', player, 'x-player-key', repeat('g', 43))::text;
+  n integer;
 begin
+  perform set_config('request.headers', headers, true);
   set local role anon;
-  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA racer', 480123, 'bmw-e92-m3@v3') returning id into lap;
+  insert into public.nordschleife_leaderboard (name, lap_time_ms, car_id) values ('QA ghost owner', 480123, 'bmw-e92-m3@v3') returning id into lap;
+
+  -- only the lap's player may send its ghost, first or again
+  foreach headers in array array['{"sb-forwarded-for": "203.0.113.9"}',
+    json_build_object('sb-forwarded-for', '203.0.113.9', 'x-player-id', player, 'x-player-key', repeat('h', 43))::text] loop
+    perform set_config('request.headers', headers, true);
+    begin
+      insert into public.nordschleife_ghost_replays (lap_id, lap_time_ms, car_id, samples) values (lap, 480123, 'bmw-e92-m3@v3', samples);
+      ok := true;
+    exception when insufficient_privilege then ok := false;
+    end;
+    if ok then raise exception 'someone else sent the ghost of a player''s lap'; end if;
+  end loop;
+  headers := json_build_object('sb-forwarded-for', '203.0.113.9', 'x-player-id', player, 'x-player-key', repeat('g', 43))::text;
+  perform set_config('request.headers', headers, true);
 
   -- a matching ghost goes in and can be replaced (the client upserts)
   insert into public.nordschleife_ghost_replays (lap_id, lap_time_ms, car_id, samples) values (lap, 480123, 'bmw-e92-m3@v3', samples);
   insert into public.nordschleife_ghost_replays (lap_id, lap_time_ms, car_id, samples) values (lap, 480140, 'bmw-e92-m3@v3', samples)
     on conflict (lap_id) do update set samples = excluded.samples, lap_time_ms = excluded.lap_time_ms;
+  perform set_config('request.headers', '{"sb-forwarded-for": "203.0.113.9"}', true);
+  update public.nordschleife_ghost_replays set lap_time_ms = lap_time_ms where lap_id = lap;
+  get diagnostics n = row_count;
+  if n > 0 then raise exception 'someone else replaced the ghost of a player''s lap'; end if;
+  perform set_config('request.headers', headers, true);
 
   -- a ghost for a different car or time is refused
   begin
@@ -107,6 +130,15 @@ begin
   insert into public.nordschleife_ghost_replays (lap_id, lap_time_ms, car_id, samples)
     values (lap, 400000, 'amg-one@v3~t0a1b2c3d4e',
       (select jsonb_agg(jsonb_build_object('t', g * 100, 'x', g, 'y', 0, 'z', 0, 'qx', 0, 'qy', 0, 'qz', 0, 'qw', 1)) from generate_series(0, 9) g));
+  -- this lap is nobody's: its first ghost stays
+  begin
+    insert into public.nordschleife_ghost_replays (lap_id, lap_time_ms, car_id, samples)
+      select lap_id, lap_time_ms, car_id, samples from public.nordschleife_ghost_replays where lap_id = lap
+      on conflict (lap_id) do update set samples = excluded.samples;
+    ok := true;
+  exception when insufficient_privilege then ok := false;
+  end;
+  if ok then raise exception 'the ghost of a guest''s lap was replaced'; end if;
   reset role;
 end $$;
 
@@ -230,7 +262,8 @@ end $$;
 -- the line. a full lap is verified; backing over the line and coming back up
 -- the straight (the 5:02 of october 2026), half a lap, or a ghost whose clock
 -- doesn't end on the lap's time aren't. the api can't insert a verified lap
-select set_config('request.headers', '{"sb-forwarded-for": "203.0.113.120"}', false);
+select set_config('request.headers', json_build_object('sb-forwarded-for', '203.0.113.120',
+  'x-player-id', gen_random_uuid(), 'x-player-key', repeat('v', 43))::text, false);
 do $$
 declare
   cp integer[] := public.nordschleife_lap_checkpoints();
