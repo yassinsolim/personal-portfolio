@@ -881,6 +881,42 @@ create trigger racing_attribute_run
   before insert on public.drift_park_scores
   for each row execute function public.racing_attribute_player();
 
+-- a ghost goes with its lap's player: written with that player's key. a lap
+-- without a player keeps its first ghost
+create or replace function public.racing_may_write_ghost(p_lap_id uuid, p_replaces boolean)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_player uuid;
+begin
+  select player_id into v_player from nordschleife_leaderboard where id = p_lap_id;
+  if not found then
+    return false;
+  end if;
+  if v_player is null then
+    return not p_replaces;
+  end if;
+  return racing_key_opens(v_player, nullif(current_setting('request.headers', true), '')::json ->> 'x-player-key');
+end;
+$$;
+
+-- restrictive: these hold on top of the ghosts' own policies above
+drop policy if exists "own ghost insert" on public.nordschleife_ghost_replays;
+create policy "own ghost insert"
+  on public.nordschleife_ghost_replays as restrictive for insert
+  to anon, authenticated
+  with check (public.racing_may_write_ghost(lap_id, false));
+drop policy if exists "own ghost update" on public.nordschleife_ghost_replays;
+create policy "own ghost update"
+  on public.nordschleife_ghost_replays as restrictive for update
+  to anon, authenticated
+  using (public.racing_may_write_ghost(lap_id, true))
+  with check (public.racing_may_write_ghost(lap_id, true));
+
 -- ---------------------------------------------------------------- boards
 
 -- a driver on the boards: their profile's name, or the lap's for laps from
@@ -1038,6 +1074,8 @@ revoke all on function public.nordschleife_verify_lap() from public, anon, authe
 revoke all on function public.nordschleife_remove_lap(uuid, text) from public, anon, authenticated;
 revoke all on function public.nordschleife_ghost_matches_lap(uuid, integer, text) from public;
 grant execute on function public.nordschleife_ghost_matches_lap(uuid, integer, text) to anon, authenticated;
+revoke all on function public.racing_may_write_ghost(uuid, boolean) from public;
+grant execute on function public.racing_may_write_ghost(uuid, boolean) to anon, authenticated;
 revoke all on function public.nordschleife_valid_car_id(text) from public;
 grant execute on function public.nordschleife_valid_car_id(text) to anon, authenticated;
 revoke all on function public.drift_park_valid_car_id(text) from public;

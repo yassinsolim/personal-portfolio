@@ -117,7 +117,8 @@ Run `supabase/racing.sql` in the project's SQL editor. It is safe to run again, 
 - Grants: anon/authenticated get select + insert on laps and select + insert + update on
   ghosts, select on removed laps, select on the players' public columns, execute on the two
   player functions and the board functions, nothing else (no delete, truncate or update on
-  laps).
+  laps). A ghost goes with its lap's player: only a request with that player's key adds or
+  replaces it (`racing_may_write_ghost`), and a lap without a player keeps its first ghost.
 - The leaderboard table in the `supabase_realtime` publication, so boards refresh when laps
   are added, verified or removed.
 
