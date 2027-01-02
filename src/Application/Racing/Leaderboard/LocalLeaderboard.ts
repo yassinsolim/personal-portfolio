@@ -14,7 +14,7 @@ export type LeaderboardEntry = {
     // whose lap it is on the board, and their badge
     playerId?: string | null;
     player?: PlayerBadge | null;
-    // set when walls and grass cost more time (the board's last season)
+    // set before walls and grass cost time (the board's last season)
     lastSeason?: boolean;
 };
 

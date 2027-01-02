@@ -220,10 +220,10 @@ Implement Nürburgring Nordschleife racing mini-game inside existing portfolio w
   (`NordschleifeTrack.buildVerges`); the barrier
   collision is in `RaceVehicle.applyBarriers` using `track.queryFrame`, which also gives each
   wheel's surface (asphalt, kerb, grass). Test benches set `vehicle.trackBound = false`.
-- New laps carry a season tag on `car_id` (`SEASON_TAG` in `Leaderboard/season.ts`, `@v8` now;
+- New laps carry a season tag on `car_id` (`SEASON_TAG` in `Leaderboard/season.ts`, `@v7` now;
   v2 was the tire model on the old track, v3 the real ring, v4 the real drivetrains, v5 the lidar
-  road profile, v6 the first lap's clock waiting for the car to move, v8 the softer grass and
-  walls) and the leaderboard only reads tagged rows, because older laps aren't comparable. The
+  road profile, v6 the first lap's clock waiting for the car to move, v7 walls and grass costing
+  real time) and the leaderboard only reads tagged rows, because older laps aren't comparable. The
   season before stays on show (`LAST_SEASON_TAG`). Bump both (and `PHYSICS_SEASON` in
   `MultiplayerService.ts`, and the local storage keys) whenever lap times stop being comparable.
 - Measure changes with `scripts/race-physics-check.js` (paste into the console on

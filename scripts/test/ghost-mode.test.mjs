@@ -68,10 +68,10 @@ test('the pick and the mode are kept between visits, and a broken one reads as n
     writeGhostPick(null);
     assert.equal(readGhostPick(), null, 'an explicit clear sticks');
     for (const broken of ['{"lapTimeMs":0}', '42', 'null', '{"id":"ok-1","name":"n","lapTimeMs":1000,"carId":"no-such-car"}']) {
-        store.set('yassinverse:nordschleife:ghostLap@v8', broken);
+        store.set('yassinverse:nordschleife:ghostLap@v7', broken);
         assert.equal(readGhostPick(), null, String(broken));
     }
-    store.delete('yassinverse:nordschleife:ghostLap@v8');
+    store.delete('yassinverse:nordschleife:ghostLap@v7');
     assert.equal(readGhostPick(), null, 'nothing saved is no pick');
 
     writeGhostMode('rival');
@@ -86,7 +86,7 @@ test('the pick and the mode are kept between visits, and a broken one reads as n
     }
     assert.deepEqual([...GHOST_MODES], ['off', 'best', 'rival', 'record']);
     // a stored lap is a JSON pick of the same shape
-    store.set('yassinverse:nordschleife:ghostLap@v8', JSON.stringify({ id: 'ok-1', name: 'n', lapTimeMs: 1000, carId: 'bmw-e92-m3' }));
+    store.set('yassinverse:nordschleife:ghostLap@v7', JSON.stringify({ id: 'ok-1', name: 'n', lapTimeMs: 1000, carId: 'bmw-e92-m3' }));
     assert.ok(readGhostPick(), 'a clean stored pick reads back');
 });
 

@@ -74,8 +74,8 @@ test('the bests improve per sector independently and persist per car and track',
     driveLap(timer);
     driveLap(timer, { points: [[0, 0], [0.3, 25_000], [0.7, 65_000], [1, 90_000]] });
     assert.deepEqual(timer.best, [25_000, 30_000, 25_000], 'a sector 1 gain is kept even when the lap loses overall');
-    assert.ok(store.get('yassinverse:raceSectors@v8:ringbmw').includes('25000'), 'the improved best is what got saved');
-    assert.ok(store.has('yassinverse:raceSectors@v8:ringbmw'));
+    assert.ok(store.get('yassinverse:raceSectors@v7:ringbmw').includes('25000'), 'the improved best is what got saved');
+    assert.ok(store.has('yassinverse:raceSectors@v7:ringbmw'));
 
     // a different car starts from the saved bests of its own key, not the other's
     const other = new SectorTimer([0.3, 0.7], ['a', 'b', 'c'], 'ring');
@@ -90,11 +90,11 @@ test('the bests improve per sector independently and persist per car and track',
 });
 
 test('saved garbage or a fresh car reads as no bests rather than crashing', () => {
-    store.set('yassinverse:raceSectors@v8:ringx', 'not json at all');
+    store.set('yassinverse:raceSectors@v7:ringx', 'not json at all');
     const timer = new SectorTimer([0.3, 0.7], ['a', 'b', 'c'], 'ring');
     timer.setCar('x');
     assert.deepEqual(timer.best, []);
-    store.set('yassinverse:raceSectors@v8:ringx', '["-3", 0, 42.5, "junk"]');
+    store.set('yassinverse:raceSectors@v7:ringx', '["-3", 0, 42.5, "junk"]');
     timer.setCar('y');
     timer.setCar('x');
     assert.deepEqual(timer.best, [0, 0, 42.5, 0], 'junk entries fall back to zero, not crash');
