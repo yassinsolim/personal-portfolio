@@ -30,7 +30,7 @@ export type LapEntry = {
     tune?: string;
     playerId?: string | null;
     player?: PlayerBadge | null;
-    // set when walls and grass cost more time
+    // set before walls and grass cost time
     lastSeason?: boolean;
 };
 

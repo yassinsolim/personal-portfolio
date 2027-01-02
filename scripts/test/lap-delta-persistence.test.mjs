@@ -40,7 +40,7 @@ const EVEN_90S = () => {
 
 test('a saved best is loaded per car and setup and becomes the gap reference', () => {
     const { lapMs, lap } = EVEN_90S();
-    store.set('yassinverse:raceDelta@v8:bmw:stock', JSON.stringify({ lapMs, lap }));
+    store.set('yassinverse:raceDelta@v7:bmw:stock', JSON.stringify({ lapMs, lap }));
     const delta = new LapDelta();
     assert.equal(delta.setKey('bmw', false), true);
     assert.equal(delta.bestLapMs, 90_000, 'the saved lap time');
@@ -54,10 +54,10 @@ test('a saved best is loaded per car and setup and becomes the gap reference', (
 test('a damaged stored lap falls back to what still holds', () => {
     // a full-length clock stuck at the line has no times to compare with,
     // but its lap time is right
-    store.set('yassinverse:raceDelta@v8:bmw:stock', JSON.stringify({ lapMs: 88_000, lap: new Array(1001).fill(0) }));
-    store.set('yassinverse:raceDelta@v8:amg:stock', JSON.stringify({ lapMs: 0, lap: EVEN_90S().lap }));
-    store.set('yassinverse:raceDelta@v8:gt3:stock', JSON.stringify({ lapMs: 77_000, lap: [0, 100, 200] }));
-    store.set('yassinverse:raceDelta@v8:bmw:tuned', 'not json');
+    store.set('yassinverse:raceDelta@v7:bmw:stock', JSON.stringify({ lapMs: 88_000, lap: new Array(1001).fill(0) }));
+    store.set('yassinverse:raceDelta@v7:amg:stock', JSON.stringify({ lapMs: 0, lap: EVEN_90S().lap }));
+    store.set('yassinverse:raceDelta@v7:gt3:stock', JSON.stringify({ lapMs: 77_000, lap: [0, 100, 200] }));
+    store.set('yassinverse:raceDelta@v7:bmw:tuned', 'not json');
     const first = new LapDelta();
     first.setKey('bmw', false);
     assert.equal(first.best, null, 'a clock stuck at the line is not a lap');
@@ -80,7 +80,7 @@ test('a quicker clean lap is saved with its clock, a dirty one is not', () => {
     delta.setKey('amg', false);
     drive(delta, 80_000);
     assert.equal(delta.bestLapMs, 80_000);
-    const saved = JSON.parse(store.get('yassinverse:raceDelta@v8:amg:stock'));
+    const saved = JSON.parse(store.get('yassinverse:raceDelta@v7:amg:stock'));
     assert.equal(saved.lapMs, 80_000);
     assert.equal(saved.lap.length, 1001);
     assert.ok(saved.lap[1000] > 0 && saved.lap[1000] <= 80_000, 'the last bucket has the lap time');
@@ -90,7 +90,7 @@ test('a quicker clean lap is saved with its clock, a dirty one is not', () => {
     dirty.setKey('amg', false);
     drive(dirty, 70_000, false);
     assert.equal(dirty.bestLapMs, 80_000, 'the stored best is kept');
-    assert.equal(JSON.parse(store.get('yassinverse:raceDelta@v8:amg:stock')).lapMs, 80_000, 'nothing was overwritten');
+    assert.equal(JSON.parse(store.get('yassinverse:raceDelta@v7:amg:stock')).lapMs, 80_000, 'nothing was overwritten');
 });
 
 test('a partly covered lap is not the best even when it was quicker', () => {
@@ -100,7 +100,7 @@ test('a partly covered lap is not the best even when it was quicker', () => {
     for (let i = 1; i <= 300; i++) delta.update(i / 3000, i * 30);
     delta.complete(60_000, true);
     assert.equal(delta.bestLapMs, 88_000, 'the saved best stands: a third of a lap is not a lap');
-    assert.equal(JSON.parse(store.get('yassinverse:raceDelta@v8:bmw:stock')).lapMs, 88_000, 'nothing was overwritten');
+    assert.equal(JSON.parse(store.get('yassinverse:raceDelta@v7:bmw:stock')).lapMs, 88_000, 'nothing was overwritten');
 });
 
 test("a lap taken off the board stops being this device's best", () => {
@@ -110,7 +110,7 @@ test("a lap taken off the board stops being this device's best", () => {
     delta.forget('bmw', false, 85_000);
     assert.equal(delta.best, null, 'the best is dropped in place');
     assert.equal(delta.bestLapMs, 0);
-    assert.equal(store.has('yassinverse:raceDelta@v8:bmw:stock'), false);
+    assert.equal(store.has('yassinverse:raceDelta@v7:bmw:stock'), false);
     // a different lap time on the board is not the one this device saved
     delta.setKey('bmw', false);
     drive(delta, 90_000);
